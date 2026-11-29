@@ -1089,6 +1089,9 @@ mod tests {
                     kind: CriterionKind::Behavior,
                     statement: statement.into(),
                     governed_by: vec![rule.clone()],
+                    proofs: vec![mitase_spec_model::Proof {
+                        id: mitase_spec_model::LocalId("default".into()),
+                    }],
                 }),
             );
             index

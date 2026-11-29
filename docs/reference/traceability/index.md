@@ -1,14 +1,16 @@
 ---
 title: "Traceability reference"
-description: "Advanced notes for documentation and evidence boundaries in the v1 model."
+description: "How sparse authoring relates intent, artifacts, and proof owners."
 sidebar_position: 1
 ---
 
 # Traceability reference
 
-This small reference section is for contributors who need to understand how
-documentation and evidence are represented. Start with the model and workflow
-sections if these terms are new.
+Authoring v3 records each normative statement and exact artifact relation
+once. Mitase derives reverse links and Proof obligations from the canonical
+graph.
 
-- [The `doc_contains` migration note](./doc-contains.md) — why the active v1
-  model uses explicit bindings instead of the historical trace shape.
+- [Sparse authoring](../../workflows/repository/authoring-v3.md) explains the
+  input grammar and exact reference syntax.
+- [Architecture](../../understand/model/architecture.md) explains Proof
+  ownership and the shared evaluation model.

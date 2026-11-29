@@ -2,7 +2,7 @@
 // REQ-CORE-001
 
 use mitase_diagnostics::{Diagnostic as CanonicalDiagnostic, Location, Severity};
-use mitase_spec_model::{BoundTargetRef, LocalAnchorKind, SemanticDocument, SpecAnchor, SpecId};
+use mitase_spec_model::{LocalAnchorKind, SemanticDocument, SpecAnchor, SpecId};
 use mitase_workspace::{FrontendDiagnosticError, SpecIndex, SpecWorkspace};
 use regex::Regex;
 use serde_json::Value;
@@ -524,7 +524,7 @@ fn find_spec_id_at_position(line: &str, char_pos: usize) -> Option<String> {
 enum DeclarationReference {
     Item,
     Anchor(SpecAnchor),
-    Target(BoundTargetRef),
+    TargetAlias(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -536,8 +536,10 @@ struct SourceSpan {
 
 fn find_reference_at_position(line: &str, char_pos: usize) -> Option<String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[A-Za-z][A-Za-z0-9-]*(?:#[a-z]+\.[a-z0-9-]+(?:/target\.[a-z0-9-]+)?)?")
-            .expect("reference regex")
+        Regex::new(
+            r"(?:spec:[A-Z][A-Z0-9-]*#target\.[a-z0-9-]+|[A-Z][A-Z0-9-]*(?:#(?:criterion|principle|rule|contract)\.[a-z0-9-]+)?)",
+        )
+        .expect("reference regex")
     });
 
     RE.find_iter(line).find_map(|matched| {
@@ -551,12 +553,16 @@ fn resolve_definition_reference(
     index: &SpecIndex,
     candidate: &str,
 ) -> Option<(SpecId, DeclarationReference)> {
-    if let Ok(target) = candidate.parse::<BoundTargetRef>() {
-        if index.target(&target).is_some() {
-            let item = target.binding.item.clone();
-            return Some((item, DeclarationReference::Target(target)));
-        }
-        return None;
+    if let Some(reference) = candidate.strip_prefix("spec:") {
+        let (item, alias) = reference.split_once("#target.")?;
+        let item = SpecId(item.to_string());
+        let alias = alias.to_string();
+        let exists = index.bindings.iter().any(|(anchor, binding)| {
+            anchor.item == item
+                && binding.role == mitase_spec_model::BindingRole::Implementation
+                && binding.targets.iter().any(|target| target.id.0 == alias)
+        });
+        return exists.then_some((item, DeclarationReference::TargetAlias(alias)));
     }
     if let Ok(anchor) = candidate.parse::<SpecAnchor>() {
         if index.anchor(&anchor).is_some() {
@@ -582,15 +588,15 @@ fn find_declaration_range(
     let span = match declaration {
         DeclarationReference::Item => find_item_declaration_span(&lines, item),
         DeclarationReference::Anchor(anchor) => find_anchor_declaration_span(&lines, item, &anchor),
-        DeclarationReference::Target(target) => find_target_declaration_span(&lines, item, &target),
+        DeclarationReference::TargetAlias(alias) => {
+            find_target_alias_declaration_span(&lines, item, &alias)
+        }
     }?;
     Some(source_span_to_range(lines[span.line], span))
 }
 
 fn find_item_declaration_span(lines: &[&str], item: &SpecId) -> Option<SourceSpan> {
-    lines.iter().enumerate().find_map(|(line, text)| {
-        find_id_value_span(text, &item.0).map(|(start, end)| SourceSpan { line, start, end })
-    })
+    find_mapping_key(lines, 0, lines.len(), 2, &[&item.0])
 }
 
 fn find_anchor_declaration_span(
@@ -599,150 +605,44 @@ fn find_anchor_declaration_span(
     anchor: &SpecAnchor,
 ) -> Option<SourceSpan> {
     let item_span = find_item_declaration_span(lines, item)?;
-    let item_end = item_scope_end(lines, item_span.line);
-    if anchor.kind == LocalAnchorKind::Binding {
-        return find_binding_declaration_span(lines, item_span.line, item_end, anchor);
-    }
-    let section_names: &[&str] = match anchor.kind {
-        LocalAnchorKind::Principle => &["principles", "principle"],
-        LocalAnchorKind::Rule => &["rules", "rule"],
-        LocalAnchorKind::Criterion => &["criteria", "criterion"],
-        LocalAnchorKind::Binding => unreachable!(),
-        LocalAnchorKind::Contract => &["contracts", "contract"],
+    let item_end = scope_end(lines, item_span.line, line_indent(lines[item_span.line]));
+    let section_name = match anchor.kind {
+        LocalAnchorKind::Principle => "principles",
+        LocalAnchorKind::Rule => "rules",
+        LocalAnchorKind::Criterion => "criteria",
+        LocalAnchorKind::Contract => "contracts",
+        LocalAnchorKind::Binding => return None,
     };
-    let section = find_section(lines, item_span.line + 1, item_end, section_names)?;
+    let section = find_mapping_key(lines, item_span.line + 1, item_end, 4, &[section_name])?;
     let section_end = scope_end(lines, section.line, line_indent(lines[section.line]));
-    if let Some((start, end)) = find_id_value_span(lines[section.line], &anchor.local_id.0) {
-        return Some(SourceSpan {
-            line: section.line,
-            start,
-            end,
-        });
-    }
-    find_id_value_in_range(
+    find_mapping_key(
         lines,
         section.line + 1,
-        section_end.min(item_end),
-        &anchor.local_id.0,
+        section_end,
+        6,
+        &[&anchor.local_id.0],
     )
     .or(Some(section))
 }
 
-fn find_binding_declaration_span(
-    lines: &[&str],
-    item_line: usize,
-    item_end: usize,
-    anchor: &SpecAnchor,
-) -> Option<SourceSpan> {
-    if let Some(section) = find_section(lines, item_line + 1, item_end, &["bindings"]) {
-        let section_end = scope_end(lines, section.line, line_indent(lines[section.line]));
-        if let Some(span) = find_id_value_in_range(
-            lines,
-            section.line + 1,
-            section_end.min(item_end),
-            &anchor.local_id.0,
-        ) {
-            return Some(span);
-        }
-    }
-
-    for section_name in ["implementation", "verification", "binding"] {
-        let Some(section) = find_section(lines, item_line + 1, item_end, &[section_name]) else {
-            continue;
-        };
-        let section_end = scope_end(lines, section.line, line_indent(lines[section.line]));
-        if let Some((start, end)) = find_id_value_span(lines[section.line], &anchor.local_id.0) {
-            return Some(SourceSpan {
-                line: section.line,
-                start,
-                end,
-            });
-        }
-        if let Some(span) = find_id_value_in_range(
-            lines,
-            section.line + 1,
-            section_end.min(item_end),
-            &anchor.local_id.0,
-        ) {
-            return Some(span);
-        }
-        if anchor.local_id.0 == section_name {
-            return Some(section);
-        }
-    }
-
-    None
-}
-
-fn find_target_declaration_span(
+fn find_target_alias_declaration_span(
     lines: &[&str],
     item: &SpecId,
-    target: &BoundTargetRef,
+    alias: &str,
 ) -> Option<SourceSpan> {
-    let binding_span = find_anchor_declaration_span(lines, item, &target.binding)?;
-    let binding_start =
-        short_binding_section_start(lines, binding_span.line).unwrap_or(binding_span.line);
-    let binding_end = scope_end(lines, binding_start, line_indent(lines[binding_start]));
-    let section = find_section(
-        lines,
-        binding_span.line + 1,
-        binding_end,
-        &["targets", "target"],
-    )?;
+    let item_span = find_item_declaration_span(lines, item)?;
+    let item_end = scope_end(lines, item_span.line, line_indent(lines[item_span.line]));
+    let section = find_mapping_key(lines, item_span.line + 1, item_end, 4, &["targets"])?;
     let section_end = scope_end(lines, section.line, line_indent(lines[section.line]));
-    if let Some((start, end)) = find_id_value_span(lines[section.line], &target.target_id.0) {
-        return Some(SourceSpan {
-            line: section.line,
-            start,
-            end,
-        });
-    }
-    find_id_value_in_range(
-        lines,
-        section.line + 1,
-        section_end.min(binding_end),
-        &target.target_id.0,
-    )
-    .or(Some(section))
+    find_mapping_key(lines, section.line + 1, section_end, 6, &[alias])
 }
 
-fn short_binding_section_start(lines: &[&str], binding_line: usize) -> Option<usize> {
-    let binding_indent = line_indent(lines[binding_line]);
-    lines
-        .iter()
-        .enumerate()
-        .take(binding_line)
-        .rev()
-        .find_map(|(line, text)| {
-            (line_indent(text) < binding_indent
-                && (yaml_container_key_span(text, "implementation").is_some()
-                    || yaml_container_key_span(text, "verification").is_some()))
-            .then_some(line)
-        })
-}
-
-fn find_section(lines: &[&str], start: usize, end: usize, names: &[&str]) -> Option<SourceSpan> {
-    lines
-        .iter()
-        .enumerate()
-        .skip(start)
-        .take(end.saturating_sub(start))
-        .find_map(|(line, text)| {
-            names.iter().find_map(|name| {
-                yaml_container_key_span(text, name).map(|(start, end)| SourceSpan {
-                    line,
-                    start,
-                    end,
-                })
-            })
-        })
-}
-
-fn find_id_value_in_range(
+fn find_mapping_key(
     lines: &[&str],
     start: usize,
     end: usize,
-    value: &str,
+    indent: usize,
+    names: &[&str],
 ) -> Option<SourceSpan> {
     lines
         .iter()
@@ -750,8 +650,23 @@ fn find_id_value_in_range(
         .skip(start)
         .take(end.saturating_sub(start))
         .find_map(|(line, text)| {
-            find_id_value_span(text, value).map(|(start, end)| SourceSpan { line, start, end })
+            if text.trim_start().starts_with('#') || line_indent(text) != indent {
+                return None;
+            }
+            names
+                .iter()
+                .find_map(|name| find_mapping_key_span(text, name))
+                .map(|(start, end)| SourceSpan { line, start, end })
         })
+}
+
+fn find_mapping_key_span(line: &str, key: &str) -> Option<(usize, usize)> {
+    let leading = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[leading..];
+    let after_key = rest.strip_prefix(key)?;
+    after_key
+        .starts_with(':')
+        .then_some((leading, leading + key.len()))
 }
 
 fn scope_end(lines: &[&str], start: usize, base_indent: usize) -> usize {
@@ -765,114 +680,8 @@ fn scope_end(lines: &[&str], start: usize, base_indent: usize) -> usize {
         .unwrap_or(lines.len())
 }
 
-fn item_scope_end(lines: &[&str], start: usize) -> usize {
-    let base_indent = line_indent(lines[start]);
-    if lines[start].trim_start().starts_with("- ") {
-        return scope_end(lines, start, base_indent);
-    }
-    lines
-        .iter()
-        .enumerate()
-        .skip(start + 1)
-        .find_map(|(line, text)| {
-            (!text.trim().is_empty() && line_indent(text) < base_indent).then_some(line)
-        })
-        .unwrap_or(lines.len())
-}
-
 fn line_indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
-}
-
-fn yaml_key_span(line: &str, key: &str) -> Option<(usize, usize)> {
-    let leading = line.len() - line.trim_start_matches(' ').len();
-    let mut start = leading;
-    if line[start..].starts_with("- ") {
-        start += 2;
-    }
-    let rest = &line[start..];
-    rest.strip_prefix(key)
-        .filter(|suffix| suffix.starts_with(':'))
-        .map(|_| (start, start + key.len()))
-}
-
-fn yaml_container_key_span(line: &str, key: &str) -> Option<(usize, usize)> {
-    let span = yaml_key_span(line, key)?;
-    let value = line[span.1 + 1..].trim_start();
-    (value.is_empty() || value.starts_with('#') || value.starts_with('{') || value.starts_with('['))
-        .then_some(span)
-}
-
-fn find_id_value_span(line: &str, value: &str) -> Option<(usize, usize)> {
-    let key_start = line.match_indices("id:").find_map(|(start, _)| {
-        if yaml_comment_before(line, start) {
-            return None;
-        }
-        let previous = line[..start].chars().next_back();
-        previous
-            .is_none_or(|character| !character.is_ascii_alphanumeric() && character != '_')
-            .then_some(start)
-    })?;
-    let key_end = key_start + 2;
-    let value_start = line[key_end + 1..]
-        .char_indices()
-        .find_map(|(offset, character)| {
-            (!character.is_whitespace()).then_some(key_end + 1 + offset)
-        })?;
-    if let Some(quote @ ('\'' | '"')) = line[value_start..].chars().next() {
-        let content_start = value_start + quote.len_utf8();
-        let suffix = &line[content_start..];
-        if !suffix.starts_with(value) {
-            return None;
-        }
-        let value_end = content_start + value.len();
-        if line.as_bytes()[value_end..].first().copied() != Some(quote as u8) {
-            return None;
-        }
-        let boundary = line[value_end + quote.len_utf8()..].chars().next();
-        if boundary.is_some_and(|character| {
-            !character.is_whitespace() && !matches!(character, ',' | ']' | '}' | '#')
-        }) {
-            return None;
-        }
-        return Some((content_start, value_end));
-    }
-
-    let suffix = &line[value_start..];
-    if !suffix.starts_with(value) {
-        return None;
-    }
-    let boundary = suffix[value.len()..].chars().next();
-    if boundary.is_some_and(|character| {
-        !character.is_whitespace() && !matches!(character, ',' | ']' | '}' | '#')
-    }) {
-        return None;
-    }
-    Some((value_start, value_start + value.len()))
-}
-
-fn yaml_comment_before(line: &str, end: usize) -> bool {
-    let mut quote = None;
-    for (offset, character) in line.char_indices() {
-        if offset >= end {
-            break;
-        }
-        match (quote, character) {
-            (None, '\'' | '"') => quote = Some(character),
-            (Some(current), character) if character == current => quote = None,
-            (None, '#')
-                if offset == 0
-                    || line[..offset]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_whitespace) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 fn source_span_to_range(line: &str, span: SourceSpan) -> Range {
@@ -1007,59 +816,40 @@ mod tests {
     }
 
     #[test]
-    fn handle_definition_resolves_ids_anchors_and_targets_from_v2_source() {
+    fn handle_definition_resolves_v3_items_criteria_and_feature_targets() {
         let workspace = fixture_path("current");
-        let requirements = workspace.join("docs/mitase/requirements/capability-contracts.yaml");
-        let features = workspace.join("docs/mitase/features/capabilities/surfaces.yaml");
+        let specification = workspace.join("docs/mitase/specification.yaml");
+        let tempdir = tempdir().expect("tempdir");
+        let reference_path = tempdir.path().join("references.md");
+        let reference = concat!(
+            "FEAT-LSP-001\n",
+            "REQ-LSP-001#criterion.lsp-navigation\n",
+            "spec:FEAT-LSP-001#target.lsp-server\n",
+        );
+        fs::write(&reference_path, reference).expect("reference source");
 
         let anchor = definition_location(
             &workspace,
-            &requirements,
-            "REQ-CAPABILITY-001#criterion.lsp-navigation",
+            &reference_path,
+            "REQ-LSP-001#criterion.lsp-navigation",
         )
-        .expect("v2 anchor definition");
-        assert_eq!(
-            anchor.uri,
-            path_to_uri(&requirements).expect("requirements URI")
-        );
-        assert_eq!(anchor.range.start.line, 59);
+        .expect("criterion definition");
+        assert_eq!(anchor.uri, path_to_uri(&specification).expect("spec URI"));
+        assert_eq!(anchor.range.start.line, 259);
 
         let target = definition_location(
             &workspace,
-            &requirements,
-            "FEAT-LSP-001#binding.implementation/target.lsp-server",
+            &reference_path,
+            "spec:FEAT-LSP-001#target.lsp-server",
         )
-        .expect("v2 target definition");
-        assert_eq!(target.uri, path_to_uri(&features).expect("features URI"));
-        assert_eq!(target.range.start.line, 74);
-    }
+        .expect("feature target definition");
+        assert_eq!(target.uri, path_to_uri(&specification).expect("spec URI"));
+        assert_eq!(target.range.start.line, 418);
 
-    #[test]
-    fn handle_definition_resolves_references_from_authoring_v2_source() {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let requirements = workspace.join("docs/mitase/requirements/capability-contracts.yaml");
-        let features = workspace.join("docs/mitase/features/capabilities/surfaces.yaml");
-
-        let anchor = definition_location(
-            &workspace,
-            &requirements,
-            "REQ-CAPABILITY-001#criterion.lsp-navigation",
-        )
-        .expect("v2 anchor definition");
-        assert_eq!(
-            anchor.uri,
-            path_to_uri(&requirements).expect("requirements URI")
-        );
-        assert_eq!(anchor.range.start.line, 59);
-
-        let target = definition_location(
-            &workspace,
-            &requirements,
-            "FEAT-LSP-001#binding.implementation/target.lsp-server",
-        )
-        .expect("v2 target definition");
-        assert_eq!(target.uri, path_to_uri(&features).expect("features URI"));
-        assert_eq!(target.range.start.line, 74);
+        let item = definition_location(&workspace, &reference_path, "FEAT-LSP-001")
+            .expect("feature item definition");
+        assert_eq!(item.uri, path_to_uri(&specification).expect("spec URI"));
+        assert_eq!(item.range.start.line, 416);
     }
 
     #[test]
@@ -1069,7 +859,7 @@ mod tests {
         let reference_path = tempdir.path().join("reference.yaml");
         fs::write(
             &reference_path,
-            "criterion: REQ-CAPABILITY-001#criterion.not-authored\n",
+            "criterion: REQ-LSP-001#criterion.not-authored\n",
         )
         .expect("reference source");
 
@@ -1098,94 +888,37 @@ mod tests {
     }
 
     #[test]
-    fn declaration_ranges_follow_yaml_structure_and_quoted_ids() {
+    fn declaration_ranges_follow_v3_mapping_structure() {
         let source = concat!(
-            "schema: mitase/authoring/v2\n",
-            "kind: requirements\n",
+            "# REQ-NAV-001\n",
             "requirements:\n",
-            "  - id: \"REQ-NAV-001\"\n",
-            "    bindings:\n",
-            "      - id: \"verify\"\n",
-            "        role: verification\n",
-            "        facet: verification\n",
-            "        responsibility: Verify the behavior.\n",
-            "        targets:\n",
-            "          - id: \"test\"\n",
-            "            adapter: rust\n",
-            "            path: tests/example.rs\n",
-            "            selector: { kind: file }\n",
-            "            claims:\n",
-            "              - kind: verifies\n",
-            "                criterion: REQ-NAV-001#criterion.behavior\n",
+            "  REQ-NAV-001:\n",
             "    criteria:\n",
-            "      - id: \"behavior\"\n",
+            "      behavior:\n",
+            "        statement: Maps to a criterion key.\n",
+            "features:\n",
+            "  FEAT-NAV-001:\n",
+            "    targets:\n",
+            "      test: tests/example.rs#test=the_behavior\n",
         );
         let item: SpecId = "REQ-NAV-001".into();
         let anchor: SpecAnchor = "REQ-NAV-001#criterion.behavior".parse().expect("anchor");
-        let target: BoundTargetRef = "REQ-NAV-001#binding.verify/target.test"
-            .parse()
-            .expect("target");
-
         let item_range =
             find_declaration_range(source, &item, DeclarationReference::Item).expect("item range");
-        assert_eq!(item_range.start.line, 3);
+        assert_eq!(item_range.start.line, 2);
         let anchor_range =
             find_declaration_range(source, &item, DeclarationReference::Anchor(anchor))
                 .expect("anchor range");
-        assert_eq!(anchor_range.start.line, 18);
-        let target_range =
-            find_declaration_range(source, &item, DeclarationReference::Target(target))
-                .expect("target range");
-        assert_eq!(target_range.start.line, 10);
+        assert_eq!(anchor_range.start.line, 4);
 
-        let short_source = concat!(
-            "schema: mitase/authoring/v2\n",
-            "kind: requirement\n",
-            "requirement:\n",
-            "  id: \"REQ-SHORT-001\"\n",
-            "  verification:\n",
-            "    facet: verification\n",
-            "    responsibility: Verify the behavior.\n",
-            "    target:\n",
-            "      id: \"test\"\n",
-            "      path: tests/example.rs\n",
-            "  implementation:\n",
-            "    id: \"implementation\"\n",
-            "    facet: delivery\n",
-            "    responsibility: Implement the behavior.\n",
-            "    target:\n",
-            "      id: \"source\"\n",
-            "      path: src/example.rs\n",
-            "  criterion: { id: behavior }\n",
-        );
-        let short_item: SpecId = "REQ-SHORT-001".into();
-        let short_binding: SpecAnchor = "REQ-SHORT-001#binding.implementation"
-            .parse()
-            .expect("short binding");
-        let short_target: BoundTargetRef = "REQ-SHORT-001#binding.implementation/target.source"
-            .parse()
-            .expect("short target");
-        let short_binding_range = find_declaration_range(
-            short_source,
-            &short_item,
-            DeclarationReference::Anchor(short_binding),
+        let feature: SpecId = "FEAT-NAV-001".into();
+        let target_range = find_declaration_range(
+            source,
+            &feature,
+            DeclarationReference::TargetAlias("test".into()),
         )
-        .expect("short binding range");
-        assert_eq!(short_binding_range.start.line, 11);
-        let short_target_range = find_declaration_range(
-            short_source,
-            &short_item,
-            DeclarationReference::Target(short_target),
-        )
-        .expect("short target range");
-        assert_eq!(short_target_range.start.line, 15);
-
-        let comment_source = "# id: REQ-COMMENT-001\nid: \"REQ-COMMENT-001\"\n";
-        let comment_item: SpecId = "REQ-COMMENT-001".into();
-        let comment_range =
-            find_declaration_range(comment_source, &comment_item, DeclarationReference::Item)
-                .expect("comment-safe item range");
-        assert_eq!(comment_range.start.line, 1);
+        .expect("target range");
+        assert_eq!(target_range.start.line, 9);
     }
 
     #[test]
@@ -1294,35 +1027,12 @@ mod tests {
         fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            "schema: mitase/config/v1\n",
+            "schema: mitase/config/v2\n",
         )
         .expect("config");
         fs::write(
             tempdir.path().join("docs/mitase/invalid.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirement\n",
-                "namespace: test\n",
-                "category: Test\n",
-                "requirement:\n",
-                "  id: REQ-LSP-INVALID-001\n",
-                "  title: Invalid frontend input\n",
-                "  description: The adapter cannot be inferred.\n",
-                "  priority: medium\n",
-                "  status: planned\n",
-                "  criterion: { id: behavior, kind: behavior, statement: Explicit, governed_by: [] }\n",
-                "  implementation:\n",
-                "    facet: delivery\n",
-                "    responsibility: Own the implementation.\n",
-                "    target: { path: src/example.txt, satisfies: behavior }\n",
-                "  verification:\n",
-                "    facet: verification\n",
-                "    responsibility: Verify the implementation.\n",
-                "    target:\n",
-                "      adapter: rust\n",
-                "      path: src/lib.rs\n",
-                "      verifies: { criterion: behavior, covers: [source] }\n",
-            ),
+            "requirements:\n  REQ-LSP-INVALID-001:\n    statement: Invalid input is rejected.\n    runner: cargo test\n",
         )
         .expect("invalid authoring document");
 
@@ -1343,7 +1053,7 @@ mod tests {
             notification.params.as_ref().is_some_and(|params| {
                 params["diagnostics"].as_array().is_some_and(|diagnostics| {
                     diagnostics.iter().any(|diagnostic| {
-                        diagnostic["code"] == "MITASE-AUTHORING-002"
+                        diagnostic["code"] == "MITASE-AUTHORING-001"
                             && diagnostic["data"]["reason"].is_string()
                             && diagnostic["data"]["suggested_action"].is_string()
                     })
@@ -1388,9 +1098,9 @@ mod tests {
         let workspace = SpecWorkspace::load(fixture_path("valid-web-app")).expect("workspace");
 
         for (spec_id, expected) in [
-            ("PHIL-003", "**Build Rules, Not Disposable Artifacts**"),
+            ("PHIL-003", "Encode product behavior"),
             ("POL-AUTHORITY-001", "## Summary"),
-            ("REQ-CAPABILITY-001", "**Priority:**"),
+            ("REQ-LSP-001", "**Priority:**"),
             ("FEAT-LSP-001", "**Status:**"),
         ] {
             let hover = create_hover_for_spec_id(&workspace, spec_id).expect("hover should exist");
@@ -1536,11 +1246,13 @@ mod tests {
                 })
             })
         }));
+        let specification_uri =
+            path_to_uri(&workspace.join("docs/mitase/specification.yaml")).expect("spec URI");
         assert!(first.iter().any(|notification| {
             notification
                 .params
                 .as_ref()
-                .is_some_and(|params| params["diagnostics"].as_array().is_some_and(Vec::is_empty))
+                .is_some_and(|params| params["uri"] == specification_uri)
         }));
     }
 
@@ -1559,7 +1271,7 @@ mod tests {
         let initial = handlers
             .handle_initialized()
             .expect("initial diagnostics should publish");
-        let removed_path = workspace.join("docs/mitase/requirements/capability-contracts.yaml");
+        let removed_path = workspace.join("docs/mitase/specification.yaml");
         let removed_uri = path_to_uri(&removed_path).expect("document URI");
         assert!(initial.iter().any(|notification| {
             notification

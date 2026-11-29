@@ -1,104 +1,30 @@
 ---
-title: "Facet-oriented authoring"
-description: "An optional pattern for projecting one capability across opaque Binding facets."
+title: "Facet-oriented projections"
+description: "Project one independent Feature responsibility across opaque facets."
 ---
 
-# Facet-oriented authoring
+# Facet-oriented projections
 
-This is an **optional authoring pattern** over the unchanged
-`mitase/authoring/v2` contract. It introduces no new schema, no new
-specification kind, and no `authoring/v3`. The canonical model already carries
-everything the pattern needs: `Binding.facet`, `role: implementation` exact
-targets, direct `TargetClaim::Satisfies`, and exact `Verifies` claims with
-`covers`.
-
-## The pattern
-
-Write one semantic capability `Feature` whose `role: implementation` bindings
-each carry a project-defined opaque `facet` string and whose exact targets
-hold direct `kind: satisfies` claims against the same surface-independent
-`Criterion`:
+Authoring v3 groups exact Feature targets in a mapping. Optional `facets` name a useful projection category for each alias; the category does not create a contract, guarantee, ownership boundary, or Proof obligation.
 
 ```yaml
 features:
-  - id: FEAT-ENTRY-001
-    status: implemented
-    bindings:
-      - id: core
-        role: implementation
-        facet: core
-        responsibility: Own the canonical durable behavior.
-        targets:
-          - id: create-entry
-            adapter: rust
-            path: crates/example/src/entry.rs
-            selector: { kind: symbol, name: create_entry }
-            claims:
-              - kind: satisfies
-                criterion: REQ-ENTRY-001#criterion.creation
-      - id: frontend
-        role: implementation
-        facet: frontend
-        responsibility: Expose the same outcome through the browser client.
-        targets:
-          - id: entry-api
-            adapter: typescript
-            path: frontend/src/lib/entry-api.ts
-            selector: { kind: symbol, name: entryApi }
-            claims:
-              - kind: satisfies
-                criterion: REQ-ENTRY-001#criterion.creation
+  FEAT-ENTRY-001:
+    targets:
+      core: crates/example/src/entry.rs#symbol=create_entry
+      frontend: frontend/src/lib/entry-api.ts#symbol=entry_api
+    facets:
+      storage: [core]
+      browser: [frontend]
+requirements:
+  REQ-ENTRY-001:
+    statement: A created entry is available through the browser client.
+    implements:
+      - spec:FEAT-ENTRY-001#target.core
+      - spec:FEAT-ENTRY-001#target.frontend
+    verifies: frontend/tests/entry.test.ts#test=creates_entry
 ```
 
-Mitase never interprets facet names. `core`, `frontend`, `mcp`,
-`weird-project-specific-name` are all opaque strings that sort lexically in
-reports. A project owns its facet vocabulary in its own docs; Mitase must not
-ship a fixed vocabulary.
+Mitase treats facet names as opaque strings. Missing facets are not validation failures, and a facet label alone never creates an authored Contract. Declare a contract only when the boundary has independent participants or guarantees. Declare exact ownership scope only when repository inventory cannot derive the real boundary safely.
 
-## Rules
-
-1. `Criterion` statements stay surface-independent wherever possible. A
-   surface-specific criterion is allowed only when the boundary itself carries
-   meaning (for example, an HTTP status code).
-2. Only `role: implementation` targets with **direct** `kind: satisfies`
-   claims participate in the facet matrix. `role: operation` targets,
-   `role: contract-source` targets, and implementation targets that only
-   `expose` another target are catalogued separately and never counted as
-   facet coverage.
-3. Do not infer coverage through `Exposes`. An exposes-only target is listed
-   with its relation, not projected as if it satisfied the criterion.
-4. Every new implementation target ships its exact `Verifies` claim in the
-   same change. A facet target covered only by another facet's test is not
-   covered.
-5. Never invent a target or a claim to fill a blank cell. A missing facet is
-   a product decision, not a specification error, and the projection shows
-   the blank honestly.
-6. One exact artifact has one implementation owner. Claiming the same exact
-   symbol from two `role: implementation` bindings (for example `cli-core`
-   and `cli-remote`) is an ownership ambiguity. Extract transport-specific
-   exact helper symbols first, or keep a shared transitional facet until the
-   split is real.
-7. Different facets are projection categories and do not imply a `Contract`.
-   Declare a contract only when an independent typed boundary exists, such as
-   an OpenAPI operation shared by provider and consumer. The source, participants,
-   and guarantees of an authored contract remain subject to exact validation.
-
-## What Mitase does not do
-
-- Missing facets are **not** validation failures. `mitase check` and
-  `mitase validate` never require any facet to exist.
-- `declared_verification` is **declared proof ownership**: one current Criterion
-  resolves to exactly one eligible native test identity. That owner can support
-  a Criterion implemented by several exact targets; the projection does not
-  multiply owners across those targets. Mitase never runs the linked test, so
-  the report never says it passed.
-- The projection is read-only. It cannot change the graph, add coverage, or
-  decide which surfaces a product requires.
-
-## Old style stays valid
-
-A `Feature` that keeps surface targets at `role: operation`, or an
-implementation target without a direct `satisfies` claim, is still a valid
-specification. The facet report lists those targets under
-`non_semantic_targets` so the old style and the facet-oriented style can
-coexist in one workspace.
+One exact artifact should have one canonical Feature owner. A single Proof owner can support the Criterion implemented across several targets; this declares a relationship and does not claim that a test ran or passed. The projection is read-only and does not decide which surfaces a product requires.

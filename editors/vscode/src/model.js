@@ -4,7 +4,6 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 
-const YAML = require('yaml');
 
 const MAX_BUFFER_BYTES = 10 * 1024 * 1024
 const SOURCE_LOCATION_LANGUAGES = new Set([
@@ -19,12 +18,6 @@ const SOURCE_LOCATION_LANGUAGES = new Set([
   'gitignore'
 ])
 const SPEC_KINDS = ['philosophy', 'policy', 'requirement', 'feature']
-const DOC_KIND_TO_ITEM_KIND = {
-  philosophies: 'philosophy',
-  policies: 'policy',
-  requirements: 'requirement',
-  features: 'feature'
-}
 
 function toPosixPath(value) {
   return String(value).replace(/\\/g, '/')
@@ -56,122 +49,40 @@ async function pathExists(filePath) {
   }
 }
 
-async function looksLikeSpecRoot(root) {
-  if (!(await pathExists(root))) {
-    return false
-  }
-
-  const yamlFiles = await walkYamlFiles(root)
-  return yamlFiles.length > 0
-}
-
-async function readWorkspaceConfig(workspaceRoot) {
-  const configPath = path.join(workspaceRoot, 'mitase.yaml')
-  if (!(await pathExists(configPath))) {
-    return null
-  }
-
-  try {
-    const parsed = YAML.parse(await fs.readFile(configPath, 'utf8')) || {}
-    const v1Roots = Array.isArray(parsed?.workspace?.spec_roots)
-      ? parsed.workspace.spec_roots.filter((value) => typeof value === 'string' && value.trim())
-      : []
-    if (!v1Roots[0]) {
-      return null
-    }
-    return { specRoot: v1Roots[0] }
-  } catch {
-    return null
-  }
-}
-
 async function resolveWorkspaceContext(startPath) {
   const resolved = path.resolve(startPath)
-  const searchRoot = resolved
-  let current = searchRoot
-
+  let current = resolved
   while (true) {
-    const configPath = path.join(current, 'mitase.yaml')
-    if (await pathExists(configPath)) {
-      const workspaceConfig = await readWorkspaceConfig(current)
-      if (!workspaceConfig) {
-        const parent = path.dirname(current)
-        if (parent === current) {
-          break
-        }
-        current = parent
-        continue
-      }
-      const { specRoot } = workspaceConfig
-      const absoluteSpecRoot = path.resolve(current, specRoot)
-      if (
-        (searchRoot === current || isWithinPath(searchRoot, absoluteSpecRoot)) &&
-        (await looksLikeSpecRoot(absoluteSpecRoot))
-      ) {
-        return { workspaceRoot: current, specRoot: absoluteSpecRoot }
-      }
+    if (await pathExists(path.join(current, 'mitase.yaml'))) {
+      return { workspaceRoot: current, specRoot: null }
     }
-
     const parent = path.dirname(current)
     if (parent === current) {
-      break
+      return null
     }
     current = parent
   }
-
-  if (await looksLikeSpecRoot(searchRoot)) {
-    return { workspaceRoot: searchRoot, specRoot: searchRoot }
-  }
-
-  return null
-}
-
-function isWithinPath(candidate, parent) {
-  const relative = path.relative(parent, candidate)
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
-}
-
-async function walkYamlFiles(root) {
-  if (!(await pathExists(root))) {
-    return []
-  }
-
-  const entries = await fs.readdir(root, { withFileTypes: true })
-  const files = []
-
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    const fullPath = path.join(root, entry.name)
-    if (entry.isDirectory()) {
-      files.push(...(await walkYamlFiles(fullPath)))
-      continue
-    }
-
-    if (entry.isFile() && /\.ya?ml$/i.test(entry.name)) {
-      files.push(fullPath)
-    }
-  }
-
-  return files
 }
 
 function anchorItemId(value) {
   if (typeof value !== 'string') {
     return null
   }
-
   const [itemId] = value.split('#')
-  return /\b[A-Z][A-Z0-9-]*\b/u.test(itemId || '') ? itemId : null
+  return /^[A-Z][A-Z0-9-]*$/u.test(itemId || '') ? itemId : null
 }
 
 function selectorSymbols(selector) {
   if (!selector || typeof selector !== 'object' || Array.isArray(selector)) {
     return []
   }
-
-  if (selector.kind === 'symbol' && typeof selector.name === 'string' && selector.name.trim()) {
+  if (
+    ['symbol', 'test'].includes(selector.kind) &&
+    typeof selector.name === 'string' &&
+    selector.name.trim()
+  ) {
     return [selector.name.trim()]
   }
-
   return []
 }
 
@@ -179,11 +90,9 @@ function targetTraceReference(target) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) {
     return null
   }
-
   if (typeof target.path !== 'string' || !target.path.trim()) {
     return null
   }
-
   return {
     file: normalizeRelativePath(target.path),
     symbols: selectorSymbols(target.selector),
@@ -195,7 +104,6 @@ function appendGroupedReference(groups, language, reference) {
   if (!reference) {
     return
   }
-
   const key = typeof language === 'string' && language.trim() ? language.trim() : 'unknown'
   if (!groups[key]) {
     groups[key] = []
@@ -203,165 +111,119 @@ function appendGroupedReference(groups, language, reference) {
   groups[key].push(reference)
 }
 
-function createV1IndexEntry(kind, item, documentPath) {
-  return {
-    kind,
+function relationItemIds(item, relationName) {
+  return [...new Set(
+    [...(item.authored_relations || []), ...(item.derived_relations || [])]
+      .filter((relation) => relation.relation === relationName)
+      .flatMap((relation) => relation.targets || [])
+      .map(anchorItemId)
+      .filter(Boolean)
+  )].sort()
+}
+
+function createGraphEntry(item, workspaceRoot) {
+  const entry = {
+    kind: item.kind,
     id: item.id,
     title: item.title,
-    documentPath,
+    documentPath: normalizeRelativePath(path.relative(workspaceRoot, path.join(workspaceRoot, toSystemPath(item.source)))),
     linkedPhilosophies: [],
     linkedPolicies: [],
     linkedRequirements: [],
     linkedFeatures: [],
     verificationTargets: {},
-    implementationTargets: {},
-    _policyIds: new Set(),
-    _requirementIds: new Set()
-  }
-}
-
-function collectV1DocumentEntries(kind, items, documentPath, byId, byKind) {
-  if (!Array.isArray(items)) {
-    return
+    implementationTargets: {}
   }
 
-  for (const item of items) {
-    if (!item || typeof item.id !== 'string' || typeof item.title !== 'string') {
-      continue
-    }
-
-    const entry = createV1IndexEntry(kind, item, documentPath)
-
-    if (kind === 'policy') {
-      for (const rule of Array.isArray(item.rules) ? item.rules : []) {
-        for (const reference of Array.isArray(rule?.governed_by) ? rule.governed_by : []) {
-          const philosophyId = anchorItemId(reference)
-          if (philosophyId) {
-            entry.linkedPhilosophies.push(philosophyId)
-          }
+  if (item.kind === 'policy') {
+    entry.linkedPhilosophies = relationItemIds(item, 'governed-by')
+  }
+  if (item.kind === 'requirement') {
+    entry.linkedPolicies = relationItemIds(item, 'governed-by')
+    for (const criterion of item.criteria || []) {
+      for (const reference of criterion.implementation_targets || []) {
+        const featureId = anchorItemId(reference)
+        if (featureId) {
+          entry.linkedFeatures.push(featureId)
         }
       }
     }
+    entry.linkedFeatures = [...new Set(entry.linkedFeatures)].sort()
+  }
 
-    if (kind === 'requirement') {
-      for (const criterion of Array.isArray(item.criteria) ? item.criteria : []) {
-        for (const reference of Array.isArray(criterion?.governed_by) ? criterion.governed_by : []) {
-          const policyId = anchorItemId(reference)
-          if (policyId) {
-            entry._policyIds.add(policyId)
-          }
-        }
+  for (const binding of item.bindings || []) {
+    const groups = binding.role === 'verification'
+      ? entry.verificationTargets
+      : binding.role === 'implementation'
+        ? entry.implementationTargets
+        : null
+    for (const target of binding.targets || []) {
+      if (groups) {
+        appendGroupedReference(groups, target.adapter, targetTraceReference(target))
       }
-
-      for (const binding of Array.isArray(item.bindings) ? item.bindings : []) {
-        if (binding?.role !== 'verification') {
-          continue
-        }
-
-        for (const target of Array.isArray(binding.targets) ? binding.targets : []) {
-          appendGroupedReference(
-            entry.verificationTargets,
-            target?.adapter,
-            targetTraceReference(target)
-          )
-        }
-      }
-    }
-
-    if (kind === 'feature') {
-      for (const binding of Array.isArray(item.bindings) ? item.bindings : []) {
-        if (binding?.role === 'implementation') {
-          for (const reference of Array.isArray(binding?.satisfies) ? binding.satisfies : []) {
-            const requirementId = anchorItemId(reference)
+      if (item.kind === 'feature') {
+        for (const claim of target.claims || []) {
+          if (claim.kind === 'satisfies') {
+            const requirementId = anchorItemId(claim.criterion)
             if (requirementId) {
-              entry._requirementIds.add(requirementId)
+              entry.linkedRequirements.push(requirementId)
             }
-          }
-
-          for (const target of Array.isArray(binding.targets) ? binding.targets : []) {
-            for (const claim of Array.isArray(target?.claims) ? target.claims : []) {
-              if (claim?.kind !== 'satisfies') {
-                continue
-              }
-              const requirementId = anchorItemId(claim.criterion)
-              if (requirementId) {
-                entry._requirementIds.add(requirementId)
-              }
-            }
-            appendGroupedReference(
-              entry.implementationTargets,
-              target?.adapter,
-              targetTraceReference(target)
-            )
           }
         }
       }
     }
-
-    entry.linkedPhilosophies = [...new Set(entry.linkedPhilosophies)].sort()
-    byId.set(entry.id, entry)
-    byKind.get(kind).push(entry)
   }
+
+  entry.linkedRequirements = [...new Set(entry.linkedRequirements)].sort()
+  return entry
 }
 
-function finalizeV1Relationships(byKind) {
-  const requirementsById = new Map(byKind.get('requirement').map((entry) => [entry.id, entry]))
-
-  for (const feature of byKind.get('feature')) {
-    feature.linkedRequirements = [...feature._requirementIds].sort()
-    for (const requirementId of feature.linkedRequirements) {
-      const requirement = requirementsById.get(requirementId)
-      if (requirement) {
-        requirement.linkedFeatures.push(feature.id)
+function finalizeGraphRelationships(byId) {
+  const requirements = [...byId.values()].filter((entry) => entry.kind === 'requirement')
+  for (const requirement of requirements) {
+    for (const featureId of requirement.linkedFeatures) {
+      const feature = byId.get(featureId)
+      if (feature && feature.kind === 'feature') {
+        feature.linkedRequirements.push(requirement.id)
+        feature.linkedRequirements = [...new Set(feature.linkedRequirements)].sort()
       }
     }
   }
-
-  for (const requirement of byKind.get('requirement')) {
-    requirement.linkedPolicies = [...requirement._policyIds].sort()
-    requirement.linkedFeatures = [...new Set(requirement.linkedFeatures)].sort()
-  }
 }
 
-async function loadSpecModel(workspaceRoot) {
+async function loadSpecModel(workspaceRoot, binaryPath = 'mitase') {
   const context = await resolveWorkspaceContext(workspaceRoot)
-  const resolvedWorkspaceRoot = context?.workspaceRoot || workspaceRoot
   if (!context) {
-    throw new Error('The selected folder is not inside a mitase v1 workspace.')
+    throw new Error('The selected folder is not inside a mitase workspace.')
   }
-  const absoluteSpecRoot = context.specRoot
-  const yamlFiles = await walkYamlFiles(absoluteSpecRoot)
+  const resolvedWorkspaceRoot = context.workspaceRoot
+  const graph = await runMitaseJson({
+    workspaceRoot: resolvedWorkspaceRoot,
+    binaryPath,
+    args: ['report', 'graph', '.']
+  })
+  if (graph?.schema_version !== 'mitase/cli/v2' || !Array.isArray(graph.items)) {
+    throw new Error('The mitase CLI returned an unsupported semantic graph projection.')
+  }
+
   const byId = new Map()
   const byKind = new Map(SPEC_KINDS.map((kind) => [kind, []]))
-
-  for (const filePath of yamlFiles) {
-    let parsed
-
-    try {
-      parsed = YAML.parse(await fs.readFile(filePath, 'utf8'))
-    } catch {
+  for (const item of graph.items) {
+    if (!item || typeof item.id !== 'string' || !byKind.has(item.kind)) {
       continue
     }
-
-    const documentPath = normalizeRelativePath(path.relative(resolvedWorkspaceRoot, filePath))
-    if (!DOC_KIND_TO_ITEM_KIND[parsed?.kind]) {
-      continue
-    }
-
-    collectV1DocumentEntries(
-      DOC_KIND_TO_ITEM_KIND[parsed.kind],
-      parsed?.[parsed.kind],
-      documentPath,
-      byId,
-      byKind
-    )
+    const entry = createGraphEntry(item, resolvedWorkspaceRoot)
+    byId.set(entry.id, entry)
+    byKind.get(entry.kind).push(entry)
   }
-
-  finalizeV1Relationships(byKind)
+  finalizeGraphRelationships(byId)
+  for (const entries of byKind.values()) {
+    entries.sort((left, right) => left.id.localeCompare(right.id))
+  }
 
   return {
     workspaceRoot: resolvedWorkspaceRoot,
-    specRoot: absoluteSpecRoot,
+    specRoot: null,
     byId,
     byKind
   }
@@ -570,16 +432,10 @@ function specIdFromText(value) {
 function collectInlineNavigationTargets(documentText) {
   const lines = String(documentText || '').split(/\r?\n/u)
   const targets = []
-  let activeTraceFile = null
-  let traceFileIndent = -1
-  let inSymbols = false
-  let symbolsIndent = -1
+  const exactReference = /([A-Za-z0-9_./-]+\.(?:rs|tsx?|jsx?|py|go|java|cs|rb|sh))#(symbol|test)=([^\s"',\]}]+)/gu
 
   for (let line = 0; line < lines.length; line += 1) {
     const text = lines[line]
-    const trimmed = text.trim()
-    const indent = text.match(/^(\s*)/u)?.[1].length ?? 0
-
     for (const match of text.matchAll(/\b(?:PHIL|POL|REQ|FEAT)-[A-Z0-9-]+\b/gu)) {
       targets.push({
         kind: 'specId',
@@ -590,113 +446,35 @@ function collectInlineNavigationTargets(documentText) {
       })
     }
 
-    const fileMatch = /^(\s*)(?:-\s+)?(?:file|path):\s*["']?([^"'#]+?)["']?\s*$/u.exec(text)
-    if (fileMatch) {
-      const file = normalizeRelativePath(fileMatch[2])
-      activeTraceFile = file || null
-      traceFileIndent = fileMatch[1].length
-      inSymbols = false
-      symbolsIndent = -1
-
-      if (activeTraceFile) {
-        const startCharacter = text.indexOf(fileMatch[2])
-        targets.push({
-          kind: 'traceFile',
-          file: activeTraceFile,
-          line,
-          startCharacter,
-          endCharacter: startCharacter + fileMatch[2].length
-        })
+    for (const match of text.matchAll(exactReference)) {
+      const referenceStart = match.index
+      const file = normalizeRelativePath(match[1])
+      let symbol = match[3]
+      try {
+        symbol = decodeURIComponent(symbol)
+      } catch {
+        // Leave malformed escapes visible as authored text.
       }
-      continue
+      targets.push({
+        kind: 'traceFile',
+        file,
+        line,
+        startCharacter: referenceStart,
+        endCharacter: referenceStart + match[1].length
+      })
+      const selectorStart = referenceStart + match[0].lastIndexOf(match[3])
+      targets.push({
+        kind: 'traceSymbol',
+        file,
+        symbol,
+        line,
+        startCharacter: selectorStart,
+        endCharacter: selectorStart + match[3].length
+      })
     }
-
-    if (!trimmed) {
-      continue
-    }
-
-    if (activeTraceFile && indent <= traceFileIndent) {
-      activeTraceFile = null
-      traceFileIndent = -1
-      inSymbols = false
-      symbolsIndent = -1
-    }
-
-    if (!activeTraceFile) {
-      continue
-    }
-
-    const symbolMatch = /^(\s*)name:\s*["']?([^"'#]+?)["']?\s*$/u.exec(text)
-    if (symbolMatch && indent > traceFileIndent) {
-      const symbolValue = symbolMatch[2].trim()
-      if (symbolValue) {
-        const startCharacter = text.indexOf(symbolValue)
-        targets.push({
-          kind: 'traceSymbol',
-          file: activeTraceFile,
-          symbol: symbolValue,
-          line,
-          startCharacter,
-          endCharacter: startCharacter + symbolValue.length
-        })
-      }
-      continue
-    }
-
-    if (/^\s*symbols:\s*$/u.test(text) && indent > traceFileIndent) {
-      inSymbols = true
-      symbolsIndent = indent
-      continue
-    }
-
-    if (!inSymbols) {
-      continue
-    }
-
-    if (indent <= symbolsIndent) {
-      inSymbols = false
-      symbolsIndent = -1
-      continue
-    }
-
-    const symbolValue = parseTraceSymbolEntry(text)
-    if (!symbolValue) {
-      continue
-    }
-
-    const startCharacter = text.indexOf(symbolValue)
-    targets.push({
-      kind: 'traceSymbol',
-      file: activeTraceFile,
-      symbol: symbolValue,
-      line,
-      startCharacter,
-      endCharacter: startCharacter + symbolValue.length
-    })
   }
 
   return targets
-}
-
-function parseTraceSymbolEntry(text) {
-  const match = /^\s*-\s*(.+?)\s*$/u.exec(text)
-  if (!match) {
-    return null
-  }
-
-  const rawValue = match[1].replace(/\s+#.*$/u, '').trim()
-  if (!rawValue) {
-    return null
-  }
-
-  if (
-    (rawValue.startsWith('"') && rawValue.endsWith('"')) ||
-    (rawValue.startsWith("'") && rawValue.endsWith("'"))
-  ) {
-    return rawValue.slice(1, -1).trim() || null
-  }
-
-  return rawValue
 }
 
 function itemFromIssueSubject(issue, model) {
@@ -746,10 +524,6 @@ function looksLikeWorkspaceRelativeFile(value) {
   )
 }
 
-function isFieldName(value) {
-  return typeof value === 'string' && /^[a-z_][a-z0-9_]*$/i.test(value)
-}
-
 function formatDiagnosticMessage(issue) {
   const message = issue?.message || 'mitase reported an issue'
   return issue?.suggestion ? `${message}\nSuggestion: ${issue.suggestion}` : message
@@ -787,14 +561,8 @@ function findIssueRange(contents, issue, subjectItem) {
   const lines = contents.split(/\r?\n/u)
 
   if (subjectItem) {
-    const subjectRange = findTermRange(lines, `id: ${subjectItem.id}`)
+    const subjectRange = findSpecKeyRange(lines, subjectItem.id)
     if (subjectRange) {
-      if (isFieldName(issue.location)) {
-        const fieldRange = findFieldRangeInItemBlock(lines, issue.location, subjectRange.line)
-        if (fieldRange) {
-          return fieldRange
-        }
-      }
       return subjectRange
     }
   }
@@ -819,6 +587,19 @@ function findIssueRange(contents, issue, subjectItem) {
   return { line: 0, startCharacter: 0, endCharacter: 0 }
 }
 
+function findSpecKeyRange(lines, id) {
+  const prefix = new RegExp(`^\\s*${id}:`, 'u')
+  for (let line = 0; line < lines.length; line += 1) {
+    const match = prefix.exec(lines[line])
+    if (!match) {
+      continue
+    }
+    const startCharacter = lines[line].indexOf(id, match.index)
+    return { line, startCharacter, endCharacter: startCharacter + id.length }
+  }
+  return null
+}
+
 function findTermRange(lines, term, startLine = 0, endLine = lines.length) {
   for (let line = startLine; line < endLine; line += 1) {
     const startCharacter = lines[line].indexOf(term)
@@ -834,50 +615,6 @@ function findTermRange(lines, term, startLine = 0, endLine = lines.length) {
   }
 
   return null
-}
-
-function findFieldRangeInItemBlock(lines, fieldName, itemStartLine) {
-  const blockEnd = findItemBlockEnd(lines, itemStartLine)
-  const fieldPrefix = `${fieldName}:`
-
-  for (let line = itemStartLine + 1; line < blockEnd; line += 1) {
-    const trimmed = lines[line].trimStart()
-    if (!trimmed.startsWith(fieldPrefix)) {
-      continue
-    }
-
-    const startCharacter = lines[line].indexOf(fieldPrefix)
-    return {
-      line,
-      startCharacter,
-      endCharacter: startCharacter + fieldPrefix.length
-    }
-  }
-
-  return null
-}
-
-function findItemBlockEnd(lines, itemStartLine) {
-  const itemIndent = lines[itemStartLine].match(/^(\s*)-\s+id:\s+/u)?.[1].length ?? 0
-
-  for (let line = itemStartLine + 1; line < lines.length; line += 1) {
-    const current = lines[line]
-    if (!current.trim()) {
-      continue
-    }
-
-    const nextItem = current.match(/^(\s*)-\s+id:\s+/u)
-    if (nextItem && nextItem[1].length === itemIndent) {
-      return line
-    }
-
-    const currentIndent = current.match(/^(\s*)/u)?.[1].length ?? 0
-    if (currentIndent <= itemIndent) {
-      return line
-    }
-  }
-
-  return lines.length
 }
 
 function runMitaseJson({ workspaceRoot, binaryPath, args }) {
@@ -958,7 +695,7 @@ function openTargetsForSpecId(model, id) {
       label: `${id} definition`,
       description: item.documentPath,
       path: path.join(model.workspaceRoot, toSystemPath(item.documentPath)),
-      searchText: `id: ${id}`
+      searchText: id
     }
   ]
 
@@ -1001,7 +738,6 @@ module.exports = {
   lookupTrace,
   normalizeRelativePath,
   openTargetsForSpecId,
-  readWorkspaceConfig,
   resolveWorkspaceContext,
   resolveIssueTarget,
   runMitaseJson,

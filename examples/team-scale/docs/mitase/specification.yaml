@@ -1,0 +1,46 @@
+philosophies:
+  PHIL-TEAMSCALE-001:
+    principles:
+      exact-ownership:
+        statement: Larger workspaces still keep bounded implementation and verification ownership.
+        applies_to:
+        - code
+        - work
+policies:
+  POL-TEAMSCALE-001:
+    rules:
+      traceable-delivery:
+        statement: Larger workspaces still keep bounded implementation and verification ownership.
+        level: must
+        governed_by:
+        - PHIL-TEAMSCALE-001#principle.exact-ownership
+        applies_to:
+        - implementation
+        - verification
+        - documentation
+        enforced_by:
+        - src/auth/login.rs#marker=pub%20fn%20legacy_login_flow%28%29%20%7B%7D
+requirements:
+  REQ-TEAMSCALE-001:
+    statement: Team-scale sample files remain explicitly grouped under one delivery slice.
+    governed_by:
+    - POL-TEAMSCALE-001#rule.traceable-delivery
+    implements:
+    - spec:FEAT-TEAMSCALE-001#target.target-1
+    - spec:FEAT-TEAMSCALE-001#target.target-2
+    - spec:FEAT-TEAMSCALE-001#target.target-3
+    - spec:FEAT-TEAMSCALE-001#target.target-4
+features:
+  FEAT-TEAMSCALE-001:
+    targets:
+      target-1: src/auth/login.rs#marker=pub%20fn%20legacy_login_flow%28%29%20%7B%7D
+      target-2: src/auth/session.rs#marker=pub%20fn%20session_rollout_guard%28%29%20%7B%7D
+      target-3: src/operations/audit.rs#marker=pub%20fn%20emit_audit_event%28%29%20%7B%7D
+      target-4: src/operations/reporting.rs#marker=pub%20fn%20export_review_report%28%29%20%7B%7D
+    description: Show a larger example with several owned Rust implementation and verification files.
+    facets:
+      delivery:
+      - target-1
+      - target-2
+      - target-3
+      - target-4

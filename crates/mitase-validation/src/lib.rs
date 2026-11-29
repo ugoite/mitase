@@ -12,7 +12,7 @@ use mitase_project_model::{
 };
 use mitase_spec_model::{
     ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, LocalAnchorKind,
-    OwnershipSelector, RepoPath, RuleLevel, Selector, SemanticDocument, SpecAnchor, TargetClaim,
+    OwnershipSelector, RepoPath, Selector, SemanticDocument, SpecAnchor, TargetClaim,
 };
 use mitase_workspace::{
     AnchorValue, ArtifactResolution, ResolutionFailure, ResolvedTarget, SpecIndex, SpecWorkspace,
@@ -30,11 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-/// The semantic status of a declared verification relationship.
-///
-/// This is deliberately separate from `SpecIndex::verification_by_target`:
-/// the index records exact relationship candidates, while this assessment
-/// checks current lifecycle, target role, and criterion coverage. It does not
+/// The semantic status of a declared proof-owner relationship. It does not
 /// execute the linked test or checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -55,12 +51,9 @@ pub enum VerificationAssessmentReason {
     NotCurrentExactTarget,
     NotNativeTest,
     CriterionNotFound,
+    ProofNotFound,
     MissingCriterionClaim,
     MultipleCriterionClaims,
-    NoCoveredTargets,
-    UnresolvedCoveredTarget,
-    CoveredTargetNotCurrentImplementation,
-    CoveredTargetDoesNotSatisfyCriterion,
 }
 
 /// Execution-free semantic assessment for one declared Verification Claim.
@@ -69,9 +62,7 @@ pub enum VerificationAssessmentReason {
 pub struct VerificationAssessment {
     pub status: VerificationAssessmentStatus,
     pub verification: BoundTargetRef,
-    pub criterion: SpecAnchor,
-    #[serde(default)]
-    pub covers: Vec<BoundTargetRef>,
+    pub proof: mitase_spec_model::ProofRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<VerificationAssessmentReason>,
 }
@@ -81,8 +72,19 @@ pub struct VerificationAssessment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProofOwnerAssessment {
+    pub proof: mitase_spec_model::ProofRef,
     pub identity: String,
     pub targets: Vec<BoundTargetRef>,
+}
+
+/// Owner-resolution facts for one explicit or implicit proof obligation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofObligationAssessment {
+    pub proof: mitase_spec_model::ProofRef,
+    pub owners: Vec<ProofOwnerAssessment>,
+    pub invalid_claims: Vec<BoundTargetRef>,
+    pub catalog_claims: Vec<BoundTargetRef>,
 }
 
 /// The derived proof obligation for one current Criterion.
@@ -91,9 +93,7 @@ pub struct ProofOwnerAssessment {
 pub struct CriterionProofAssessment {
     pub criterion: SpecAnchor,
     pub implementations: Vec<BoundTargetRef>,
-    pub owners: Vec<ProofOwnerAssessment>,
-    pub invalid_claims: Vec<BoundTargetRef>,
-    pub catalog_claims: Vec<BoundTargetRef>,
+    pub proofs: Vec<ProofObligationAssessment>,
 }
 
 impl CriterionProofAssessment {
@@ -102,17 +102,11 @@ impl CriterionProofAssessment {
     }
 
     pub fn has_one_owner(&self) -> bool {
-        self.owners.len() == 1
+        !self.proofs.is_empty() && self.proofs.iter().all(|proof| proof.owners.len() == 1)
     }
 
     pub fn has_owner_conflict(&self) -> bool {
-        self.owners.len() > 1
-    }
-
-    /// Invalid declarations receive their own fixed reference diagnostic;
-    /// do not duplicate that same failure as a missing-owner warning.
-    pub fn needs_missing_owner_diagnostic(&self) -> bool {
-        self.owners.is_empty() && self.invalid_claims.is_empty()
+        self.proofs.iter().any(|proof| proof.owners.len() > 1)
     }
 }
 
@@ -121,24 +115,70 @@ impl CriterionProofAssessment {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProofAssessment {
     pub obligations: BTreeMap<SpecAnchor, CriterionProofAssessment>,
-    claims: BTreeMap<SpecAnchor, BTreeMap<BoundTargetRef, VerificationAssessment>>,
+    claims: BTreeMap<mitase_spec_model::ProofRef, BTreeMap<BoundTargetRef, VerificationAssessment>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofReport {
+    pub schema_version: &'static str,
+    pub obligations: Vec<ProofReportEntry>,
+    pub claims: Vec<VerificationAssessment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofReportEntry {
+    pub source: String,
+    pub assessment: CriterionProofAssessment,
+}
+
+pub fn build_proof_report(workspace: &SpecWorkspace, index: &SpecIndex) -> ProofReport {
+    let assessment = ProofAssessment::evaluate(index);
+    let obligations = assessment
+        .obligations
+        .values()
+        .map(|obligation| ProofReportEntry {
+            source: index
+                .item_paths
+                .get(&obligation.criterion.item)
+                .map(|path| {
+                    path.strip_prefix(&workspace.root)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .unwrap_or_default(),
+            assessment: obligation.clone(),
+        })
+        .collect();
+    let claims = assessment
+        .claims
+        .values()
+        .flat_map(|claims| claims.values().cloned())
+        .collect();
+    ProofReport {
+        schema_version: "mitase/cli/v2",
+        obligations,
+        claims,
+    }
 }
 
 impl ProofAssessment {
     pub fn evaluate(index: &SpecIndex) -> Self {
         let mut claims = BTreeMap::new();
-        for (criterion, candidates) in &index.all_criteria_to_verification_targets {
+        for (proof, candidates) in &index.all_proofs_to_verification_targets {
             let mut candidates = candidates.clone();
             candidates.sort();
             candidates.dedup();
             let assessments: BTreeMap<BoundTargetRef, VerificationAssessment> = candidates
                 .into_iter()
                 .map(|target| {
-                    let assessment = assess_verification_claim(index, &target, criterion);
+                    let assessment = assess_verification_reference(index, &target, proof);
                     (target, assessment)
                 })
                 .collect();
-            claims.insert(criterion.clone(), assessments);
+            claims.insert(proof.clone(), assessments);
         }
 
         let obligations = index
@@ -154,47 +194,69 @@ impl ProofAssessment {
                 implementations.sort();
                 implementations.dedup();
 
-                let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
-                let mut invalid_claims = Vec::new();
-                let mut catalog_claims = Vec::new();
-                for (target, assessment) in claims.get(criterion).into_iter().flatten() {
-                    match assessment.status {
-                        VerificationAssessmentStatus::Valid => {
-                            if let Some(identity) = index.target_to_artifact.get(target) {
-                                owners
-                                    .entry(identity.clone())
-                                    .or_default()
-                                    .push(target.clone());
+                let proofs = match index.anchor(criterion) {
+                    Some(AnchorValue::Criterion(criterion_value)) => criterion_value
+                        .proofs
+                        .iter()
+                        .map(|proof_value| {
+                            let proof = mitase_spec_model::ProofRef {
+                                criterion: criterion.clone(),
+                                id: proof_value.id.clone(),
+                            };
+                            let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
+                            let mut invalid_claims = Vec::new();
+                            let mut catalog_claims = Vec::new();
+                            for (target, assessment) in claims.get(&proof).into_iter().flatten() {
+                                match assessment.status {
+                                    VerificationAssessmentStatus::Valid => {
+                                        if let Some(identity) = index.target_to_artifact.get(target)
+                                        {
+                                            owners
+                                                .entry(identity.clone())
+                                                .or_default()
+                                                .push(target.clone());
+                                        }
+                                    }
+                                    VerificationAssessmentStatus::Invalid => {
+                                        invalid_claims.push(target.clone())
+                                    }
+                                    VerificationAssessmentStatus::CatalogOnly => {
+                                        catalog_claims.push(target.clone())
+                                    }
+                                }
                             }
-                        }
-                        VerificationAssessmentStatus::Invalid => {
-                            invalid_claims.push(target.clone());
-                        }
-                        VerificationAssessmentStatus::CatalogOnly => {
-                            catalog_claims.push(target.clone());
-                        }
-                    }
-                }
-                let owners = owners
-                    .into_iter()
-                    .map(|(identity, mut targets)| {
-                        targets.sort();
-                        targets.dedup();
-                        ProofOwnerAssessment { identity, targets }
-                    })
-                    .collect();
-                invalid_claims.sort();
-                invalid_claims.dedup();
-                catalog_claims.sort();
-                catalog_claims.dedup();
+                            let owners = owners
+                                .into_iter()
+                                .map(|(identity, mut targets)| {
+                                    targets.sort();
+                                    targets.dedup();
+                                    ProofOwnerAssessment {
+                                        proof: proof.clone(),
+                                        identity,
+                                        targets,
+                                    }
+                                })
+                                .collect();
+                            invalid_claims.sort();
+                            invalid_claims.dedup();
+                            catalog_claims.sort();
+                            catalog_claims.dedup();
+                            ProofObligationAssessment {
+                                proof,
+                                owners,
+                                invalid_claims,
+                                catalog_claims,
+                            }
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 (
                     criterion.clone(),
                     CriterionProofAssessment {
                         criterion: criterion.clone(),
                         implementations,
-                        owners,
-                        invalid_claims,
-                        catalog_claims,
+                        proofs,
                     },
                 )
             })
@@ -212,10 +274,20 @@ impl ProofAssessment {
 
     pub fn verification_claim(
         &self,
-        criterion: &SpecAnchor,
+        proof: &mitase_spec_model::ProofRef,
         verification: &BoundTargetRef,
     ) -> Option<&VerificationAssessment> {
-        self.claims.get(criterion)?.get(verification)
+        self.claims.get(proof)?.get(verification)
+    }
+
+    pub fn verification_claims_for_proof(
+        &self,
+        proof: &mitase_spec_model::ProofRef,
+    ) -> impl Iterator<Item = (&BoundTargetRef, &VerificationAssessment)> {
+        self.claims
+            .get(proof)
+            .into_iter()
+            .flat_map(|claims| claims.iter())
     }
 
     pub fn verification_claims_for_criterion(
@@ -223,9 +295,9 @@ impl ProofAssessment {
         criterion: &SpecAnchor,
     ) -> impl Iterator<Item = (&BoundTargetRef, &VerificationAssessment)> {
         self.claims
-            .get(criterion)
-            .into_iter()
-            .flat_map(|claims| claims.iter())
+            .iter()
+            .filter(move |(proof, _)| &proof.criterion == criterion)
+            .flat_map(|(_, claims)| claims.iter())
     }
 }
 
@@ -310,11 +382,9 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-ANCHOR-002"),
     fixed_metadata!("MITASE-ANCHOR-003"),
     fixed_metadata!("MITASE-AUTHORING-005"),
-    fixed_metadata!("MITASE-AUTHORING-006"),
     metadata!("MITASE-PHILOSOPHY-001"),
     metadata!("MITASE-POLICY-001"),
     metadata!("MITASE-POLICY-002"),
-    metadata!("MITASE-POLICY-003"),
     metadata!("MITASE-REQUIREMENT-001"),
     metadata!("MITASE-REQUIREMENT-002"),
     metadata!("MITASE-FEATURE-001"),
@@ -322,13 +392,13 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-FEATURE-003"),
     metadata!("MITASE-BINDING-001"),
     metadata!("MITASE-BINDING-002"),
-    metadata!("MITASE-BINDING-003"),
     fixed_metadata!("MITASE-BINDING-004"),
     fixed_metadata!("MITASE-TARGET-001"),
     fixed_metadata!("MITASE-TARGET-002"),
     fixed_metadata!("MITASE-TARGET-003"),
     fixed_metadata!("MITASE-TARGET-004"),
     fixed_metadata!("MITASE-TARGET-005"),
+    fixed_metadata!("MITASE-INVENTORY-001"),
     metadata!("MITASE-FACET-001"),
     metadata!("MITASE-FACET-002"),
     fixed_metadata!("MITASE-CONTRACT-001"),
@@ -800,22 +870,6 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
         .change_base_revision
         .or(ctx.revision)
         .and_then(|revision| load_workspace_at_revision(&ctx.workspace.root, revision));
-    // The pre-v1 brand cutover intentionally replaces the repository identity
-    // and config root in one atomic change. Its old baseline cannot be loaded
-    // as the current canonical workspace, so there is no meaningful ownership
-    // graph to compare against. Only an explicit root-config rename from a
-    // legacy v1 config can enter this boundary; missing or malformed baselines
-    // fail closed and keep ordinary ownership validation active.
-    let identity_cutover = is_pre_v1_identity_cutover(
-        &ctx.workspace.root,
-        ctx.change_base_revision.or(ctx.revision),
-        baseline.is_some(),
-        ctx.config.schema.as_str(),
-        files,
-    );
-    if identity_cutover {
-        return;
-    }
     let changed_spec_documents = files
         .iter()
         .flat_map(|file| file.old_path.iter().chain(file.new_path.iter()))
@@ -997,7 +1051,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                         .collect::<Vec<_>>()
                 });
             if owned.is_empty() && from_baseline {
-                // Ownership migrations are part of the current specification boundary. A
+                // Ownership changes are part of the current specification boundary. A
                 // changed artifact that was unowned in the baseline must be checked against
                 // the current exact owner before it is rejected; otherwise a code change and
                 // its first explicit ownership binding can never land atomically.
@@ -1075,70 +1129,6 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
         }
     }
     validate_changed_spec_impact(ctx, &changed_spec_documents, files, out);
-}
-
-fn is_pre_v1_identity_cutover(
-    root: &Path,
-    revision: Option<&str>,
-    baseline_loaded: bool,
-    schema: &str,
-    files: &[ChangedFile],
-) -> bool {
-    if baseline_loaded || schema != mitase_project_model::CONFIG_SCHEMA {
-        return false;
-    }
-    let Some(revision) = revision else {
-        return false;
-    };
-    let canonical_config_added = files.iter().any(|file| {
-        file.new_path
-            .as_ref()
-            .is_some_and(|path| path.as_path() == Path::new("mitase.yaml"))
-    });
-    if !canonical_config_added {
-        return false;
-    }
-    let Some(legacy_path) = files.iter().find_map(|file| {
-        let old_path = file.old_path.as_ref()?;
-        let is_legacy_rename = file
-            .new_path
-            .as_ref()
-            .is_some_and(|new_path| new_path.as_path() == Path::new("mitase.yaml"));
-        let is_legacy_delete = file.new_path.is_none();
-        let is_root_yaml = old_path
-            .as_path()
-            .parent()
-            .is_none_or(|parent| parent.as_os_str().is_empty())
-            && old_path
-                .as_path()
-                .extension()
-                .is_some_and(|extension| extension == "yaml");
-        (is_legacy_rename || is_legacy_delete)
-            .then_some(old_path.as_path())
-            .filter(|_| old_path.as_path() != Path::new("mitase.yaml") && is_root_yaml)
-    }) else {
-        return false;
-    };
-    let Ok(legacy_config) = git_show(root, revision, legacy_path) else {
-        return false;
-    };
-    let Some(legacy_name) = legacy_path.file_stem().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let expected_schema = format!("{legacy_name}/config/v1");
-    let Ok(config) = serde_yaml::from_str::<ProjectConfig>(&legacy_config) else {
-        return false;
-    };
-    if config.schema != expected_schema {
-        return false;
-    }
-    !config.workspace.spec_roots.is_empty()
-        && config
-            .inventory
-            .profiles
-            .iter()
-            .any(|profile| profile.id == config.inventory.active_profile)
-        && git_show(root, revision, Path::new("mitase.yaml")).is_err()
 }
 
 fn semantic_change_adapter(adapter: &str) -> bool {
@@ -1998,30 +1988,6 @@ fn validate_authoring_limits(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnost
             ]);
             out.push(diagnostic);
         }
-        if metrics.top_level_items > limits.max_top_level_items {
-            let mut diagnostic = Diagnostic::error(
-                "MITASE-AUTHORING-006",
-                format!(
-                    "authoring document has {} top-level items; configured maximum is {}",
-                    metrics.top_level_items, limits.max_top_level_items
-                ),
-                &path,
-            )
-            .with_help(
-                "split this authoring document, or raise validation.authoring.limits.max_top_level_items in mitase.yaml",
-            );
-            diagnostic.evidence.extend([
-                Evidence {
-                    kind: "actual".into(),
-                    value: metrics.top_level_items.to_string(),
-                },
-                Evidence {
-                    kind: "configured-limit".into(),
-                    value: limits.max_top_level_items.to_string(),
-                },
-            ]);
-            out.push(diagnostic);
-        }
     }
 }
 
@@ -2108,11 +2074,11 @@ fn target_relation(target: &BoundTargetRef, claim: &TargetClaim) -> Option<Relat
                 value: criterion.to_string(),
             }],
         ),
-        TargetClaim::Verifies { criterion, .. } => (
+        TargetClaim::Verifies { proof } => (
             "verifies",
             vec![DiagnosticSubject {
-                kind: "spec-anchor".into(),
-                value: criterion.to_string(),
+                kind: "proof-ref".into(),
+                value: proof.to_string(),
             }],
         ),
         TargetClaim::Documents { anchor } => (
@@ -2201,23 +2167,6 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 for target in &rule.governed_by {
                     check_kind(ctx, out, target, LocalAnchorKind::Principle, &path);
                 }
-                if rule.level == RuleLevel::Must {
-                    let covered = ctx
-                        .index
-                        .bindings
-                        .values()
-                        .any(|b| b.targets.iter().any(|target| target.claims.iter().any(|claim| matches!(claim, mitase_spec_model::TargetClaim::Enforces { rule } if rule == anchor) || matches!(claim, mitase_spec_model::TargetClaim::Evidences { anchor: evidence } if evidence == anchor))))
-                        || rule.enforcement.is_some();
-                    if !covered {
-                        push(
-                            out,
-                            "MITASE-POLICY-003",
-                            "must rule has no enforcement or evidence",
-                            &path,
-                            Some(anchor.clone()),
-                        );
-                    }
-                }
             }
             AnchorValue::Criterion(criterion) => {
                 // An empty governing relation is the explicit seed form used
@@ -2244,15 +2193,6 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                         Some(anchor.clone()),
                     );
                 }
-                if binding.responsibility.trim().is_empty() {
-                    push(
-                        out,
-                        "MITASE-BINDING-003",
-                        "binding responsibility is empty",
-                        &path,
-                        Some(anchor.clone()),
-                    );
-                }
                 if binding.targets.is_empty() {
                     push(
                         out,
@@ -2272,10 +2212,10 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                         {
                             Some(criterion)
                         }
-                        mitase_spec_model::TargetClaim::Verifies { criterion, .. }
+                        mitase_spec_model::TargetClaim::Verifies { proof }
                             if binding.role == BindingRole::Verification =>
                         {
-                            Some(criterion)
+                            Some(&proof.criterion)
                         }
                         mitase_spec_model::TargetClaim::Documents { anchor }
                             if binding.role == BindingRole::Documentation =>
@@ -2663,23 +2603,6 @@ fn check_kind(
     }
 }
 
-fn target_satisfies_index(
-    index: &SpecIndex,
-    reference: &BoundTargetRef,
-    criterion: &SpecAnchor,
-) -> bool {
-    index.target_to_artifact.contains_key(reference)
-        && index
-            .bindings
-            .get(&reference.binding)
-            .is_some_and(|binding| binding.role == BindingRole::Implementation)
-        && index.target(reference).is_some_and(|target| {
-            target.claims.iter().any(|claim| {
-                matches!(claim, TargetClaim::Satisfies { criterion: actual } if actual == criterion)
-            })
-        })
-}
-
 fn is_native_test_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool {
     index.target_to_artifact.contains_key(reference)
         && index
@@ -2690,16 +2613,15 @@ fn is_native_test_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool 
 /// Assess one declared verification relationship without running the linked
 /// test. Catalog-only claims remain visible for planned, deprecated, or absent
 /// items; invalid claims describe why a current relationship is not trusted.
-fn assess_verification_claim(
+fn assess_verification_reference(
     index: &SpecIndex,
     verification: &BoundTargetRef,
-    criterion: &SpecAnchor,
+    proof: &mitase_spec_model::ProofRef,
 ) -> VerificationAssessment {
-    let base = |status, reason, covers| VerificationAssessment {
+    let base = |status, reason| VerificationAssessment {
         status,
         verification: verification.clone(),
-        criterion: criterion.clone(),
-        covers,
+        proof: proof.clone(),
         reason,
     };
 
@@ -2707,123 +2629,84 @@ fn assess_verification_claim(
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::TargetNotFound),
-            Vec::new(),
         );
     };
     if binding.role != BindingRole::Verification {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotVerificationBinding),
-            Vec::new(),
         );
     }
     let Some(target) = index.target(verification) else {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::TargetNotFound),
-            Vec::new(),
         );
     };
     if index.item_status.get(&verification.binding.item) == Some(&ItemStatus::Planned) {
         return base(
             VerificationAssessmentStatus::CatalogOnly,
             Some(VerificationAssessmentReason::CatalogPlanned),
-            Vec::new(),
         );
     }
     if index.item_status.get(&verification.binding.item) == Some(&ItemStatus::Deprecated) {
         return base(
             VerificationAssessmentStatus::CatalogOnly,
             Some(VerificationAssessmentReason::CatalogDeprecated),
-            Vec::new(),
         );
     }
     if target.lifecycle == ArtifactTargetLifecycle::Absent {
         return base(
             VerificationAssessmentStatus::CatalogOnly,
             Some(VerificationAssessmentReason::CatalogAbsent),
-            Vec::new(),
         );
     }
-    if !matches!(index.anchor(criterion), Some(AnchorValue::Criterion(_))) {
+    let Some(AnchorValue::Criterion(criterion)) = index.anchor(&proof.criterion) else {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::CriterionNotFound),
-            Vec::new(),
+        );
+    };
+    if !criterion
+        .proofs
+        .iter()
+        .any(|declared| declared.id == proof.id)
+    {
+        return base(
+            VerificationAssessmentStatus::Invalid,
+            Some(VerificationAssessmentReason::ProofNotFound),
         );
     }
     if !index.target_to_artifact.contains_key(verification) {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotCurrentExactTarget),
-            Vec::new(),
         );
     }
     if !is_native_test_target(index, verification) {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotNativeTest),
-            Vec::new(),
         );
     }
 
     let mut claims = target.claims.iter().filter_map(|claim| match claim {
-        TargetClaim::Verifies {
-            criterion: actual,
-            covers,
-        } if actual == criterion => Some(covers),
+        TargetClaim::Verifies { proof: actual } if actual == proof => Some(()),
         _ => None,
     });
-    let Some(covers) = claims.next() else {
+    let Some(()) = claims.next() else {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::MissingCriterionClaim),
-            Vec::new(),
         );
     };
     if claims.next().is_some() {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::MultipleCriterionClaims),
-            covers.clone(),
         );
     }
-    if covers.is_empty() {
-        return base(
-            VerificationAssessmentStatus::Invalid,
-            Some(VerificationAssessmentReason::NoCoveredTargets),
-            Vec::new(),
-        );
-    }
-    for covered in covers {
-        if index.target(covered).is_none() {
-            return base(
-                VerificationAssessmentStatus::Invalid,
-                Some(VerificationAssessmentReason::UnresolvedCoveredTarget),
-                covers.clone(),
-            );
-        }
-        if !index.target_to_artifact.contains_key(covered)
-            || !index
-                .bindings
-                .get(&covered.binding)
-                .is_some_and(|binding| binding.role == BindingRole::Implementation)
-        {
-            return base(
-                VerificationAssessmentStatus::Invalid,
-                Some(VerificationAssessmentReason::CoveredTargetNotCurrentImplementation),
-                covers.clone(),
-            );
-        }
-        if !target_satisfies_index(index, covered, criterion) {
-            return base(
-                VerificationAssessmentStatus::Invalid,
-                Some(VerificationAssessmentReason::CoveredTargetDoesNotSatisfyCriterion),
-                covers.clone(),
-            );
-        }
-    }
-    base(VerificationAssessmentStatus::Valid, None, covers.clone())
+    base(VerificationAssessmentStatus::Valid, None)
 }
 
 fn validate_targets(
@@ -2831,6 +2714,16 @@ fn validate_targets(
     proof_assessment: &ProofAssessment,
     out: &mut Vec<Diagnostic>,
 ) {
+    let inventory_available = ctx.index.inventory_error.is_none();
+    if let Some(error) = &ctx.index.inventory_error {
+        push(
+            out,
+            "MITASE-INVENTORY-001",
+            format!("repository inventory could not be completed: {error}"),
+            "mitase.yaml",
+            None,
+        );
+    }
     // Planned items are an advisory catalog, not current ownership. Their
     // exact targets can intentionally be absent until a later implementation
     // change creates them.
@@ -2983,6 +2876,7 @@ fn validate_targets(
             let advisory = advisory_absent_targets.contains(&target_ref);
             let resolution = resolutions.next().expect("one resolution per target");
             match resolution {
+                _ if !inventory_available => {}
                 None if target.lifecycle == ArtifactTargetLifecycle::Absent && !advisory => {
                     push(
                         out,
@@ -3031,6 +2925,9 @@ fn validate_targets(
             }
         }
     }
+    if !inventory_available {
+        return;
+    }
     for (anchor, binding) in &ctx.index.bindings {
         if binding.role != BindingRole::Verification {
             continue;
@@ -3042,13 +2939,13 @@ fn validate_targets(
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies { criterion, .. } = claim else {
+                let TargetClaim::Verifies { proof } = claim else {
                     continue;
                 };
-                if !assessed_claims.insert((reference.clone(), criterion.clone())) {
+                if !assessed_claims.insert((reference.clone(), proof.clone())) {
                     continue;
                 }
-                let Some(assessment) = proof_assessment.verification_claim(criterion, &reference)
+                let Some(assessment) = proof_assessment.verification_claim(proof, &reference)
                 else {
                     continue;
                 };
@@ -3061,7 +2958,8 @@ fn validate_targets(
                         Some(
                             VerificationAssessmentReason::TargetNotFound
                                 | VerificationAssessmentReason::NotCurrentExactTarget
-                                | VerificationAssessmentReason::CriterionNotFound,
+                                | VerificationAssessmentReason::CriterionNotFound
+                                | VerificationAssessmentReason::ProofNotFound,
                         )
                     ) {
                         continue;
@@ -3069,8 +2967,7 @@ fn validate_targets(
                     let rule = match assessment.reason {
                         Some(
                             VerificationAssessmentReason::MissingCriterionClaim
-                            | VerificationAssessmentReason::MultipleCriterionClaims
-                            | VerificationAssessmentReason::NoCoveredTargets,
+                            | VerificationAssessmentReason::MultipleCriterionClaims,
                         ) => "MITASE-VERIFICATION-001",
                         _ => "MITASE-VERIFICATION-002",
                     };
@@ -3078,8 +2975,8 @@ fn validate_targets(
                         out,
                         rule,
                         format!(
-                            "verification target {reference} is invalid for {criterion}: {:?}",
-                            assessment.reason
+                            "verification target {reference} is invalid for {:?}: {:?}",
+                            proof, assessment.reason
                         ),
                         target.path.to_string_lossy(),
                         Some(anchor.clone()),
@@ -3109,37 +3006,36 @@ fn validate_targets(
                 obligation.criterion.clone(),
             );
         }
-        if obligation.needs_missing_owner_diagnostic() {
-            push_proof_diagnostic(
-                ctx,
-                out,
-                "MITASE-PROOF-002",
-                format!(
-                    "current criterion {} has no valid native test proof owner",
-                    obligation.criterion
-                ),
-                &path,
-                obligation.criterion.clone(),
-            );
-        }
-        if obligation.has_owner_conflict() {
-            let owners = obligation
-                .owners
-                .iter()
-                .map(|owner| owner.identity.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            push_proof_diagnostic(
-                ctx,
-                out,
-                "MITASE-PROOF-003",
-                format!(
-                    "current criterion {} has multiple distinct proof owners: {owners}",
-                    obligation.criterion
-                ),
-                &path,
-                obligation.criterion.clone(),
-            );
+        for proof in &obligation.proofs {
+            if proof.owners.is_empty() && proof.invalid_claims.is_empty() {
+                push_proof_diagnostic(
+                    ctx,
+                    out,
+                    "MITASE-PROOF-002",
+                    format!("proof {} has no valid native test owner", proof.proof.id),
+                    &path,
+                    obligation.criterion.clone(),
+                );
+            }
+            if proof.owners.len() > 1 {
+                let owners = proof
+                    .owners
+                    .iter()
+                    .map(|owner| owner.identity.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                push_proof_diagnostic(
+                    ctx,
+                    out,
+                    "MITASE-PROOF-003",
+                    format!(
+                        "proof {} has multiple distinct owners: {owners}",
+                        proof.proof.id
+                    ),
+                    &path,
+                    obligation.criterion.clone(),
+                );
+            }
         }
     }
 }
@@ -3168,7 +3064,7 @@ mod tests {
 
     fn fixture_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/v1/valid-web-app")
+            .join("../../fixtures/acceptance/valid-web-app-v3")
             .canonicalize()
             .expect("fixture root")
     }
@@ -3184,11 +3080,7 @@ mod tests {
             } else {
                 let contents = fs::read(&path).expect("read file");
                 if let Ok(text) = String::from_utf8(contents.clone()) {
-                    fs::write(
-                        &destination,
-                        text.replace("schema: mitase/spec/v1", "schema: mitase/authoring/v2"),
-                    )
-                    .expect("copy text file");
+                    fs::write(&destination, text).expect("copy text file");
                 } else {
                     fs::write(&destination, contents).expect("copy file");
                 }
@@ -3218,21 +3110,55 @@ mod tests {
     }
 
     #[test]
-    fn authoring_limit_diagnostics_are_fixed_graph_errors_in_both_presets() {
+    fn incomplete_inventory_has_one_primary_error_without_resolution_cascades() {
+        let (tempdir, _, _) = load_fixture_workspace();
+        fs::write(
+            tempdir.path().join("web/unsupported.ts"),
+            "export const broken: = 1;\n",
+        )
+        .expect("write malformed TypeScript source");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        assert!(index.inventory_error.is_some());
+
+        let result = validate_loaded_workspace(&workspace, &index);
+        let codes = result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.rule_id.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(
+            codes.contains("MITASE-INVENTORY-001"),
+            "{:#?}",
+            result.diagnostics
+        );
+        assert!(
+            !codes.contains("MITASE-TARGET-002"),
+            "{:#?}",
+            result.diagnostics
+        );
+        assert!(
+            !codes.contains("MITASE-PROOF-001"),
+            "{:#?}",
+            result.diagnostics
+        );
+        assert!(
+            !codes.contains("MITASE-PROOF-002"),
+            "{:#?}",
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn authoring_line_limit_is_a_fixed_graph_error_in_both_presets() {
         let (_tempdir, mut workspace, _) = load_fixture_workspace();
         let index = workspace.index().expect("index");
         let Some((first, rest)) = workspace.documents.split_first_mut() else {
             panic!("fixture should contain authoring documents");
         };
-        first.authoring_metrics = AuthoringMetrics {
-            nonblank_lines: 2,
-            top_level_items: 2,
-        };
+        first.authoring_metrics = AuthoringMetrics { nonblank_lines: 2 };
         for loaded in rest {
-            loaded.authoring_metrics = AuthoringMetrics {
-                nonblank_lines: 1,
-                top_level_items: 1,
-            };
+            loaded.authoring_metrics = AuthoringMetrics { nonblank_lines: 1 };
         }
         workspace
             .config
@@ -3240,12 +3166,6 @@ mod tests {
             .authoring
             .limits
             .max_nonblank_lines = 1;
-        workspace
-            .config
-            .validation
-            .authoring
-            .limits
-            .max_top_level_items = 1;
 
         for preset in [ValidationPreset::Standard, ValidationPreset::Strict] {
             let result = validate(&ValidationContext {
@@ -3268,7 +3188,7 @@ mod tests {
                     .iter()
                     .map(|diagnostic| diagnostic.rule_id.as_str())
                     .collect::<Vec<_>>(),
-                ["MITASE-AUTHORING-005", "MITASE-AUTHORING-006"]
+                ["MITASE-AUTHORING-005"]
             );
             for diagnostic in diagnostics {
                 assert_eq!(diagnostic.phase, ValidationPhase::Graph);
@@ -3290,25 +3210,19 @@ mod tests {
             .authoring
             .limits
             .max_nonblank_lines = 2;
-        workspace
-            .config
-            .validation
-            .authoring
-            .limits
-            .max_top_level_items = 2;
         let relaxed = validate_loaded_workspace(&workspace, &index);
-        assert!(!relaxed.diagnostics.iter().any(|diagnostic| {
-            matches!(
-                diagnostic.rule_id.as_str(),
-                "MITASE-AUTHORING-005" | "MITASE-AUTHORING-006"
-            )
-        }));
+        assert!(
+            !relaxed
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.rule_id == "MITASE-AUTHORING-005" })
+        );
     }
 
     #[test]
     fn unspecified_rule_level_does_not_require_enforcement_evidence() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let policy_path = tempdir.path().join("spec/policy.yaml");
+        let policy_path = tempdir.path().join("spec/specification.yaml");
         let policy = fs::read_to_string(&policy_path)
             .expect("policy fixture")
             .replace("level: must", "level: unspecified");
@@ -3329,11 +3243,9 @@ mod tests {
 
     fn verification_fixture(
         feature_status: &str,
-        implementation_lifecycle: Option<&str>,
-        verification_lifecycle: Option<&str>,
-        verification_criterion: &str,
+        acceptance_verifications: &[&str],
+        other_verifications: &[&str],
         proof_source: &str,
-        reverse_binding_order: bool,
     ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("spec")).expect("spec dir");
@@ -3342,28 +3254,44 @@ mod tests {
         fs::write(
             tempdir.path().join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
-                "workspace:\n",
-                "  spec_roots: [spec]\n",
-                "  excludes: []\n",
-                "inventory:\n",
-                "  active_profile: default\n",
-                "  profiles:\n",
-                "    - id: default\n",
-                "      providers:\n",
-                "        rust: { mode: test, include_tests: true }\n",
-                "validation:\n",
-                "  preset: standard\n",
-                "  readiness:\n",
-                "    target: off\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
-                "  changed: { require_owned_changes: false }\n",
+                "schema: mitase/config/v2
+",
+                "workspace:
+",
+                "  spec_roots: [spec]
+",
+                "  excludes: []
+",
+                "inventory:
+",
+                "  active_profile: default
+",
+                "  profiles:
+",
+                "    - id: default
+",
+                "      providers:
+",
+                "        rust: { mode: test, include_tests: true }
+",
+                "validation:
+",
+                "  preset: standard
+",
+                "  readiness: { target: off, limits: { max_ownership_scope_units: 64 } }
+",
+                "  changed: { require_owned_changes: false }
+",
             ),
         )
         .expect("config");
         fs::write(
             tempdir.path().join("Cargo.toml"),
-            "[package]\nname = \"verification-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            r#"[package]
+name = "verification-fixture"
+version = "0.1.0"
+edition = "2021"
+"#,
         )
         .expect("manifest");
         fs::write(
@@ -3372,249 +3300,212 @@ mod tests {
         )
         .expect("implementation");
         fs::write(tempdir.path().join("tests/proof.rs"), proof_source).expect("native proof test");
-        let implementation_lifecycle = implementation_lifecycle
-            .map(|value| format!("            lifecycle: {value}\n"))
-            .unwrap_or_default();
-        let verification_lifecycle = verification_lifecycle
-            .map(|value| format!("            lifecycle: {value}\n"))
-            .unwrap_or_default();
-        let (implementation_binding_id, verification_binding_id) = if reverse_binding_order {
-            ("z-implementation", "a-verification")
+
+        fn relation_lines(refs: &[&str]) -> String {
+            if refs.is_empty() {
+                return String::new();
+            }
+            let mut output = String::from("        verifies:\n");
+            for reference in refs {
+                output.push_str(&format!("          - {reference}\n"));
+            }
+            output
+        }
+        let status = if feature_status == "planned" {
+            "    status: planned\n"
         } else {
-            ("implementation", "verification")
+            ""
         };
-        let spec = r#"schema: mitase/authoring/v2
-kind: requirements
-namespace: test
-category: Verification
-requirements:
-  - id: REQ-TEST-001
-    title: Verification
-    description: Verification fixture.
-    priority: high
-    status: implemented
+        let source = format!(
+            r#"requirements:
+  REQ-TEST-001:
     criteria:
-      - id: acceptance
-        kind: behavior
+      acceptance:
         statement: The implementation is correct.
-        governed_by: []
-      - id: other
-        kind: behavior
-        statement: Another criterion.
-        governed_by: []
-    bindings: []
-"#
-        .to_string();
-        fs::write(tempdir.path().join("spec/requirement.yaml"), spec).expect("requirement");
-        let feature = format!(
-            r#"schema: mitase/authoring/v2
-kind: features
-namespace: test
-category: Verification
-features:
-  - id: FEAT-TEST-001
-    title: Verification
-    summary: Verification fixture.
-    status: {feature_status}
-    bindings:
-      - id: {implementation_binding_id}
-        role: implementation
-        facet: test
-        responsibility: Own the implementation target.
-        targets:
-          - id: implementation
-            adapter: rust
-            path: src/lib.rs
-            selector:
-              kind: symbol
-              name: implementation
-{implementation_lifecycle}            claims:
-              - kind: satisfies
-                criterion: REQ-TEST-001#criterion.acceptance
-      - id: {verification_binding_id}
-        role: verification
-        facet: test
-        responsibility: Declare the proof relationship.
-        targets:
-          - id: proof
-            adapter: rust
-            path: tests/proof.rs
-            selector:
-              kind: test
-              name: proof
-{verification_lifecycle}            claims:
-              - kind: verifies
-                criterion: {verification_criterion}
-                covers:
-                  - FEAT-TEST-001#binding.{implementation_binding_id}/target.implementation
+        implements: spec:FEAT-TEST-001#target.implementation
+{acceptance_verifications}      other:
+        statement: A separate criterion is also satisfied.
+        implements: spec:FEAT-TEST-001#target.implementation
+{other_verifications}features:
+  FEAT-TEST-001:
+{status}    targets:
+      implementation: src/lib.rs#symbol=implementation
 "#,
+            acceptance_verifications = relation_lines(acceptance_verifications),
+            other_verifications = relation_lines(other_verifications),
+            status = status,
         );
-        fs::write(tempdir.path().join("spec/feature.yaml"), feature).expect("feature");
+        fs::write(tempdir.path().join("spec/specification.yaml"), source)
+            .expect("sparse verification specification");
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
         let result = validate_loaded_workspace(&workspace, &index);
         (tempdir, workspace, index, result)
     }
 
-    #[test]
-    fn proof_assessment_deduplicates_aliases_but_reports_distinct_owners() {
-        let proof_source = concat!(
-            "#[test]\nfn proof() { assert!(true); }\n",
-            "#[test]\nfn second_proof() { assert!(true); }\n",
+    fn split_verification_fixture(
+        proof_entries: &str,
+        proof_source: &str,
+    ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
+        let (tempdir, _, _, _) = verification_fixture("current", &[], &[], proof_source);
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).expect("read sparse specification");
+        let source = source.replace(
+            "        implements: spec:FEAT-TEST-001#target.implementation\n",
+            &format!(
+                "        implements: spec:FEAT-TEST-001#target.implementation\n        proofs:\n{proof_entries}"
+            ),
         );
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            proof_source,
-            false,
-        );
-        let feature_path = tempdir.path().join("spec/feature.yaml");
-        let feature = fs::read_to_string(&feature_path).expect("feature fixture");
-        let original = concat!(
-            "                covers:\n",
-            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
-        );
-        let aliases = concat!(
-            "                covers:\n",
-            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
-            "          - id: proof-alias\n",
-            "            adapter: rust\n",
-            "            path: tests/proof.rs\n",
-            "            selector:\n",
-            "              kind: test\n",
-            "              name: proof\n",
-            "            claims:\n",
-            "              - kind: verifies\n",
-            "                criterion: REQ-TEST-001#criterion.acceptance\n",
-            "                covers: [",
-            "FEAT-TEST-001#binding.implementation/target.implementation]\n",
-            "          - id: second-proof\n",
-            "            adapter: rust\n",
-            "            path: tests/proof.rs\n",
-            "            selector:\n",
-            "              kind: test\n",
-            "              name: second_proof\n",
-            "            claims:\n",
-            "              - kind: verifies\n",
-            "                criterion: REQ-TEST-001#criterion.acceptance\n",
-            "                covers: [",
-            "FEAT-TEST-001#binding.implementation/target.implementation]\n",
-        );
-        assert!(feature.contains(original));
-        fs::write(&feature_path, feature.replacen(original, aliases, 1))
-            .expect("write proof aliases");
-
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let index = workspace.index().expect("index");
+        fs::write(&path, source).expect("write split proofs");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("split workspace");
+        let index = workspace.index().expect("split index");
         let result = validate_loaded_workspace(&workspace, &index);
-        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
-            .parse()
-            .expect("criterion");
+        (tempdir, workspace, index, result)
+    }
+
+    fn verification_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
+        result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.rule_id.starts_with("MITASE-VERIFICATION-"))
+            .collect()
+    }
+
+    #[test]
+    fn one_exact_native_test_owns_the_implicit_proof() {
+        let (_tempdir, _workspace, index, result) = verification_fixture(
+            "current",
+            &["tests/proof.rs#test=proof"],
+            &[],
+            r#"#[test]
+fn proof() { assert!(true); }
+"#,
+        );
+        assert!(verification_diagnostics(&result).is_empty());
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
         let assessment = ProofAssessment::evaluate(&index);
         let obligation = assessment
             .obligation(&criterion)
-            .expect("current obligation");
-        assert_eq!(obligation.owners.len(), 2);
-        let aliased_identity = obligation
-            .owners
-            .iter()
-            .find(|owner| owner.identity.ends_with("::test::proof@0"))
-            .expect("identity with two authored aliases");
-        assert_eq!(aliased_identity.targets.len(), 2);
-        let conflicts = result
+            .expect("implicit current obligation");
+        assert!(obligation.has_one_owner());
+        assert_eq!(obligation.proofs[0].owners[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn explicit_proofs_are_independent_and_one_test_can_own_both() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture(
+            "          local:\n            verifies: tests/proof.rs#test=proof\n          released:\n            verifies: tests/proof.rs#test=proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment.obligation(&criterion).unwrap();
+        assert_eq!(obligation.proofs.len(), 2);
+        assert!(obligation.has_one_owner());
+        assert_eq!(
+            obligation.proofs[0].owners[0].identity,
+            obligation.proofs[1].owners[0].identity
+        );
+        assert!(verification_diagnostics(&result).is_empty());
+    }
+
+    #[test]
+    fn explicit_proof_without_owner_is_not_hidden_by_another_proof_owner() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture(
+            "          local:\n            verifies: tests/proof.rs#test=proof\n          released-cli: {}\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let obligation = ProofAssessment::evaluate(&index)
+            .obligation(&criterion)
+            .unwrap()
+            .clone();
+        assert!(!obligation.has_one_owner());
+        assert!(obligation.proofs[0].owners.len() == 1);
+        assert!(obligation.proofs[1].owners.is_empty());
+        let missing_released = result
             .diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-003")
+            .filter(|diagnostic| {
+                diagnostic.rule_id == "MITASE-PROOF-002"
+                    && diagnostic.message.contains("released-cli")
+                    && diagnostic
+                        .subject
+                        .as_ref()
+                        .is_some_and(|subject| subject.value == criterion.to_string())
+            })
             .collect::<Vec<_>>();
-        assert_eq!(conflicts.len(), 1, "one conflict is reported per Criterion");
-        assert_eq!(conflicts[0].severity, mitase_diagnostics::Severity::Warning);
+        assert_eq!(missing_released.len(), 1, "{missing_released:?}");
+    }
+
+    #[test]
+    fn proof_owner_aliases_deduplicate_and_distinct_tests_conflict() {
+        let (_tempdir, _workspace, index, result) = verification_fixture(
+            "current",
+            &[
+                "tests/proof.rs#test=proof",
+                "tests/proof.rs#test=proof",
+                "tests/proof.rs#test=second_proof",
+            ],
+            &[],
+            r#"#[test]
+fn proof() { assert!(true); }
+#[test]
+fn second_proof() { assert!(true); }
+"#,
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("implicit current obligation");
+        assert_eq!(obligation.proofs[0].owners.len(), 2);
+        assert!(
+            obligation.proofs[0]
+                .owners
+                .iter()
+                .any(|owner| owner.targets.len() == 2)
+        );
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-003")
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn one_native_test_can_own_separate_current_criteria() {
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
+        let (_tempdir, _workspace, index, _) = verification_fixture(
+            "current",
+            &["tests/proof.rs#test=proof"],
+            &["tests/proof.rs#test=proof"],
+            r#"#[test]
+fn proof() { assert!(true); }
+"#,
         );
-        let feature_path = tempdir.path().join("spec/feature.yaml");
-        let feature = fs::read_to_string(&feature_path).expect("feature fixture");
-        let next_binding = "      - id: verification\n";
-        let other_implementation = concat!(
-            "          - id: implementation-other\n",
-            "            adapter: rust\n",
-            "            path: src/lib.rs\n",
-            "            selector:\n",
-            "              kind: symbol\n",
-            "              name: implementation\n",
-            "            claims:\n",
-            "              - kind: satisfies\n",
-            "                criterion: REQ-TEST-001#criterion.other\n",
-        );
-        let feature = feature.replacen(
-            next_binding,
-            &format!("{other_implementation}{next_binding}"),
-            1,
-        );
-        let original_claim = concat!(
-            "                covers:\n",
-            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
-        );
-        let second_criterion_claim = concat!(
-            "                covers:\n",
-            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
-            "              - kind: verifies\n",
-            "                criterion: REQ-TEST-001#criterion.other\n",
-            "                covers: [",
-            "FEAT-TEST-001#binding.implementation/target.implementation-other]\n",
-        );
-        assert!(feature.contains(original_claim));
-        fs::write(
-            &feature_path,
-            feature.replacen(original_claim, second_criterion_claim, 1),
-        )
-        .expect("write second criterion proof");
-
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let index = workspace.index().expect("index");
         let assessment = ProofAssessment::evaluate(&index);
-        let first: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
-            .parse()
-            .expect("first criterion");
-        let second: SpecAnchor = "REQ-TEST-001#criterion.other"
-            .parse()
-            .expect("second criterion");
-        let first_owner = &assessment
-            .obligation(&first)
-            .expect("first obligation")
-            .owners[0];
-        let second_owner = &assessment
-            .obligation(&second)
-            .expect("second obligation")
-            .owners[0];
+        let first: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let second: SpecAnchor = "REQ-TEST-001#criterion.other".parse().unwrap();
+        let first_owner = &assessment.obligation(&first).unwrap().proofs[0].owners[0];
+        let second_owner = &assessment.obligation(&second).unwrap().proofs[0].owners[0];
         assert_eq!(first_owner.identity, second_owner.identity);
-        assert!(assessment.obligation(&first).unwrap().has_one_owner());
-        assert!(assessment.obligation(&second).unwrap().has_one_owner());
     }
 
     #[test]
-    fn proof_completeness_severity_changes_only_with_the_validation_preset() {
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            Some("absent"),
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
+    fn proof_completeness_changes_severity_without_changing_assessment() {
+        let (_tempdir, mut workspace, index, _) =
+            verification_fixture("current", &[], &[], "#[test] fn proof() {}\n");
+        let assessment = ProofAssessment::evaluate(&index);
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        assert!(
+            assessment.obligation(&criterion).unwrap().proofs[0]
+                .owners
+                .is_empty()
         );
-        fs::remove_file(tempdir.path().join("tests/proof.rs")).expect("remove catalog-only test");
-        let mut workspace = SpecWorkspace::load(tempdir.path()).expect("workspace without test");
-        let index = workspace.index().expect("index");
+
         let standard = validate_loaded_workspace(&workspace, &index);
         let standard_missing = standard
             .diagnostics
@@ -3634,283 +3525,54 @@ features:
             .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
             .expect("strict missing-owner finding");
         assert_eq!(strict_missing.severity, mitase_diagnostics::Severity::Error);
+        assert_eq!(ProofAssessment::evaluate(&index), assessment);
     }
 
     #[test]
-    fn exact_symbol_is_not_a_native_test_proof_owner() {
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
-        );
-        let feature_path = tempdir.path().join("spec/feature.yaml");
-        let feature = fs::read_to_string(&feature_path)
-            .expect("feature fixture")
-            .replace(
-                "              kind: test\n              name: proof",
-                "              kind: symbol\n              name: proof",
-            );
-        fs::write(&feature_path, feature).expect("write non-test selector");
-        let mut workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        workspace.config.validation.readiness.target = ReadinessLevel::Verifiable;
-        let index = workspace.index().expect("index");
-        let standalone_readiness =
-            serde_json::to_value(evaluate_readiness(&workspace, &index)).expect("readiness");
-        let result = validate_workspace(&ValidationContext {
-            config: &workspace.config,
-            workspace: &workspace,
-            index: &index,
-            changed_files: None,
-            reported_changed_files: None,
-            preset: workspace.config.validation.preset,
-            revision: None,
-            change_base_revision: None,
-        });
-        let validation_readiness = result.readiness.as_ref().expect("validation readiness");
-        assert_eq!(validation_readiness, &standalone_readiness);
-        assert!(
-            standalone_readiness["verification"]["blockers"]
-                .to_string()
-                .contains("NotNativeTest")
-        );
-        let invalid_native_test = result
-            .diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.rule_id == "MITASE-VERIFICATION-002")
-            .expect("fixed non-native verification error");
-        assert_eq!(
-            invalid_native_test.severity,
-            mitase_diagnostics::Severity::Error
-        );
-        assert!(invalid_native_test.message.contains("NotNativeTest"));
-    }
-
-    fn verification_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
-        result
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.rule_id.starts_with("MITASE-VERIFICATION-"))
-            .collect()
-    }
-
-    #[test]
-    fn verification_claim_provides_exact_current_coverage() {
+    fn non_test_artifact_cannot_own_a_proof() {
         let (_tempdir, _workspace, index, result) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
+            "current",
+            &["tests/proof.rs#symbol=proof"],
+            &[],
+            r#"#[test]
+fn proof() { assert!(true); }
+"#,
         );
-        assert!(verification_diagnostics(&result).is_empty());
-        let implementation: BoundTargetRef =
-            "FEAT-TEST-001#binding.implementation/target.implementation"
-                .parse()
-                .expect("implementation target");
-        let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
-            .parse()
-            .expect("proof target");
-        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
-            .parse()
-            .expect("criterion");
-        assert_eq!(
-            assess_verification_claim(&index, &proof, &criterion).status,
-            VerificationAssessmentStatus::Valid,
-            "an exact declared link is structurally valid without runner metadata"
-        );
-        assert!(
-            ProofAssessment::evaluate(&index)
-                .obligation(&criterion)
-                .unwrap()
-                .has_one_owner()
-        );
-        assert!(
-            index
-                .verification_by_target
-                .get(&implementation)
-                .is_some_and(|targets| targets == &vec![proof])
-        );
-    }
-
-    #[test]
-    fn verification_claim_indexing_is_order_independent() {
-        let (_tempdir, _workspace, index, result) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            true,
-        );
-        assert!(verification_diagnostics(&result).is_empty());
-        let implementation: BoundTargetRef =
-            "FEAT-TEST-001#binding.z-implementation/target.implementation"
-                .parse()
-                .expect("implementation target");
-        let proof: BoundTargetRef = "FEAT-TEST-001#binding.a-verification/target.proof"
-            .parse()
-            .expect("proof target");
-        assert!(
-            index
-                .verification_by_target
-                .get(&implementation)
-                .is_some_and(|targets| targets == &vec![proof])
-        );
-    }
-
-    #[test]
-    fn verification_claim_rejects_unrelated_criterion_coverage() {
-        let (_tempdir, _workspace, index, result) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.other",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
-        );
-        assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
-            diagnostic
-                .message
-                .contains("CoveredTargetDoesNotSatisfyCriterion")
-        }));
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| diagnostic.rule_id == "MITASE-VERIFICATION-002")
-        );
-        let implementation: BoundTargetRef =
-            "FEAT-TEST-001#binding.implementation/target.implementation"
-                .parse()
-                .expect("implementation target");
-        assert!(!index.verification_by_target.contains_key(&implementation));
-    }
-
-    #[test]
-    fn verification_claim_rejects_ambiguous_proof_target() {
-        let (_tempdir, _workspace, index, result) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n#[test]\nfn proof() { assert!(false); }\n",
-            false,
-        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("implicit current obligation");
+        assert!(obligation.proofs[0].owners.is_empty());
         assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-TARGET-002"
-                && diagnostic.reference.as_ref().is_some_and(|reference| {
-                    reference
-                        .value
-                        .contains("binding.verification/target.proof")
-                })
+            diagnostic.rule_id == "MITASE-VERIFICATION-002"
+                && diagnostic.severity == mitase_diagnostics::Severity::Error
         }));
-        assert!(verification_diagnostics(&result).is_empty());
-        let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
-            .parse()
-            .expect("proof target");
-        assert!(
-            !index
-                .criteria_to_verification_targets
-                .values()
-                .flatten()
-                .any(|target| target == &proof)
-        );
     }
 
     #[test]
-    fn planned_and_absent_targets_are_catalog_only_for_proof_coverage() {
-        let (_tempdir, _workspace, planned_index, planned_result) = verification_fixture(
+    fn planned_implementation_is_catalog_only() {
+        let (_tempdir, _workspace, index, _) = verification_fixture(
             "planned",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
+            &["tests/proof.rs#test=proof"],
+            &[],
+            r#"#[test]
+fn proof() { assert!(true); }
+"#,
         );
-        let implementation: BoundTargetRef =
-            "FEAT-TEST-001#binding.implementation/target.implementation"
-                .parse()
-                .expect("implementation target");
-        let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
-            .parse()
-            .expect("proof target");
-        assert!(verification_diagnostics(&planned_result).is_empty());
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
         assert!(
-            planned_index
-                .all_verification_by_target
-                .get(&implementation)
-                .is_some_and(|targets| targets.contains(&proof))
-        );
-        assert!(
-            !planned_index
-                .verification_by_target
-                .contains_key(&implementation)
-        );
-        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
-            .parse()
-            .expect("criterion");
-        assert_eq!(
-            assess_verification_claim(&planned_index, &proof, &criterion).status,
-            VerificationAssessmentStatus::CatalogOnly
-        );
-
-        let (_tempdir, _workspace, absent_index, absent_result) = verification_fixture(
-            "implemented",
-            None,
-            Some("absent"),
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
-        );
-        let absent_assessment = ProofAssessment::evaluate(&absent_index);
-        let absent_criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
-            .parse()
-            .expect("absent criterion");
-        let absent_obligation = absent_assessment.obligation(&absent_criterion).unwrap();
-        assert!(absent_obligation.owners.is_empty());
-        assert!(absent_obligation.invalid_claims.is_empty());
-        assert!(absent_result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-PROOF-002"
-                && diagnostic
-                    .subject
-                    .as_ref()
-                    .is_some_and(|subject| subject.value == "REQ-TEST-001#criterion.acceptance")
-        }));
-        assert!(
-            absent_index
-                .criteria_to_verification_targets
-                .get(&"REQ-TEST-001#criterion.acceptance".parse().unwrap())
+            index
+                .criteria_to_implementation_targets
+                .get(&criterion)
                 .is_none_or(Vec::is_empty)
         );
-        assert_eq!(
-            assess_verification_claim(&absent_index, &proof, &criterion).status,
-            VerificationAssessmentStatus::CatalogOnly
+        assert!(
+            index
+                .all_criteria_to_implementation_targets
+                .get(&criterion)
+                .is_some_and(|targets| !targets.is_empty())
         );
-    }
-
-    #[test]
-    fn absent_implementation_target_cannot_be_currently_covered() {
-        let (_tempdir, _workspace, index, result) = verification_fixture(
-            "implemented",
-            Some("absent"),
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "#[test]\nfn proof() { assert!(true); }\n",
-            false,
-        );
-        assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
-            diagnostic
-                .message
-                .contains("CoveredTargetNotCurrentImplementation")
-        }));
-        let implementation: BoundTargetRef =
-            "FEAT-TEST-001#binding.implementation/target.implementation"
-                .parse()
-                .expect("implementation target");
-        assert!(!index.verification_by_target.contains_key(&implementation));
     }
 
     #[test]
@@ -3926,7 +3588,7 @@ features:
         fs::write(
             tempdir.path().join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "workspace:\n",
                 "  spec_roots: [spec]\n",
                 "  excludes: []\n",
@@ -3950,29 +3612,11 @@ features:
         fs::write(
             tempdir.path().join("spec/feature.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Test\n",
                 "features:\n",
-                "  - id: FEAT-TEST-001\n",
-                "    title: Resolver diagnostics\n",
-                "    summary: Resolver diagnostics.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: docs\n",
-                "        role: implementation\n",
-                "        facet: docs\n",
-                "        responsibility: Document resolver behavior.\n",
-                "        targets:\n",
-                "          - id: ambiguous-heading\n",
-                "            adapter: markdown\n",
-                "            path: docs/guide.md\n",
-                "            selector: { kind: heading, value: Shared }\n",
-                "          - id: unsupported-heading\n",
-                "            adapter: rust\n",
-                "            path: docs/guide.md\n",
-                "            selector: { kind: heading, value: Shared }\n",
+                "  FEAT-TEST-001:\n",
+                "    targets:\n",
+                "      ambiguous-heading: docs/guide.md#heading=Shared\n",
+                "      second-heading: docs/guide.md#heading=Shared\n",
             ),
         )
         .expect("feature");
@@ -3985,13 +3629,6 @@ features:
                 && !diagnostic.candidates.is_empty()
                 && diagnostic.help.is_some()
         }));
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-TARGET-005"
-                && diagnostic
-                    .message
-                    .contains("adapter and selector kind are incompatible")
-                && diagnostic.help.is_some()
-        }));
     }
 
     fn write_generated_binding_workspace(root: &Path) {
@@ -4000,7 +3637,7 @@ features:
         fs::write(
             root.join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "workspace:\n",
                 "  spec_roots: [spec]\n",
                 "  excludes: []\n",
@@ -4026,24 +3663,7 @@ features:
         .expect("artifact");
         fs::write(
             root.join("spec/feature.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: sample\n",
-                "category: Sample\n",
-                "features:\n",
-                "  - id: FEAT-TEST-001\n",
-                "    title: Test\n",
-                "    summary: Test feature.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: gen\n",
-                "        role: generated\n",
-                "        facet: backend\n",
-                "        responsibility: Generated artifact.\n",
-                "        targets:\n",
-                "          - { id: generated-file, adapter: html, path: src/generated.html, selector: { kind: marker, value: 'data-generated=\"yes\"' }, claims: [] }\n",
-            ),
+            "features:\n  FEAT-TEST-001:\n    targets:\n      generated-file:\n        ref: src/generated.html#marker=data-generated%3D%22yes%22\n        generated_from: []\n",
         )
         .expect("feature spec");
     }
@@ -4071,122 +3691,6 @@ features:
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     }
 
-    fn git_revision(root: &Path) -> String {
-        let output = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(root)
-            .output()
-            .expect("read revision");
-        assert!(output.status.success(), "read revision");
-        String::from_utf8(output.stdout)
-            .expect("revision text")
-            .trim()
-            .to_string()
-    }
-
-    fn git_commit(root: &Path, message: &str) -> String {
-        for args in [vec!["add", "."], vec!["commit", "-qm", message]] {
-            let status = Command::new("git")
-                .args(args)
-                .current_dir(root)
-                .status()
-                .unwrap();
-            assert!(status.success(), "git commit step failed");
-        }
-        let output = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap().trim().to_string()
-    }
-
-    #[test]
-    fn identity_cutover_requires_explicit_legacy_baseline() {
-        let repository = tempdir().expect("temporary repository");
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let valid_config = fs::read_to_string(root.join("mitase.yaml")).expect("canonical config");
-        let effective_config =
-            EffectiveProjectConfig::from_source(&root, &valid_config).expect("effective config");
-        let legacy_config = serde_yaml::to_string(&effective_config.config)
-            .expect("canonical effective config")
-            .replace("mitase", "legacy");
-        let parsed_legacy: ProjectConfig =
-            serde_yaml::from_str(&legacy_config).expect("complete legacy config");
-        assert_eq!(parsed_legacy.schema, "legacy/config/v1");
-        assert!(!parsed_legacy.workspace.spec_roots.is_empty());
-        assert!(
-            parsed_legacy
-                .inventory
-                .profiles
-                .iter()
-                .any(|profile| profile.id == parsed_legacy.inventory.active_profile)
-        );
-        fs::write(repository.path().join("legacy.yaml"), legacy_config).expect("legacy config");
-        let baseline = init_git_repo(repository.path());
-        assert!(git_show(repository.path(), &baseline, Path::new("legacy.yaml")).is_ok());
-        assert!(git_show(repository.path(), &baseline, Path::new("mitase.yaml")).is_err());
-        let files = vec![ChangedFile {
-            status: ChangeStatus::Renamed,
-            old_path: Some(RepoPath::new("legacy.yaml").unwrap()),
-            new_path: Some(RepoPath::new("mitase.yaml").unwrap()),
-            hunks: vec![],
-        }];
-
-        assert!(is_pre_v1_identity_cutover(
-            repository.path(),
-            Some(&baseline),
-            false,
-            mitase_project_model::CONFIG_SCHEMA,
-            &files,
-        ));
-        assert!(!is_pre_v1_identity_cutover(
-            repository.path(),
-            Some("missing-baseline"),
-            false,
-            mitase_project_model::CONFIG_SCHEMA,
-            &files,
-        ));
-        assert!(!is_pre_v1_identity_cutover(
-            repository.path(),
-            Some(&baseline),
-            true,
-            mitase_project_model::CONFIG_SCHEMA,
-            &files,
-        ));
-
-        let malformed = tempdir().expect("malformed baseline repository");
-        fs::write(
-            malformed.path().join("legacy.yaml"),
-            "schema: legacy/config/v1\n",
-        )
-        .expect("malformed legacy config");
-        let malformed_baseline = init_git_repo(malformed.path());
-        assert!(!is_pre_v1_identity_cutover(
-            malformed.path(),
-            Some(&malformed_baseline),
-            false,
-            mitase_project_model::CONFIG_SCHEMA,
-            &files,
-        ));
-
-        fs::write(
-            repository.path().join("mitase.yaml"),
-            "schema: mitase/config/v1\n",
-        )
-        .expect("canonical config");
-        git_commit(repository.path(), "add canonical config");
-        let current = git_revision(repository.path());
-        assert!(!is_pre_v1_identity_cutover(
-            repository.path(),
-            Some(&current),
-            false,
-            mitase_project_model::CONFIG_SCHEMA,
-            &files,
-        ));
-    }
-
     #[test]
     fn changed_anchors_include_deleted_baseline_anchor_by_repo_path() {
         let baseline_dir = tempdir().expect("baseline dir");
@@ -4194,18 +3698,12 @@ features:
         let current_dir = tempdir().expect("current dir");
         copy_dir(&fixture_root(), current_dir.path());
         fs::write(
-            current_dir.path().join("spec/requirement.yaml"),
-            r#"schema: mitase/authoring/v2
-kind: requirements
-namespace: auth
-category: Authentication
-requirements:
-  - id: REQ-AUTH-001
-    title: Reject invalid credentials
-    description: Invalid credentials do not create a session.
-    priority: high
-    status: implemented
-    criteria: []
+            current_dir.path().join("spec/specification.yaml"),
+            r#"requirements:
+  REQ-AUTH-001:
+    criteria:
+      replacement:
+        statement: Keep the replacement behavior while removing the old criterion.
 "#,
         )
         .unwrap();
@@ -4213,7 +3711,7 @@ requirements:
         let current_index = current_workspace.index().unwrap();
         let baseline_workspace = SpecWorkspace::load(baseline_dir.path()).unwrap();
         let baseline_index = baseline_workspace.index().unwrap();
-        let changed = BTreeSet::from([RepoPath::new("spec/requirement.yaml").unwrap()]);
+        let changed = BTreeSet::from([RepoPath::new("spec/specification.yaml").unwrap()]);
         let anchors = changed_anchors_for_documents(
             &changed,
             &current_workspace,
@@ -4234,19 +3732,11 @@ requirements:
     #[test]
     fn planned_feature_ownership_is_rejected() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let path = tempdir.path().join("spec/feature.yaml");
-        let source = fs::read_to_string(&path).unwrap();
-        let source = source
-            .replacen("status: implemented", "status: planned", 1)
-            .replacen(
-                "        responsibility: Submit login and show generic failure.\n",
-                concat!(
-                    "        responsibility: Submit login and show generic failure.\n",
-                    "        owns:\n",
-                    "          - { id: login-file, adapter: typescript, path: web/login.ts, selector: { kind: file } }\n",
-                ),
-                1,
-            );
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).unwrap().replace(
+            "  FEAT-AUTH-001:\n",
+            "  FEAT-AUTH-001:\n    status: planned\n    owns: [web/login.ts]\n",
+        );
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
@@ -4260,12 +3750,10 @@ requirements:
     #[test]
     fn implemented_feature_target_requires_acceptance() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let path = tempdir.path().join("spec/feature.yaml");
-        let source = fs::read_to_string(&path).unwrap().replacen(
-            "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]",
-            "            claims: []",
-            1,
-        );
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path)
+            .unwrap()
+            .replace("          - spec:FEAT-AUTH-001#target.submit\n", "");
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
@@ -4279,58 +3767,23 @@ requirements:
     }
 
     #[test]
-    fn implemented_feature_target_requires_exact_verification() {
+    fn implemented_feature_target_cannot_self_verify() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let path = tempdir.path().join("spec/requirement.yaml");
+        let path = tempdir.path().join("spec/specification.yaml");
         let source = fs::read_to_string(&path).unwrap().replace(
-            "                  - FEAT-AUTH-001#binding.ui/target.submit\n",
-            "",
+            "verifies: tests/login.rs#test=invalid_credentials",
+            "verifies: web/login.ts#symbol=submitLogin",
         );
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
         let result = validate_loaded_workspace(&workspace, &index);
-        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.invalid-credentials"
-            .parse()
-            .expect("criterion");
         assert!(
-            ProofAssessment::evaluate(&index)
-                .obligation(&criterion)
-                .unwrap()
-                .has_one_owner()
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.rule_id == "MITASE-VERIFICATION-002" })
         );
-        assert!(result.diagnostics.iter().all(|diagnostic| {
-            !(diagnostic.rule_id == "MITASE-FEATURE-002"
-                && diagnostic.message.contains("target.submit")
-                && diagnostic.message.contains("has no exact verification"))
-        }));
-    }
-
-    #[test]
-    fn implemented_feature_target_cannot_self_verify() {
-        let (tempdir, _, _) = load_fixture_workspace();
-        let feature_path = tempdir.path().join("spec/feature.yaml");
-        let feature = fs::read_to_string(&feature_path)
-            .unwrap()
-            .replacen(
-                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]",
-                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }, { kind: verifies, criterion: REQ-AUTH-001#criterion.invalid-credentials, covers: [FEAT-AUTH-001#binding.ui/target.submit], }]",
-                1,
-            );
-        fs::write(feature_path, feature).unwrap();
-        let requirement_path = tempdir.path().join("spec/requirement.yaml");
-        let requirement = fs::read_to_string(&requirement_path).unwrap().replace(
-            "                  - FEAT-AUTH-001#binding.ui/target.submit\n",
-            "",
-        );
-        fs::write(requirement_path, requirement).unwrap();
-        let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
-        let index = workspace.index().unwrap();
-        let result = validate_loaded_workspace(&workspace, &index);
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-BINDING-001"
-                && diagnostic.message.contains("verification binding")
-        }));
         let criterion: SpecAnchor = "REQ-AUTH-001#criterion.invalid-credentials"
             .parse()
             .expect("criterion");
@@ -4338,29 +3791,16 @@ requirements:
         let obligation = assessment
             .obligation(&criterion)
             .expect("current proof obligation");
-        assert_eq!(obligation.owners.len(), 1);
-        assert!(obligation.owners[0].identity.contains("tests/login.rs"));
-        let proof: BoundTargetRef = "REQ-AUTH-001#binding.login-test/target.case"
-            .parse()
-            .expect("native test owner");
-        assert_eq!(obligation.owners[0].targets, [proof]);
+        assert!(obligation.proofs[0].owners.is_empty());
     }
 
     #[test]
     fn duplicate_exact_owner_is_a_repository_wide_readiness_blocker() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let path = tempdir.path().join("spec/feature.yaml");
-        let source = fs::read_to_string(&path).unwrap().replacen(
-            "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]",
-            concat!(
-                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]\n",
-                "          - id: submit-alias\n",
-                "            adapter: typescript\n",
-                "            path: web/login.ts\n",
-                "            selector: { kind: symbol, name: submitLogin }\n",
-                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]",
-            ),
-            1,
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).unwrap().replace(
+            "      operation: openapi.yaml#operation=POST%20/sessions\n",
+            "      operation: openapi.yaml#operation=POST%20/sessions\n      duplicate-submit: web/login.ts#symbol=submitLogin\n",
         );
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
@@ -4374,15 +3814,10 @@ requirements:
     #[test]
     fn ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let path = tempdir.path().join("spec/feature.yaml");
-        let source = fs::read_to_string(&path).unwrap().replacen(
-            "        responsibility: Submit login and show generic failure.\n",
-            concat!(
-                "        responsibility: Submit login and show generic failure.\n",
-                "        owns:\n",
-                "          - { id: repository-wide, adapter: openapi, path: openapi.yaml, selector: { kind: path-prefix, value: openapi.yaml } }\n",
-            ),
-            1,
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).unwrap().replace(
+            "  FEAT-AUTH-001:\n",
+            "  FEAT-AUTH-001:\n    owns: [api/login.rs#module=*]\n",
         );
         fs::write(path, source).unwrap();
         let mut workspace = SpecWorkspace::load(tempdir.path()).unwrap();
@@ -4396,7 +3831,7 @@ requirements:
         let report = evaluate_readiness(&workspace, &index);
         assert!(
             report.ownership.blockers.iter().any(|blocker| {
-                blocker.contains("ownership-scope:FEAT-AUTH-001#binding.ui/repository-wide")
+                blocker.contains("ownership-scope:FEAT-AUTH-001#binding.implementation/scope-1")
                     && blocker.contains("max_ownership_scope_units")
             }),
             "{:?}",
@@ -4407,11 +3842,15 @@ requirements:
     #[test]
     fn cross_facet_implementations_do_not_imply_a_contract() {
         let (tempdir, _, _) = load_fixture_workspace();
-        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let feature_path = tempdir.path().join("spec/specification.yaml");
         let source = fs::read_to_string(&feature_path).expect("feature source");
         let (feature_source, _) = source
             .split_once("    contracts:\n")
             .expect("fixture contract section");
+        let feature_source = feature_source.replace(
+            "        contract: spec:FEAT-AUTH-001#contract.login-http\n",
+            "",
+        );
         fs::write(&feature_path, feature_source).expect("remove explicit fixture contract");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
@@ -4441,24 +3880,18 @@ requirements:
         );
 
         let malformed_contract = source.replace(
-            "FEAT-AUTH-001#binding.backend/target.handler, role: provider",
-            "FEAT-AUTH-001#binding.backend/target.missing, role: provider",
+            "provider: spec:FEAT-AUTH-001#target.handler",
+            "provider: spec:FEAT-AUTH-001#target.missing",
         );
         assert_ne!(
             malformed_contract, source,
             "fixture participant should match"
         );
         fs::write(&feature_path, malformed_contract).expect("malform explicit contract");
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let index = workspace.index().expect("index");
-        let result = validate_loaded_workspace(&workspace, &index);
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.rule_id == "MITASE-CONTRACT-003"),
-            "an explicitly declared unresolved participant must remain invalid"
-        );
+        let error = SpecWorkspace::load(tempdir.path())
+            .err()
+            .expect("unknown participant");
+        assert!(error.to_string().contains("unknown feature target"));
     }
 
     #[test]
@@ -4492,18 +3925,10 @@ requirements:
         let (tempdir, _, _) = load_fixture_workspace();
         let baseline = init_git_repo(tempdir.path());
         fs::write(
-            tempdir.path().join("spec/requirement.yaml"),
-            r#"schema: mitase/authoring/v2
-kind: requirements
-namespace: auth
-category: Authentication
-requirements:
-  - id: REQ-AUTH-001
-    title: Reject invalid credentials
-    description: Invalid credentials do not create a session.
-    priority: high
-    status: implemented
-    criteria: []
+            tempdir.path().join("spec/specification.yaml"),
+            r#"requirements:
+  REQ-AUTH-002:
+    statement: Replace the removed requirement with an independent promise.
 "#,
         )
         .unwrap();
@@ -4511,8 +3936,8 @@ requirements:
         let index = workspace.index().unwrap();
         let changed_files = vec![ChangedFile {
             status: ChangeStatus::Modified,
-            old_path: Some(RepoPath::new("spec/requirement.yaml").unwrap()),
-            new_path: Some(RepoPath::new("spec/requirement.yaml").unwrap()),
+            old_path: Some(RepoPath::new("spec/specification.yaml").unwrap()),
+            new_path: Some(RepoPath::new("spec/specification.yaml").unwrap()),
             hunks: vec![],
         }];
         let result = validate(&ValidationContext {
@@ -4542,7 +3967,7 @@ requirements:
         fs::write(
             repository.path().join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "workspace:\n",
                 "  spec_roots: [spec]\n",
                 "  excludes: []\n",
@@ -4566,28 +3991,7 @@ requirements:
         fs::write(repository.path().join("obsolete.txt"), "legacy\n").expect("artifact");
         fs::write(
             repository.path().join("spec/feature.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: sample\n",
-                "category: Sample\n",
-                "features:\n",
-                "  - id: FEAT-TEST-001\n",
-                "    title: Retire legacy artifact\n",
-                "    summary: Retire a legacy artifact.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: maintenance\n",
-                "        role: implementation\n",
-                "        facet: repository-tooling\n",
-                "        responsibility: Own the legacy artifact during retirement.\n",
-                "        owns:\n",
-                "          - id: legacy-artifact\n",
-                "            adapter: declared\n",
-                "            path: obsolete.txt\n",
-                "            selector: { kind: file }\n",
-                "        targets: []\n",
-            ),
+            "features:\n  FEAT-TEST-001:\n    targets: { legacy-artifact: obsolete.txt }\n    owns: [obsolete.txt]\n",
         )
         .expect("feature spec");
         let baseline = init_git_repo(repository.path());
@@ -4707,35 +4111,16 @@ requirements:
         fs::write(
             tempdir.path().join("spec/feature.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: sample\n",
-                "category: Sample\n",
                 "features:\n",
-                "  - id: FEAT-TEST-001\n",
-                "    title: Test\n",
-                "    summary: Test feature.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: source\n",
-                "        role: implementation\n",
-                "        facet: backend\n",
-                "        responsibility: Generate artifacts.\n",
-                "        targets:\n",
-                "          - { id: source, adapter: rust, path: src/generated.rs, selector: { kind: symbol, name: source }, claims: [] }\n",
-                "      - id: generated\n",
-                "        role: generated\n",
-                "        facet: backend\n",
-                "        responsibility: Generated artifacts.\n",
-                "        targets:\n",
-                "          - id: generated-a\n",
-                "            adapter: rust\n",
-                "            path: src/generated.rs\n",
-                "            selector: { kind: symbol, name: generated_a }\n",
-                "            claims:\n",
-                "              - kind: generated-from\n",
-                "                targets: [FEAT-TEST-001#binding.source/target.source]\n",
-                "          - { id: generated-b, adapter: rust, path: src/generated.rs, selector: { kind: symbol, name: generated_b }, claims: [] }\n",
+                "  FEAT-TEST-001:\n",
+                "    targets:\n",
+                "      source: src/generated.rs#symbol=source\n",
+                "      generated-a:\n",
+                "        ref: src/generated.rs#symbol=generated_a\n",
+                "        generated_from: [spec:FEAT-TEST-001#target.source]\n",
+                "      generated-b:\n",
+                "        ref: src/generated.rs#symbol=generated_b\n",
+                "        generated_from: []\n",
             ),
         )
         .expect("feature spec");
@@ -4861,7 +4246,7 @@ requirements:
         fs::write(
             root.join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "workspace:\n",
                 "  spec_roots: [spec]\n",
                 "  excludes: []\n",
@@ -4895,110 +4280,17 @@ requirements:
         write_quality_workspace_base(tempdir.path(), "pub fn implementation() {}\n");
         fs::write(
             tempdir.path().join("spec/philosophy.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: philosophies\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "philosophies:\n",
-                "  - id: PHIL-QUALITY-001\n",
-                "    title: Meaningful layers\n",
-                "    summary: Each layer carries its own meaning.\n",
-                "    principles:\n",
-                "      - { id: distinct-meaning, statement: Each layer preserves meaning its neighbors do not express., applies_to: [product] }\n",
-                "    bindings: []\n",
-            ),
+            "philosophies:\n  PHIL-QUALITY-001:\n    description: Each layer carries its own meaning.\n    principles:\n      distinct-meaning:\n        statement: Each layer preserves meaning its neighbors do not express.\n        applies_to: [product]\n",
         )
         .expect("philosophy fixture");
         fs::write(
             tempdir.path().join("spec/policy.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: policies\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "policies:\n",
-                "  - id: POL-QUALITY-001\n",
-                "    title: Generic dashboard responses\n",
-                "    summary: Dashboard failures share one public shape.\n",
-                "    description: Dashboard failures expose one generic response to every caller in every region.\n",
-                "    rules:\n",
-                "      - id: generic-response\n",
-                "        level: should\n",
-                "        statement: Dashboard failures expose one generic response to every caller in every region.\n",
-                "        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: japanese-response\n",
-                "        level: should\n",
-                "        statement: ダッシュボードの失敗はすべての呼び出し元に対して汎用的な応答を返すものとする\n",
-                "        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: short-rule\n",
-                "        level: should\n",
-                "        statement: Must be secure.\n",
-                "        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "    bindings: []\n",
-                "  - id: POL-QUALITY-002\n",
-                "    title: Credential rotation\n",
-                "    summary: Credentials rotate on a documented schedule.\n",
-                "    description: Contributors rotate credentials on a documented schedule.\n",
-                "    rules:\n",
-                "      - id: rotation\n",
-                "        level: should\n",
-                "        statement: Credentials must rotate before the documented expiry window closes.\n",
-                "        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "    bindings: []\n",
-                "  - id: POL-QUALITY-003\n",
-                "    title: Undescribed policy\n",
-                "    summary: A policy without a description stays silent.\n",
-                "    rules:\n",
-                "      - id: undescribed\n",
-                "        level: should\n",
-                "        statement: Every release records its provenance in the release manifest for audit purposes.\n",
-                "        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "    bindings: []\n",
-            ),
+            "policies:\n  POL-QUALITY-001:\n    description: Dashboard failures expose one generic response to every caller in every region.\n    rules:\n      generic-response:\n        statement: Dashboard failures expose one generic response to every caller in every region.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n      japanese-response:\n        statement: ダッシュボードの失敗はすべての呼び出し元に対して汎用的な応答を返すものとする\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n      short-rule:\n        statement: Must be secure.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n  POL-QUALITY-002:\n    description: Contributors rotate credentials on a documented schedule.\n    rules:\n      rotation:\n        statement: Credentials must rotate before the documented expiry window closes.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n  POL-QUALITY-003:\n    rules:\n      undescribed:\n        statement: Every release records its provenance in the release manifest for audit purposes.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n",
         )
         .expect("policy fixture");
         fs::write(
             tempdir.path().join("spec/requirement.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirements\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "requirements:\n",
-                "  - id: REQ-QUALITY-001\n",
-                "    title: Dashboard failure shape\n",
-                "    description: Dashboard failures share the generic shape.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: echo\n",
-                "        kind: behavior\n",
-                "        statement: dashboard failures expose one generic response to every caller in every region.\n",
-                "        governed_by: [POL-QUALITY-001#rule.generic-response]\n",
-                "      - id: japanese-echo\n",
-                "        kind: behavior\n",
-                "        statement: 「ダッシュボードの失敗は、すべての呼び出し元に対して汎用的な応答を返すものとする。」\n",
-                "        governed_by: [POL-QUALITY-001#rule.japanese-response]\n",
-                "      - id: ungoverned-echo\n",
-                "        kind: behavior\n",
-                "        statement: Dashboard failures expose one generic response to every caller in every region.\n",
-                "        governed_by: []\n",
-                "      - id: negated-echo\n",
-                "        kind: behavior\n",
-                "        statement: Dashboard failures must never expose one generic response to any caller in any region.\n",
-                "        governed_by: [POL-QUALITY-001#rule.generic-response]\n",
-                "      - id: short-echo\n",
-                "        kind: behavior\n",
-                "        statement: Must be secure.\n",
-                "        governed_by: [POL-QUALITY-001#rule.short-rule]\n",
-                "    bindings: []\n",
-            ),
+            "requirements:\n  REQ-QUALITY-001:\n    description: Dashboard failures share the generic shape.\n    criteria:\n      echo:\n        statement: dashboard failures expose one generic response to every caller in every region.\n        governed_by: [POL-QUALITY-001#rule.generic-response]\n      japanese-echo:\n        statement: 「ダッシュボードの失敗は、すべての呼び出し元に対して汎用的な応答を返すものとする。」\n        governed_by: [POL-QUALITY-001#rule.japanese-response]\n      ungoverned-echo:\n        statement: Dashboard failures expose one generic response to every caller in every region.\n      negated-echo:\n        statement: Dashboard failures must never expose one generic response to any caller in any region.\n        governed_by: [POL-QUALITY-001#rule.generic-response]\n      short-echo:\n        statement: Must be secure.\n        governed_by: [POL-QUALITY-001#rule.short-rule]\n",
         )
         .expect("requirement fixture");
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
@@ -5022,831 +4314,226 @@ requirements:
                 "pub fn frag_a() {}\n",
                 "pub fn frag_b() {}\n",
                 "pub fn frag_c() {}\n",
+                "pub fn frag_d() {}\n",
+                "pub fn frag_e() {}\n",
+                "pub fn frag_f() {}\n",
                 "pub fn cohesive() {}\n",
-                "pub fn sparse_one() {}\n",
-                "pub fn sparse_two() {}\n",
                 "pub fn duplicate() {}\n",
-                "pub fn solo_t13() {}\n",
-                "pub fn solo_t14() {}\n",
-                "pub fn parallel() {}\n",
-                "pub fn quality_harness() {}\n",
+                "pub fn twin_a() {}\n",
+                "pub fn twin_b() {}\n",
                 "pub fn q2_solo() {}\n",
-                "pub fn q2_vault() {}\n",
+                "pub fn q2_guarded() {}\n",
                 "pub fn q2_coin() {}\n",
                 "pub fn q2_multi() {}\n",
             ),
         );
-        fs::create_dir_all(tempdir.path().join("tests")).expect("tests dir");
-        fs::write(
-            tempdir.path().join("tests/quality_proof.rs"),
-            "#[test]\nfn quality_proof() { assert!(true); }\n",
-        )
-        .expect("native quality proof test");
         fs::write(
             tempdir.path().join("spec/philosophy.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: philosophies\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "philosophies:\n",
-                "  - id: PHIL-Q-001\n",
-                "    title: Cohesive layers\n",
-                "    summary: Responsibilities stay together.\n",
-                "    principles:\n",
-                "      - { id: graph-meaning, statement: Implementation groups reveal requirement cohesion., applies_to: [product] }\n",
-                "    bindings: []\n",
-            ),
+            "philosophies:\n  PHIL-Q-001:\n    principles:\n      graph-meaning:\n        statement: Implementation groups reveal requirement cohesion.\n",
         )
         .expect("philosophy fixture");
         fs::write(
             tempdir.path().join("spec/policy.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: policies\n",
-                "namespace: test\n",
-                "category: Quality\n",
                 "policies:\n",
-                "  - id: POL-Q-001\n",
-                "    title: Widget governance\n",
-                "    summary: Widget work follows documented review.\n",
-                "    description: Graph quality fixture policy for cohesion checks.\n",
+                "  POL-Q-001:\n",
                 "    rules:\n",
-                "      - id: common\n",
-                "        level: should\n",
+                "      common:\n",
                 "        statement: Shared widget decisions must pass through the documented widget review before release.\n",
                 "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: other\n",
-                "        level: should\n",
+                "      other:\n",
                 "        statement: Widget telemetry must use the documented channel with sampling enabled.\n",
                 "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "    bindings: []\n",
-                "  - id: POL-Q2-001\n",
-                "    title: Single dashboard bound\n",
-                "    summary: One rule per narrow decision.\n",
-                "    description: One-off policy fixture for single-criterion rules.\n",
-                "    rules:\n",
-                "      - id: solo\n",
-                "        level: should\n",
-                "        statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: guarded\n",
-                "        level: should\n",
-                "        statement: Secrets must never leave the encrypted vault boundary under any circumstance.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: coincidental\n",
-                "        level: should\n",
-                "        statement: Widget badges must refresh at most 4 times per session cycle.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "      - id: multi\n",
-                "        level: should\n",
-                "        statement: Widget labels must follow glossary v2 for every release.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
-                "        applies_to: { roles: [implementation] }\n",
-                "    bindings:\n",
-                "      - id: solo-evidence\n",
-                "        role: enforcement\n",
-                "        facet: graph\n",
-                "        responsibility: Enforce the digest bundle bound.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_solo }\n",
-                "            claims:\n",
-                "              - { kind: enforces, rule: POL-Q2-001#rule.solo }\n",
-                "      - id: multi-evidence\n",
-                "        role: enforcement\n",
-                "        facet: graph\n",
-                "        responsibility: Enforce the label glossary.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_multi }\n",
-                "            claims:\n",
-                "              - { kind: enforces, rule: POL-Q2-001#rule.multi }\n",
             ),
         )
         .expect("policy fixture");
         fs::write(
-            tempdir.path().join("spec/requirement.yaml"),
+            tempdir.path().join("spec/one-off-policy.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirements\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "requirements:\n",
-                "  - id: REQ-Q-001\n",
-                "    title: Fragmented widget\n",
-                "    description: Widget work split across three groups.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: frag-1\n",
-                "        kind: behavior\n",
-                "        statement: Widget archives must open with the most recent entry visible without scrolling.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: frag-2\n",
-                "        kind: behavior\n",
-                "        statement: Widget archives must preserve the visible entry across a manual refresh cycle.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: frag-3\n",
-                "        kind: behavior\n",
-                "        statement: Widget exports must carry the originating form label for every retained entry.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: frag-4\n",
-                "        kind: behavior\n",
-                "        statement: Widget exports must record the export moment alongside the entry payload.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: frag-5\n",
-                "        kind: behavior\n",
-                "        statement: Widget restores must keep the archive readable while a restore is in progress.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: frag-6\n",
-                "        kind: behavior\n",
-                "        statement: Widget restores must leave an audit note whenever a draft is replaced.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-002\n",
-                "    title: Cohesive widget\n",
-                "    description: Widget work with one implementation story.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: coh-1\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must match entries by title prefix within one keystroke budget.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: coh-2\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must rank exact title matches above partial matches.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: coh-3\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must ignore archived entries unless the archive scope is open.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: coh-4\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must clear the result list when the query becomes empty.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: coh-5\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must announce result counts through the accessible status channel.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: coh-6\n",
-                "        kind: behavior\n",
-                "        statement: Widget search must restore focus to the query field after the list closes.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-003\n",
-                "    title: Planned widget\n",
-                "    description: Future widget work without current evidence.\n",
-                "    priority: medium\n",
-                "    status: planned\n",
-                "    criteria:\n",
-                "      - id: plan-1\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must reconcile one offline batch per cycle.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: plan-2\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must surface conflicts before applying remote edits.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: plan-3\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must retry dropped batches with backoff.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: plan-4\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must compress payloads above the size threshold.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: plan-5\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must log every applied batch for later audit.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: plan-6\n",
-                "        kind: behavior\n",
-                "        statement: Planned widget sync must pause while the device is offline.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-004\n",
-                "    title: Retired widget\n",
-                "    description: Widget work whose targets are gone.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: abs-1\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have shown counts beside the entry title.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: abs-2\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have refreshed on every entry update.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: abs-3\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have hidden zero counts by default.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: abs-4\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have announced changes accessibly.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: abs-5\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have survived theme switches.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: abs-6\n",
-                "        kind: behavior\n",
-                "        statement: Retired widget badges must have degraded gracefully offline.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-005\n",
-                "    title: Sparse widget\n",
-                "    description: Widget work missing one implementation link.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: sparse-1\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must apply one predicate per control.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: sparse-2\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must combine predicates conjunctively.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: sparse-3\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must reset when the scope changes.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: sparse-4\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must persist across sessions.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: sparse-5\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must expose their state to tests.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: sparse-6\n",
-                "        kind: behavior\n",
-                "        statement: Sparse widget filters must debounce rapid control changes.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-016\n",
-                "    title: Graph harness\n",
-                "    description: The proof harness itself is specified.\n",
-                "    priority: low\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: harness-ready\n",
-                "        kind: behavior\n",
-                "        statement: The graph fixture harness must expose one entry point for every proof run.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
+                "policies:\n",
+                "  POL-Q2-001:\n",
+                "    rules:\n",
+                "      solo:\n",
+                "        statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
+                "        enforced_by: [src/lib.rs#symbol=q2_solo]\n",
+                "      guarded:\n",
+                "        statement: Secrets must never leave the encrypted vault boundary under any circumstance.\n",
+                "        enforced_by: [src/lib.rs#symbol=q2_guarded]\n",
+                "      coincidental:\n",
+                "        statement: Widget badges must refresh at most 4 times per session cycle.\n",
+                "        enforced_by: [src/lib.rs#symbol=q2_coin]\n",
+                "      multi:\n",
+                "        statement: Widget labels must follow glossary v2 for every release.\n",
+                "        enforced_by: [src/lib.rs#symbol=q2_multi]\n",
             ),
         )
-        .expect("requirement fixture");
+        .expect("one-off policy fixture");
+
+        let requirements_path = tempdir.path().join("spec/requirement.yaml");
+        let mut requirements = String::from("requirements:\n");
+        let mut append = |id: &str, status: &str, rows: Vec<(String, String, Option<String>)>| {
+            requirements.push_str(&format!("  {id}:\n"));
+            if status == "planned" {
+                requirements.push_str("    status: planned\n");
+            }
+            requirements.push_str("    criteria:\n");
+            for (criterion, statement, relation) in rows {
+                requirements.push_str(&format!(
+                    "      {criterion}:\n        statement: {statement}\n"
+                ));
+                if let Some(relation) = relation {
+                    requirements.push_str(&format!("        {relation}\n"));
+                }
+            }
+        };
+        let fragmented_statements = [
+            "Widget archives must open with the most recent entry visible without scrolling.",
+            "Widget archives must preserve the visible entry across a manual refresh cycle.",
+            "Widget exports must carry the originating form label for every retained entry.",
+            "Widget exports must record the export moment alongside the entry payload.",
+            "Widget restores must keep the archive readable while a restore is in progress.",
+            "Widget restores must leave an audit note whenever a draft is replaced.",
+        ];
+        let targets = ["a1", "a2", "b1", "b2", "c1", "c2"];
+        append(
+            "REQ-Q-001",
+            "current",
+            fragmented_statements
+                .iter()
+                .enumerate()
+                .map(|(i, statement)| {
+                    let target = targets[i];
+                    let feature = match i / 2 { 0 => "FEAT-Q-A", 1 => "FEAT-Q-B", _ => "FEAT-Q-C" };
+                    (
+                        format!("frag-{}", i + 1),
+                        format!("'{statement}'"),
+                        Some(format!("governed_by: [POL-Q-001#rule.common]\n        implements: spec:{feature}#target.{target}")),
+                    )
+                })
+                .collect(),
+        );
+        let cohesive = (1..=6).map(|i| (
+            format!("coh-{i}"),
+            format!("'Widget search must support behavior {i} with the cohesive search implementation.'"),
+            Some("governed_by: [POL-Q-001#rule.common]\n        implements: spec:FEAT-Q-COH#target.search".into()),
+        )).collect();
+        append("REQ-Q-002", "current", cohesive);
+        let planned = (1..=6).map(|i| (
+            format!("plan-{i}"),
+            format!("'Planned widget synchronization behavior {i} remains outside the current release.'"),
+            Some("governed_by: [POL-Q-001#rule.common]".into()),
+        )).collect();
+        append("REQ-Q-003", "planned", planned);
+        let unresolved = (1..=6)
+            .map(|i| {
+                (
+                    format!("abs-{i}"),
+                    format!(
+                        "'Retired widget badge behavior {i} has no current implementation target.'"
+                    ),
+                    Some("governed_by: [POL-Q-001#rule.common]".into()),
+                )
+            })
+            .collect();
+        append("REQ-Q-004", "current", unresolved);
+        let sparse = (1..=6).map(|i| (
+            format!("sparse-{i}"),
+            format!("'Sparse widget filter behavior {i} remains grouped under one implementation.'"),
+            Some("governed_by: [POL-Q-001#rule.common]\n        implements: spec:FEAT-Q-SPARSE#target.filters".into()),
+        )).collect();
+        append("REQ-Q-005", "current", sparse);
+        append(
+            "REQ-Q-016",
+            "current",
+            vec![(
+                "harness-ready".into(),
+                "'The graph fixture harness must expose one entry point for every proof run.'"
+                    .into(),
+                Some("governed_by: [POL-Q-001#rule.common]".into()),
+            )],
+        );
+        fs::write(requirements_path, requirements).expect("requirement fixture");
+
+        let duplicate_path = tempdir.path().join("spec/duplicates.yaml");
         fs::write(
-            tempdir.path().join("spec/requirement-duplicates.yaml"),
+            duplicate_path,
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirements\n",
-                "namespace: test\n",
-                "category: Quality\n",
                 "requirements:\n",
-                "  - id: REQ-Q-010\n",
-                "    title: Duplicate holder A\n",
-                "    description: First holder of the duplicated obligation.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "  REQ-Q-010:\n",
                 "    criteria:\n",
-                "      - id: dup-a\n",
-                "        kind: behavior\n",
+                "      dup-a:\n",
                 "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
                 "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-011\n",
-                "    title: Duplicate holder B\n",
-                "    description: Second holder of the duplicated obligation.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-011:\n",
                 "    criteria:\n",
-                "      - id: dup-b\n",
-                "        kind: behavior\n",
+                "      dup-b:\n",
                 "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
                 "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-012\n",
-                "    title: Text-only twin\n",
-                "    description: Same words under another rule with a shared target.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-012:\n",
                 "    criteria:\n",
-                "      - id: text-twin\n",
-                "        kind: behavior\n",
+                "      text-twin:\n",
                 "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
                 "        governed_by: [POL-Q-001#rule.other]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-013\n",
-                "    title: Target twin A\n",
-                "    description: Same rule with a separate target.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-013:\n",
                 "    criteria:\n",
-                "      - id: twin-a\n",
-                "        kind: behavior\n",
+                "      twin-a:\n",
                 "        statement: Widget exports must include the originating form label for every retained entry.\n",
                 "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-014\n",
-                "    title: Target twin B\n",
-                "    description: Same rule with another separate target.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-014:\n",
                 "    criteria:\n",
-                "      - id: twin-b\n",
-                "        kind: behavior\n",
-                "        statement: Widget exports must include the originating form label for every retained entry.\n",
+                "      twin-b:\n",
+                "        statement: Widget exports must include a distinct color for every retained entry.\n",
                 "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q-015\n",
-                "    title: Parallel pair\n",
-                "    description: Same obligation twice in one requirement.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q2-001:\n",
                 "    criteria:\n",
-                "      - id: par-1\n",
-                "        kind: behavior\n",
-                "        statement: Widget restores must confirm the target entry before replacing the visible draft.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "      - id: par-2\n",
-                "        kind: behavior\n",
-                "        statement: Widget restores must confirm the target entry before replacing the visible draft.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "    bindings: []\n",
-            ),
-        )
-        .expect("requirement duplicates fixture");
-        fs::write(
-            tempdir.path().join("spec/requirement-oneoff.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirements\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "requirements:\n",
-                "  - id: REQ-Q2-001\n",
-                "    title: Digest bundle\n",
-                "    description: Bundle digests for offline review.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
-                "    criteria:\n",
-                "      - id: solo-c\n",
-                "        kind: behavior\n",
-                "        statement: Widget digests must bundle up to 4 entries in each signed envelope for offline review.\n",
+                "      solo-c:\n",
+                "        statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
                 "        governed_by: [POL-Q2-001#rule.solo]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q2-002\n",
-                "    title: Vault ceremony\n",
-                "    description: Rotate vault credentials.\n",
-                "    priority: high\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q2#target.solo\n",
+                "  REQ-Q2-002:\n",
                 "    criteria:\n",
-                "      - id: vault-c\n",
-                "        kind: behavior\n",
-                "        statement: Operators must rotate vault credentials through the documented ceremony.\n",
+                "      guarded-c:\n",
+                "        statement: A secure vault boundary must protect the repository token at all times.\n",
                 "        governed_by: [POL-Q2-001#rule.guarded]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q2-003\n",
-                "    title: Badge checksums\n",
-                "    description: Verify badge exports.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q2#target.guarded\n",
+                "  REQ-Q2-003:\n",
                 "    criteria:\n",
-                "      - id: coin-c\n",
-                "        kind: behavior\n",
-                "        statement: Archive exports must include 4 checksum characters for verification.\n",
+                "      coin-c:\n",
+                "        statement: A secure and careful handling process must protect all user data everywhere.\n",
                 "        governed_by: [POL-Q2-001#rule.coincidental]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q2-004\n",
-                "    title: Label glossary surfaces\n",
-                "    description: Label every surface.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q2#target.coin\n",
+                "  REQ-Q2-004:\n",
                 "    criteria:\n",
-                "      - id: multi-a\n",
-                "        kind: behavior\n",
-                "        statement: Widget labels must follow glossary v2 on all surfaces.\n",
+                "      multi-a:\n",
+                "        statement: Widget labels must support the glossary in every published release.\n",
                 "        governed_by: [POL-Q2-001#rule.multi]\n",
-                "    bindings: []\n",
-                "  - id: REQ-Q2-005\n",
-                "    title: Label glossary regions\n",
-                "    description: Label every region.\n",
-                "    priority: medium\n",
-                "    status: implemented\n",
+                "        implements: spec:FEAT-Q2#target.multi\n",
+                "  REQ-Q2-005:\n",
                 "    criteria:\n",
-                "      - id: multi-b\n",
-                "        kind: behavior\n",
-                "        statement: Widget labels must follow glossary v2 across regions.\n",
+                "      multi-b:\n",
+                "        statement: Widget labels must match the glossary for all shipped releases.\n",
                 "        governed_by: [POL-Q2-001#rule.multi]\n",
-                "    bindings: []\n",
+                "        implements: spec:FEAT-Q2#target.multi\n",
             ),
         )
-        .expect("requirement oneoff fixture");
-        fs::write(
-            tempdir.path().join("spec/feature.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "features:\n",
-                "  - id: FEAT-Q-A\n",
-                "    title: Archive view\n",
-                "    summary: Show the archive.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: archive\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Render the widget archive.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: frag_a }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-1 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-2 }\n",
-                "  - id: FEAT-Q-B\n",
-                "    title: Archive export\n",
-                "    summary: Export the archive.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: archive\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Export the widget archive.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: frag_b }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-3 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-4 }\n",
-                "  - id: FEAT-Q-C\n",
-                "    title: Archive restore\n",
-                "    summary: Restore the archive.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: archive\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Restore the widget archive.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: frag_c }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-5 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-001#criterion.frag-6 }\n",
-                "  - id: FEAT-Q-COH\n",
-                "    title: Widget search\n",
-                "    summary: Search the widget.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: search\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Implement widget search.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: cohesive }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-1 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-2 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-3 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-4 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-5 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-002#criterion.coh-6 }\n",
-                "  - id: FEAT-Q-RET\n",
-                "    title: Retired badges\n",
-                "    summary: Former badge rendering.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: badges\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Rendered entry badges.\n",
-                "        targets:\n",
-                "          - id: old\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: absent_widget }\n",
-                "            lifecycle: absent\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-1 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-2 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-3 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-4 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-5 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-004#criterion.abs-6 }\n",
-                "  - id: FEAT-Q-SPARSE\n",
-                "    title: Widget filters\n",
-                "    summary: Filter the widget.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: filters\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Implement widget filters.\n",
-                "        targets:\n",
-                "          - id: primary\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: sparse_one }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-005#criterion.sparse-1 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-005#criterion.sparse-2 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-005#criterion.sparse-3 }\n",
-                "          - id: secondary\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: sparse_two }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-005#criterion.sparse-4 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-005#criterion.sparse-5 }\n",
-                "  - id: FEAT-Q-D\n",
-                "    title: Archive retention\n",
-                "    summary: Retain every entry.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: retention\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Retain every submitted entry.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: duplicate }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-010#criterion.dup-a }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-011#criterion.dup-b }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-012#criterion.text-twin }\n",
-                "  - id: FEAT-Q-E\n",
-                "    title: Export labels A\n",
-                "    summary: Label exports one way.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: labels\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Label exports.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: solo_t13 }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-013#criterion.twin-a }\n",
-                "  - id: FEAT-Q-F\n",
-                "    title: Export labels B\n",
-                "    summary: Label exports another way.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: labels\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Label exports.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: solo_t14 }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-014#criterion.twin-b }\n",
-                "  - id: FEAT-Q-G\n",
-                "    title: Restore confirmation\n",
-                "    summary: Confirm restores.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: restore\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Confirm entry restores.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: parallel }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-015#criterion.par-1 }\n",
-                "              - { kind: satisfies, criterion: REQ-Q-015#criterion.par-2 }\n",
-                "  - id: FEAT-Q-VERIFY\n",
-                "    title: Graph proof\n",
-                "    summary: Prove the graph fixture.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: harness-impl\n",
-                "        role: implementation\n",
-                "        facet: verification\n",
-                "        responsibility: Expose the graph fixture harness.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: quality_harness }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q-016#criterion.harness-ready }\n",
-                "      - id: proof\n",
-                "        role: verification\n",
-                "        facet: verification\n",
-                "        responsibility: Prove the graph fixture criteria.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: tests/quality_proof.rs\n",
-                "            selector: { kind: test, name: quality_proof }\n",
-                "            claims:\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q2-001#criterion.solo-c\n",
-                "                covers: [FEAT-Q2-SOLO#binding.impl/target.main]\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q2-002#criterion.vault-c\n",
-                "                covers: [FEAT-Q2-VAULT#binding.impl/target.main]\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q2-003#criterion.coin-c\n",
-                "                covers: [FEAT-Q2-COIN#binding.impl/target.main]\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q2-004#criterion.multi-a\n",
-                "                covers: [FEAT-Q2-MULTI#binding.impl/target.main]\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q2-005#criterion.multi-b\n",
-                "                covers: [FEAT-Q2-MULTI#binding.impl/target.main]\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-Q-016#criterion.harness-ready\n",
-                "                covers: [FEAT-Q-VERIFY#binding.harness-impl/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-1\n",
-"                covers: [FEAT-Q-A#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-2\n",
-"                covers: [FEAT-Q-A#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-3\n",
-"                covers: [FEAT-Q-B#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-4\n",
-"                covers: [FEAT-Q-B#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-5\n",
-"                covers: [FEAT-Q-C#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-001#criterion.frag-6\n",
-"                covers: [FEAT-Q-C#binding.archive/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-1\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-2\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-3\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-4\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-5\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-002#criterion.coh-6\n",
-"                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-005#criterion.sparse-1\n",
-"                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-005#criterion.sparse-2\n",
-"                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-005#criterion.sparse-3\n",
-"                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-005#criterion.sparse-4\n",
-"                covers: [FEAT-Q-SPARSE#binding.filters/target.secondary]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-005#criterion.sparse-5\n",
-"                covers: [FEAT-Q-SPARSE#binding.filters/target.secondary]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-010#criterion.dup-a\n",
-"                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-011#criterion.dup-b\n",
-"                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-012#criterion.text-twin\n",
-"                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-013#criterion.twin-a\n",
-"                covers: [FEAT-Q-E#binding.labels/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-014#criterion.twin-b\n",
-"                covers: [FEAT-Q-F#binding.labels/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-015#criterion.par-1\n",
-"                covers: [FEAT-Q-G#binding.restore/target.main]\n",
-"              - kind: verifies\n",
-"                criterion: REQ-Q-015#criterion.par-2\n",
-"                covers: [FEAT-Q-G#binding.restore/target.main]\n",
-            ),
-        )
-        .expect("feature fixture");
-        fs::write(
-            tempdir.path().join("spec/feature-oneoff.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Quality\n",
-                "features:\n",
-                "  - id: FEAT-Q2-SOLO\n",
-                "    title: Digest bundling\n",
-                "    summary: Bundle digests.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: impl\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Bundle digests for offline review.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_solo }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q2-001#criterion.solo-c }\n",
-                "  - id: FEAT-Q2-VAULT\n",
-                "    title: Vault rotation\n",
-                "    summary: Rotate the vault.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: impl\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Rotate vault credentials.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_vault }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q2-002#criterion.vault-c }\n",
-                "  - id: FEAT-Q2-COIN\n",
-                "    title: Badge checksums\n",
-                "    summary: Checksum badge exports.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: impl\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Checksum badge exports.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_coin }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q2-003#criterion.coin-c }\n",
-                "  - id: FEAT-Q2-MULTI\n",
-                "    title: Label glossary\n",
-                "    summary: Apply the label glossary.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: impl\n",
-                "        role: implementation\n",
-                "        facet: graph\n",
-                "        responsibility: Apply the label glossary.\n",
-                "        targets:\n",
-                "          - id: main\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: q2_multi }\n",
-                "            claims:\n",
-                "              - { kind: satisfies, criterion: REQ-Q2-004#criterion.multi-a }\n",
-                "              - { kind: satisfies, criterion: REQ-Q2-005#criterion.multi-b }\n",
-            ),
-        )
-        .expect("feature oneoff fixture");
+        .expect("duplicate requirements fixture");
+
+        let features = concat!(
+            "features:\n",
+            "  FEAT-Q-A:\n    targets: { a1: src/lib.rs#symbol=frag_a, a2: src/lib.rs#symbol=frag_b }\n",
+            "  FEAT-Q-B:\n    targets: { b1: src/lib.rs#symbol=frag_c, b2: src/lib.rs#symbol=frag_d }\n",
+            "  FEAT-Q-C:\n    targets: { c1: src/lib.rs#symbol=frag_e, c2: src/lib.rs#symbol=frag_f }\n",
+            "  FEAT-Q-COH:\n    targets: { search: src/lib.rs#symbol=cohesive }\n",
+            "  FEAT-Q-SPARSE:\n    targets: { filters: src/lib.rs#symbol=cohesive }\n",
+            "  FEAT-Q-DUP:\n    targets: { archive: src/lib.rs#symbol=duplicate }\n",
+            "  FEAT-Q2:\n    targets:\n      solo: src/lib.rs#symbol=q2_solo\n      guarded: src/lib.rs#symbol=q2_guarded\n      coin: src/lib.rs#symbol=q2_coin\n      multi: src/lib.rs#symbol=q2_multi\n",
+        );
+        fs::write(tempdir.path().join("spec/features.yaml"), features).expect("feature fixture");
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
         (tempdir, workspace, index)

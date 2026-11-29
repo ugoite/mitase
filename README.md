@@ -57,24 +57,22 @@ for the decision, acceptance gates, and follow-up sequence.
 mise run check:repo
 ```
 
-The normal v1 CLI is intentionally limited to specification operations:
+The CLI is intentionally limited to specification operations:
 `mitase check`, `mitase validate`, `mitase readiness report`,
 `mitase config effective`, `mitase normalize`, `mitase query`, `mitase show`,
-`mitase list`, `mitase report pr`, and `mitase report facets`. The re-foundation removes execution
-commands rather than replacing them with compatibility aliases. Bounded
-bootstrap initialization of Mitase-owned metadata is the single
+`mitase list`, `mitase report graph`, `mitase report proofs`, `mitase report pr`,
+and `mitase report facets`. The re-foundation removes execution commands.
+Bounded bootstrap initialization of Mitase-owned metadata is the single
 workspace-writing exception to this specification-only posture
 ([ADR 0003](docs/project/adr-0003-bounded-bootstrap-initialization.md)). Use
 `--format text` for the default
 Balanced Hybrid human view, `--format compact` for one-line CI records, and
 `--format json` for the stable machine contract.
 
-The explicit `mitase migrate <source> --stdout` helper is a read-only v0.1 to
-v0.2 authoring transition. It is not part of normal `check` or `validate`
-loading and never writes to a workspace; see the
-[migration guide](docs/workflows/repository/migration.md).
+Mitase authoring is described in the [sparse authoring guide](docs/workflows/repository/authoring-v3.md).
 
-See [the v1 architecture](docs/understand/model/v1-architecture.md).
+
+See [the architecture](docs/understand/model/architecture.md).
 
 ## Repository development
 

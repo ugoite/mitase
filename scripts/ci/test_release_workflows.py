@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,7 @@ ROOT = Path(__file__).parents[2]
 CANDIDATE = ROOT / ".github/workflows/release-candidate.yml"
 PUBLISH = ROOT / ".github/workflows/release-publish.yml"
 ACCEPTANCE = ROOT / "scripts/ci/check-release-acceptance.sh"
+DEBT_AUDIT = ROOT / "scripts/ci/check-v3-cutover-debt.py"
 PACKAGE = ROOT / "scripts/ci/package-release.sh"
 PACKAGE_SMOKE = ROOT / "scripts/ci/verify-packaged-release.sh"
 RELEASE_MANIFEST = ROOT / "scripts/ci/release_manifest.py"
@@ -48,9 +50,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         workspace_versions = re.findall(
             r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.2.5"$', lock
         )
-        self.assertEqual(len(workspace_versions), 10)
+        # The migration crate was removed by the v0.3 breaking authoring cutover.
+        self.assertEqual(len(workspace_versions), 9)
         self.assertIn('DEFAULT_VERSION_SELECTOR="v0.2.5"', installer)
-        self.assertIn("`0.2.x` (active)", acceptance)
+        self.assertIn("Earlier release tags remain immutable", acceptance)
         self.assertIn("first stable release", release_notes)
         self.assertIn("not supported release channels", release_notes)
 
@@ -113,25 +116,35 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("- package-smoke", workflow)
         self.assertNotIn(".zip", workflow)
 
-    def test_v2_smoke_paths_use_the_v2_fixture_and_v1_rejection_contract(self) -> None:
+    def test_v3_smoke_paths_use_the_v3_fixture_and_reject_authoring_v2(self) -> None:
         workflow = CANDIDATE.read_text(encoding="utf-8")
         package_smoke = PACKAGE_SMOKE.read_text(encoding="utf-8")
         installed_smoke = (ROOT / "scripts/ci/installed-binary-smoke.sh").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn("ugoite-current-ops-v2", workflow)
-        self.assertIn("v0.2.*", workflow)
-        self.assertIn("fixtures/v1/valid-web-app", package_smoke)
-        self.assertIn("MITASE-SOURCE-001", package_smoke)
-        self.assertIn("migrate", package_smoke)
+        self.assertIn("ugoite-current-ops-v3", workflow)
+        self.assertIn("v0.3.*", workflow)
+        self.assertIn("fixtures/rejected/authoring-v2", package_smoke)
+        self.assertIn("MITASE-AUTHORING-001", package_smoke)
+        self.assertNotIn("mitase migrate", package_smoke)
         for source in (installed_smoke,):
-            self.assertIn("ugoite-current-ops-v2", source)
-            self.assertIn("fixtures/v1/valid-web-app", source)
-            self.assertIn("MITASE-SOURCE-001", source)
-            self.assertIn("migrate", source)
-        self.assertIn("0.2.*", package_smoke)
-        self.assertIn("0.2.*", installed_smoke)
+            self.assertIn("ugoite-current-ops-v3", source)
+            self.assertIn("fixtures/rejected/authoring-v2", source)
+            self.assertIn("MITASE-AUTHORING-001", source)
+            self.assertNotIn("mitase migrate", source)
+        self.assertIn("0.3.*", package_smoke)
+        self.assertIn("0.3.*", installed_smoke)
+
+    def test_v3_release_acceptance_requires_the_cutover_debt_audit(self) -> None:
+        acceptance = ACCEPTANCE.read_text(encoding="utf-8")
+        self.assertIn("python3 scripts/ci/check-v3-cutover-debt.py", acceptance)
+        self.assertTrue(DEBT_AUDIT.is_file())
+        result = subprocess.run(
+            ["python3", str(DEBT_AUDIT)], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("v0.3 cutover debt audit passed", result.stdout)
 
     def test_package_tools_are_present(self) -> None:
         self.assertTrue(PACKAGE.is_file())
@@ -196,21 +209,20 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(ACCEPTANCE.stat().st_mode & 0o111)
         script = ACCEPTANCE.read_text(encoding="utf-8")
         for required in (
-            '0.2.*)',
-            "MITASE-SOURCE-001",
-            "mitase migrate",
-            "mitase_authoring_v2_preserves_v022_semantic_graph",
-            "self_hosted_config_preserves_the_exact_artifact_resolution_baseline",
-            "mitase/normalization-result/v1",
-            "cli_help_contract_fixture_matches_the_current_read_only_surface",
-            "public_cli_does_not_expose",
+            '0.3.*)',
+            "MITASE-AUTHORING-001",
+            "mitase/normalization-result/v2",
+            "mitase/authoring/v3",
+            "report proofs",
+            "report graph",
             "check-architecture.py",
         ):
             self.assertIn(required, script)
         for retired in (
-            "current_release_policy_keeps_dual_source_during_0_1_x",
-            "release_policy_switches_to_v2_only_for_the_0_2_line",
-            "mitase_authoring_v2_preserves_the_pre_migration_canonical_graph",
+            "mitase migrate",
+            "MITASE-SOURCE-001",
+            "fixtures/v1/valid-web-app",
+            "0.2.*)",
         ):
             self.assertNotIn(retired, script)
 

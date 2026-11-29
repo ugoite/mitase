@@ -1,78 +1,78 @@
 # Existing repository
 
-Adopt Mitase one connected capability at a time. The first goal is not repository-wide coverage; it is one implemented criterion with exact implementation ownership, an exact verification target, and current validation evidence.
+Adopt Mitase one capability at a time. Start with one independent promise,
+connect it to exact implementation and verification references, and let
+Mitase derive the Criterion, bindings, Proof obligation, and reverse links.
 
-The repository's Philosophy, Policy, Requirement, Criterion, and Feature
-documents remain the authority for what the repository means. Mitase interprets
-that specification, indexes its relationships, resolves exact Artifact
-targets, and validates the evidence. Adoption does not give Mitase ownership
-of planning, implementation, execution, testing, review, retries, or delivery.
+Mitase interprets repository-owned meaning and validates its exact relations.
+Planning, implementation, test execution, review, and delivery remain with
+external repository tooling.
 
-## 1. Initialize, then inspect what was discovered
-
-Start the same way as a new workspace:
+## 1. Initialize, then inspect discovery
 
 ```bash
 mitase init .
 mitase config effective .
 ```
 
-`init` writes the minimal `mitase.yaml` and the spec-root marker. Repository
-conventions resolve the standard spec root, excludes, inventory discovery,
-validation defaults from the existing checkout, so `config effective` shows
-what Mitase already recognizes before you write any
-configuration. Add explicit settings to `mitase.yaml` only where the resolved
-output misses something your first capability needs, such as a non-default
-spec root or an inventory provider the discovery did not pick up.
-
-Keep readiness off while inspecting inventory, and use the inventory subjects
-from `mitase readiness report . --format json` as discovery evidence only. Do
-not create a planned Feature that owns the repository, a source tree, or every
-discovered file.
+`init` creates only the minimal `mitase.yaml` and spec-root marker. Repository
+conventions resolve the standard spec root, excludes, inventory providers,
+and validation defaults. Add configuration only when a nonstandard boundary
+or provider cannot be derived. Readiness is an optional maturity view; it does
+not select which Proof obligations validation checks.
 
 ## 2. Connect one implemented capability
 
-Add one Philosophy → Policy → Requirement → Feature chain. The capability is current only when all of these are true:
-
-- the Requirement and Feature are `implemented`;
-- each implementation target satisfies a specific implemented criterion;
-- each implementation target has an exact declared verification relation whose `covers` list names that target;
-- ownership is exact or a bounded capability-level module/file scope;
-- the criterion has current exact target and verification evidence.
-
-A planned Feature can describe future intent, but it must not declare active ownership. Promote its status only with the implementation and verification evidence in the same reviewed change.
-
-## 3. Set a repository-wide readiness floor
-
-Readiness evaluates all current implemented criteria; its scope cannot be
-narrowed to selected probes. Set a floor only when the whole current
-specification is ready for it:
+Write a sparse Requirement with its independent statement and exact links:
 
 ```yaml
-validation:
-  preset: strict
-  readiness:
-    target: traceable
-    limits: { max_ownership_scope_units: 64 }
-  changed:
-    require_owned_changes: true
+requirements:
+  REQ-ACCOUNT-001:
+    statement: Repeating an account lookup returns the same account.
+    implements: crates/account/src/lookup.rs#symbol=lookup
+    verifies: crates/account/tests/lookup.rs#test=repeated_lookup_returns_same_account
 ```
 
-Run:
+This declares the meaning and its implementation and proof-owner relations
+once. A single statement derives one default Criterion. That Criterion creates
+one Proof obligation even if `verifies` is omitted. Strict validation requires
+an exact implementation and one eligible native test or trusted checker owner.
+Use explicit Criteria to separate independently refutable guarantees. Create a
+Feature only when an independent responsibility or shared boundary needs to be
+named.
+
+Planned items are catalog context and do not satisfy current obligations. Do
+not mark an unfinished current promise as planned to make validation pass.
+Once the implementation and owner are ready, run:
 
 ```bash
 mitase validate workspace .
+mitase check .
+```
+
+## 3. Raise maturity deliberately
+
+Readiness reports inventory and maturity over the same canonical graph and
+Proof assessment:
+
+```bash
 mitase readiness report . --format json
 ```
 
-The readiness report includes every implemented criterion and its exact targets. Planned work remains catalog context and does not become an owner.
+Use a repository-wide readiness target only when the additional maturity floor
+has independent value for the whole current specification. Readiness cannot
+hide an unimplemented or unowned current obligation; `strict` checks them all.
 
-## 4. Expand without weakening the boundary
+## 4. Expand without duplicating inventory
 
-Add the next capability at the repository's current readiness level. Raise the
-repository-wide target from `traceable` → `seedable` → `verifiable` only when
-every current capability has reached that level.
+Add the next independent promise and exact references. Inventory already
+discovers supported symbols and tests, so author public behavior and ownership
+boundaries rather than a catalog of every symbol, helper, reverse link, runner
+command, or test case. Use exact refs for relationships; do not infer them from
+names or directories.
 
-Native inventory already identifies public symbols. Author only independent public behavior or contract boundaries; do not copy the discovered symbol list into Feature targets.
-
-Import and suggestion automation remains follow-up work. This path is intentionally manual, bounded, and evidence-preserving; it does not claim that an existing repository is self-hosted after its first slice.
+The examples show Rust, TypeScript, polyglot, and fallback adapters. Native
+test ownership is limited to identities that the configured inventory and
+harness metadata can establish. A path to a test file or a source marker alone
+is not proof. Mitase reports structural relationships; CI remains responsible
+for executing tests and checking their results.

@@ -1,7 +1,7 @@
 # Mitase v0.3.0 実装・正式リリース計画
 
 2026-11-29 ｜ 対象 `Ugoite/mitase` ｜ 設計確定案  
-調査基準 `main@ad69b1ee0830a14d410a8b0d6717270d016790f2`、公開基準 `v0.2.5@91da772`
+設計調査基準 `main@ad69b1ee0830a14d410a8b0d6717270d016790f2`、実装 cutover 基準 `origin/main@b33ceba432cfb3f14e7a8323ac51bc1142dc3d60`、公開基準 `v0.2.5@91da772`
 
 ## 1. 製品契約と歴史
 
@@ -223,7 +223,7 @@ M0 では既存 18 Criterion と規範・公開境界ごとに、意味、対象
 - **関係と Proof。** 実装一件を複数 Criterion が共有、実装複数でも default Proof 一件、同一 owner が複数独立 Proof を担当、未宣言 owner、複数 owner 入力拒否、alias の同一辺、scope 競合、独立観測と同一 scope の違い、planned/conditional/inactive/ignore/skip、構造的不在を誤認しないこと。
 - **診断・変更・surface。** standard/strict の評価一致と severity 差、固定エラー降格拒否、LSP overlay と CLI の対応、JSON/VS Code/生成物の実使用、same-schema base と staged rename/delete、legacy base、Git object 欠落、明示契約の参加者削除または参照変更、end-to-end projection。
 - **一次証明移管。** 重複を削る場合は保証を破った負の対照で採用先が失敗することを確認する。独立故障を一つずつ注入する。native test への再配置はテスト側で行い、Mitase に実行器を加えない。判定 matrix は最小の忠実な境界に、surface tests は接続固有の故障に置く。owner を持たない exact native test の目録は観測として提供し、すべてを Proof へ結ぶ台帳は作らない。
-- **既存の repo gates。** `mise run check:repo`、`mise run test`、`mise run ci`。root Mise を正本とし、workflow は各 CI lane の配置・集約だけを担当。dependency cache と sccache の責務分離、PR/merge group の共有書込制限を維持する。`tests/v1_cli.rs` は現役の責務へ改名し、旧 digest を意味単位の fixture に置き換える。
+- **既存の repo gates。** `mise run check:repo`、`mise run test`、`mise run ci`。root Mise を正本とし、workflow は各 CI lane の配置・集約だけを担当。dependency cache と sccache の責務分離、PR/merge group の共有書込制限を維持する。`tests/v1_cli.rs` は `tests/cli.rs` に改名済みで、旧 digest regression と未使用 fixture を退役させた。
 
 ## 8. 統合順序
 
@@ -234,7 +234,7 @@ AGENTS.md に従い、umbrella Issue と各作業の Issue、独立 worktree、f
 | M0 基準と棚卸し | 実装着手時の main SHA と公開版を再確認。全 field/consumer/18 Criterion/28 検証リンク、native inventory、診断、self-check time、Q findings、CI と公開 archive のベースラインを取得。集計コマンドと条件を保存。 |
 | M1 設計を確定 | ADR と acceptance fixtures で §3–6 の一文法、ref/ID/span、profile、proof、scope、変更比較、診断、machine contract を固定。全旧 field は keep/derive/remove の一時台帳で決着。例の構文と provider の限界を言語別に確認。 |
 | M2 共通基盤 | graph・native resolver・snapshot/Git diff 重複を、既存 entrypoint の共通実装にする変更から merge。既存 guard と性能を保てる準備だけ先行。公開済みの経路の横に別の validator や製品文法を常設しない。 |
-| M3 breaking cutover | 新 parser/config、派生グラフと単一評価、旧型・readiness・migration の削除を切替ブランチ上で統合する。M4 の最低限の consumer と自己仕様まで揃った単位で一回だけ merge。 |
+| M3 breaking cutover | 新 parser/config、派生グラフと単一評価、旧型・重複した readiness 判定・移行専用経路を切替ブランチ上で統合する。M4 の最低限の consumer と自己仕様まで揃った単位で一回だけ merge。 |
 | M4 自己仕様と全 consumer | strict self-spec、CLI/LSP/VS Code、生成 docs/LCOV、acceptance fixtures の最小整合分は M3 と同じ切替 PR。実装後の文書・テストの仕上げは独立してもよい。root/architecture gate、help、README、glossary、onboarding、診断、machine contract を揃える。 |
 | M5 実物・性能受入 | 下記の Ugoite 代表範囲、同値保証の比較、partial/条件付き・legacy baseline の負の対照を確認。CI の要求と通常時の latency/peak memory/scan 回数を検証。 |
 | M6 正式版 | version・release tooling を focused delivery として終え、required CI が通った exact merged SHA から候補を作成。四つの配布物を検証後、同じ候補を昇格。 |
@@ -243,13 +243,30 @@ AGENTS.md に従い、umbrella Issue と各作業の Issue、独立 worktree、f
 
 ## 9. Ugoite と性能の受入
 
-既存 `ugoite-current-ops-v2` は Ugoite の 2026-09-11 固定断面から config path の exact identity を検査する小さなコーパス。意味と出典を維持して v3 の小型配布物 smoke に作り直す。これだけで製品全体の採用可否は判断しない。調査した Ugoite `main@478eb991be5c191aa343829943896a292a14f835` には authoring v2 YAML が 117 件あり、536 件の明示 Criterion、長い provider roots、Vitest・Playwright・Deno の設定と OpenAPI がある。 [Mitase の固定コーパス](https://github.com/ugoite/mitase/tree/ad69b1ee/fixtures/acceptance/ugoite-current-ops-v2) · [Ugoite の設定](https://github.com/ugoite/ugoite/blob/478eb991be5c191aa343829943896a292a14f835/mitase.yaml)
+`ugoite-current-ops-v3` は Ugoite の 2026-09-11 固定断面から config path の exact identity を検査する小さな authoring v3 コーパス。Ugoite の実測出典を維持し、v0.3 の acceptance と配布 smoke に使用する。これだけで製品全体の採用可否は判断しない。調査した Ugoite `main@478eb991be5c191aa343829943896a292a14f835` には authoring v2 YAML が 117 件あり、536 件の明示 Criterion、長い provider roots、Vitest・Playwright・Deno の設定と OpenAPI がある。 [Mitase の v3 固定コーパス](https://github.com/ugoite/mitase/tree/main/fixtures/acceptance/ugoite-current-ops-v3) · [Ugoite の設定](https://github.com/ugoite/ugoite/blob/478eb991be5c191aa343829943896a292a14f835/mitase.yaml)
 
 - 正式候補の前に Ugoite の exact revision から Rust API、OpenAPI、frontend/Vitest、外部境界/Playwright、Deno tooling の必要な断面を採取して隔離 workspace で検証する。既存の約束・参照・証明をレビューで突合。複数 artifact、独立観測、同一 owner に複数義務、欠落/重複、不適格/unknown を含める。静的に未対応の framework 形式はどの義務に影響したかを記録し、v0.3 の適用範囲を明示する。production CI と pin は公開後の Ugoite 側 PR で切り替える。
 - baseline/candidate は同じ runner、source と同等の検査義務で比較する。旧構文と新構文の authoring だけを対応させ、cold/warm を分ける。`check`、PR report、CI lane の p50/p95、peak RSS、inventory scan/native parse/baseline load 回数。目安各 10 回から始め、ばらつきが判定を妨げる場合は再測定。判定経路の staging とテストを取り違えない。明確な悪化はプロファイルで原因を解消してから候補化する。測定自体を通常必須 CI へ追加しない。
 - repo 内の authoring と設定の **bytes と非空行の両方**が §2 の基準より純減。機械項目、公開 symbol catalog、runner/root 転記、重複 owner 等の実減を示す。意味や検査能力の切り捨て、別ファイルや全テストの注釈への移し替えは削減に数えない。生成物は別集計。必要な規範を残した上で未達なら設計を見直す。
 
+**切替PRの実測記録（2026-11-29）。** Ugoite `478eb991be5c191aa343829943896a292a14f835` の全ソース snapshot に同じ一件の `REQ-OPS-006` 実装・テスト関係を置き、`origin/main@b33ceba432cfb3f14e7a8323ac51bc1142dc3d60` と候補版を strict / Rust native inventory で比較した。各 binary を一度 warm-up した後、順序を交互に10回ずつ測定。Linux x86_64 debug binary、同じ runner と toolchain override を使い、テスト自体は実行していない。
+
+| 指標 | origin/main b33ce | v0.3 cutover | 差 |
+|---|---:|---:|---:|
+| `check` wall p50 | 8.850 s | 8.749 s | −1.1% |
+| `check` wall p95 | 9.158 s | 9.070 s | −1.0% |
+| peak RSS p50 | 80,224 KiB | 81,728 KiB | +1.9% |
+| peak RSS max | 80,496 KiB | 81,968 KiB | +1.8% |
+
+一回の syscall profile は `openat` 745 回、`getdents64` 18 回で同数。総 syscall は 9,329 対 9,314。wall latency は悪化していない。peak RSS の約1.5 MiB増は小さいが測定上は安定しており、grammar dependency/新しい派生評価の寄与を確認する follow-up #1124 に切り出す。これは切替 merge の blocker にはしない。release 候補作成前に同じ条件で再測定し、最適化するか、計測限界と増分を明示してM5の受入判断を閉じる。
+
+同じ snapshot に対し TypeScript provider を含む自動discoveryも実行し、strict は成功した。Rust+TypeScript の確認は parser が処理できない `export type *` を含み、grammar 更新後に成功することを確認した。これはRust-onlyの前表と比較対象が異なるため、その時間は性能比較に混ぜない。
+
 ## 10. Definition of Done・正式公開
+
+### 正式候補を作る前の負債削除監査（必須）
+
+`scripts/ci/check-v3-cutover-debt.py` を `check-release-acceptance.sh` から必ず実行する。移行 crate・旧 authoring guide・旧 CLI test path・旧 fixtures の削除に加え、production parser / validator に短縮用の二文法、旧 schema、旧 runner metadata、旧 covers 判定、旧 Proof ownership 判定が残っていないこと、VS Code・docs generation・coverage が YAML を独自解析しないことを確認する。旧版 release notes、ADR、Re-Foundation の v0.2 の記録と、旧 schema を明示拒否する negative fixture は履歴・現行の rejection 契約として残し、互換経路とは数えない。検出した残存物は「履歴として意図的」「独立した現行意味」「削除すべき負債」のいずれかに分類する。最後のものは候補作成前に除く。検査のためだけに旧 parser、第二の台帳、汎用 migration utility を追加しない。
 
 1. Rust・TS/JS 最小 fixture、自己仕様の全 current 義務、Ugoite の代表範囲が strict で成功。実物に対する旧保証の移行レビュー、必要な負の対照、native CI の全成功を記録。strict/standard で同一評価・同じ入力。旧互換経路と評価の二重実装は active path にゼロ。
 2. `Cargo.toml` の workspace version を 0.3.0 に変更。installer の既定 release line、release notes、docs site、manifest/package/workflow の fixtures を更新。 `check-release-acceptance.sh` は 0.3 の配布境界・製品境界に絞る。`installed-binary-smoke.sh` と candidate workflow の fixture 選択を統一し、実配布 binary の version、strict fixture、旧形式拒否の代表例を検査する。
@@ -261,4 +278,4 @@ AGENTS.md に従い、umbrella Issue と各作業の Issue、独立 worktree、f
 
 将来扱う範囲は、任意の framework・動的生成テストの完全な逆引き、assertion の意味解析、異なる自然言語表現の同義性の自動確定。今期は exact な関係と構造上の事実を堅くし、判定できない部分の理由を出す。
 
-**この計画の確認範囲。** main と v0.2.5 の Git 履歴、現行 source、両リポジトリの関連ファイル、自己仕様の構造上の件数を確認した。新文法の例は採用契約を示す設計 fixture であり、新 parser での実行、既存 native CI の再実行、性能 A/B、配布作成・公開は今回の成果物に含まれない。
+**実装・リリース記録。** 設計調査と切替前 baseline は本文記載の各 commit に固定する。authoring v3、Proof Ownership、self-spec、全公式 surface と旧 active path の削除は umbrella #1110 下の Issue #1123 を一つの破壊的 cutover として実装する。release acceptance gate は上記の負債削除監査を実行し、v0.3 の公開前に M5 の代表 Ugoite 断面・性能比較をレビュー記録へ加える。v0.3.0 の version bump、候補 archive の受入、同一 bytes の promotion は、cutover PR merge 後に main から作る別の release delivery unit で実施する。公開済み v0.2.5 と過去の migration 説明は履歴として保持し、現行製品には旧 parser・adapter・変換器を持ち込まない。

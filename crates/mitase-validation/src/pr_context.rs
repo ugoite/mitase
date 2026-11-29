@@ -614,9 +614,7 @@ fn claim_declaration(
         .claims
         .iter()
         .find_map(|claim| match claim {
-            TargetClaim::Verifies {
-                criterion: actual, ..
-            } if actual == criterion => Some(claim.clone()),
+            TargetClaim::Verifies { proof } if &proof.criterion == criterion => Some(claim.clone()),
             _ => None,
         })
 }

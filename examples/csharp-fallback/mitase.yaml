@@ -1,4 +1,4 @@
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace:
   spec_roots: [docs/mitase]
   excludes: [target/**, node_modules/**, docs/generated/**]
@@ -9,8 +9,5 @@ inventory:
       providers: { declared: {}, shell: {}, documentation: {} }
 validation:
   preset: standard
-  readiness:
-    target: seedable
-    limits: { max_ownership_scope_units: 64 }
   changed:
     require_owned_changes: false

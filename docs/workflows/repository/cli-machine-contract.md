@@ -7,8 +7,9 @@ add a compatibility parser or a second semantic implementation.
 ## JSON success shapes
 
 Pass `--format json` to `check`, `validate workspace`, `validate change`,
-`query`, `show`, `list`, or `readiness report`. A successful command writes
-exactly one JSON value to stdout and does not write diagnostics to stderr.
+`query`, `show`, `list`, or `readiness report`. `report graph` and
+`report proofs` always emit JSON. A successful command writes exactly one JSON
+value to stdout and does not write diagnostics to stderr.
 
 Every JSON result includes `schema_version: "mitase/cli/v2"`. The version is
 part of the top-level object; the command-specific fields below remain at that
@@ -21,6 +22,8 @@ same level so consumers can select the contract before reading a payload.
 | `show` | `{ schema_version, id, kind, title, summary, description, status, source, anchors, criteria, authored_relations, derived_relations, bindings, verification_claims }` |
 | `list` | `{ schema_version, items, unverified_criteria }` |
 | `readiness report` | `{ schema_version, target, inventory, verification }` |
+| `report graph` | `{ schema_version, items: [ShowResult] }` for every canonical graph item |
+| `report proofs` | `{ schema_version, obligations, claims }` with current Criterion obligations and exact verification-claim assessments |
 | `report facets` | `{ schema_version, contract_version, source, source_kind, feature_status, bindings, criteria, non_semantic_targets }` |
 
 `mitase report pr --base <commit> --head <commit>` accepts two commits already
@@ -31,7 +34,14 @@ commit snapshots, does not fetch missing commits, and ignores uncommitted
 working-tree changes. It reports declared verification state and exact target
 references; it does not include test commands or execution results.
 
-The read models use the canonical specification identifiers and exact relation
+`report graph` is the shared machine projection used by editor and downstream
+clients. Its item shape is the same `ShowResult` as `show`; it does not contain
+a second, independently computed graph. `report proofs` exposes every current
+Criterion, its derived proof obligations, implementation references, distinct
+owner identities, aliases, and invalid or catalog-only claims. Its statuses
+describe static relations, never test execution or success.
+
+The read models use canonical specification identifiers and exact relation
 references. Their arrays are deterministic for the same workspace and command
 arguments.
 

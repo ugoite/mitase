@@ -18,8 +18,8 @@ can change its implementation without losing its specification:
 
 The [concepts](./concepts.md) page is the compact vocabulary guide. The
 [domain glossary](./domain-glossary.md) provides the complete terms. The
-[architecture](./v1-architecture.md) explains the canonical graph and
-traceability rules behind it.
+[architecture](./architecture.md) explains sparse authoring, the derived
+graph, exact artifact resolution, and Proof ownership.
 
 The [exact ArtifactTarget resolution](./artifact-target-resolution.md) page
 defines the adapter matrix, symbol identity grammar, and four typed resolution

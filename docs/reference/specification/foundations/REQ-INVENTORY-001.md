@@ -1,0 +1,290 @@
+---
+title: "REQ-INVENTORY-001"
+description: "Requirement from the canonical semantic graph."
+---
+
+# REQ-INVENTORY-001
+
+> Requirement · `docs/mitase/specification.yaml`
+
+## Status
+
+- implemented
+
+## Anchors
+
+- REQ-INVENTORY-001#criterion.inventory-discovery
+- REQ-INVENTORY-001#criterion.language-aware-inventory
+- REQ-INVENTORY-001#criterion.semantic-diff
+- REQ-INVENTORY-001#criterion.stable-identity
+- REQ-INVENTORY-001#binding.proof-inventory-discovery-default
+- REQ-INVENTORY-001#binding.proof-language-aware-inventory-default
+- REQ-INVENTORY-001#binding.proof-semantic-diff-default
+- REQ-INVENTORY-001#binding.proof-stable-identity-default
+
+## Criteria
+
+- **id**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **kind**: behavior
+  - **statement**: The active inventory profile discovers and unions configured providers with stable public and support exposure.
+  - **implementation_targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+  - **verification**: declared
+- **id**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **kind**: behavior
+  - **statement**: Rust, JavaScript, TypeScript, OpenAPI, Markdown, JSON, YAML, and JSON Schema providers expose language-aware semantic identities from the active inventory profile.
+  - **implementation_targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+  - **verification**: declared
+- **id**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **kind**: behavior
+  - **statement**: Semantic inventory comparison distinguishes public additions and removals, private helper modifications, reachability changes, renames, and deletions.
+  - **implementation_targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+  - **verification**: declared
+- **id**: REQ-INVENTORY-001#criterion.stable-identity
+  - **kind**: behavior
+  - **statement**: Semantic identity is independent of source line numbers and remains stable across line movement and formatting.
+  - **implementation_targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+  - **verification**: declared
+
+## Authored Relations
+
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **targets**:
+    - POL-RESOLUTION-001#rule.exact-resolution
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - POL-RESOLUTION-001#rule.exact-resolution
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **targets**:
+    - POL-EVIDENCE-001#rule.derived-state
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.stable-identity
+  - **targets**:
+    - POL-GRAPH-001#rule.canonical-graph
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.inventory-discovery/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.language-aware-inventory/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.semantic-diff/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.stable-identity/proof.default
+
+## Derived Relations
+
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.stable-identity
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.stable-identity
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+- **relation**: implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+- **relation**: implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+- **relation**: implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+- **relation**: implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.stable-identity
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+- **relation**: verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.semantic-diff
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.stable-identity
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+
+## Bindings
+
+- **id**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default
+  - **role**: verification
+  - **facet**: (empty)
+  - **responsibility**: (empty)
+  - **owns**:
+    - (empty list)
+  - **targets**:
+    - **id**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+      - **adapter**: rust
+      - **path**: crates/mitase-inventory/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::active_profile_unions_rust_and_javascript_providers
+      - **lifecycle**: present
+      - **current**: True
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::active_profile_unions_rust_and_javascript_providers@0
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery
+            - **id**: default
+- **id**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default
+  - **role**: verification
+  - **facet**: (empty)
+  - **responsibility**: (empty)
+  - **owns**:
+    - (empty list)
+  - **targets**:
+    - **id**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+      - **adapter**: rust
+      - **path**: crates/mitase-inventory/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::language_aware_profile_discovers_each_supported_semantic_boundary
+      - **lifecycle**: present
+      - **current**: True
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::language_aware_profile_discovers_each_supported_semantic_boundary@0
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
+            - **id**: default
+- **id**: REQ-INVENTORY-001#binding.proof-semantic-diff-default
+  - **role**: verification
+  - **facet**: (empty)
+  - **responsibility**: (empty)
+  - **owns**:
+    - (empty list)
+  - **targets**:
+    - **id**: REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+      - **adapter**: rust
+      - **path**: crates/mitase-inventory/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::semantic_diff_distinguishes_public_private_rename_and_deletion
+      - **lifecycle**: present
+      - **current**: True
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::semantic_diff_distinguishes_public_private_rename_and_deletion@0
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff
+            - **id**: default
+- **id**: REQ-INVENTORY-001#binding.proof-stable-identity-default
+  - **role**: verification
+  - **facet**: (empty)
+  - **responsibility**: (empty)
+  - **owns**:
+    - (empty list)
+  - **targets**:
+    - **id**: REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+      - **adapter**: rust
+      - **path**: crates/mitase-inventory/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames
+      - **lifecycle**: present
+      - **current**: True
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames@0
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.stable-identity
+            - **id**: default
+
+## Verification Claims
+
+- **verification**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery
+    - **id**: default
+  - **assessment**:
+    - **status**: valid
+    - **verification**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
+    - **proof**:
+      - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery
+      - **id**: default
+- **verification**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
+    - **id**: default
+  - **assessment**:
+    - **status**: valid
+    - **verification**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+    - **proof**:
+      - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
+      - **id**: default
+- **verification**: REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff
+    - **id**: default
+  - **assessment**:
+    - **status**: valid
+    - **verification**: REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
+    - **proof**:
+      - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff
+      - **id**: default
+- **verification**: REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-INVENTORY-001#criterion.stable-identity
+    - **id**: default
+  - **assessment**:
+    - **status**: valid
+    - **verification**: REQ-INVENTORY-001#binding.proof-stable-identity-default/target.owner-1
+    - **proof**:
+      - **criterion**: REQ-INVENTORY-001#criterion.stable-identity
+      - **id**: default

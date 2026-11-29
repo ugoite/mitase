@@ -30,7 +30,7 @@ already invalid at base are not described as lost evidence.
 Optional always-review rules belong in `mitase.yaml`:
 
 ```yaml
-schema: mitase/config/v1
+schema: mitase/config/v2
 review:
   always:
     - id: frontend-review

@@ -22,7 +22,7 @@ use std::{
 pub const CONFIG_FILE_NAME: &str = "mitase.yaml";
 pub const GITKEEP_FILE_NAME: &str = ".gitkeep";
 
-const MINIMAL_CONFIG_SOURCE: &str = "schema: mitase/config/v1\n";
+const MINIMAL_CONFIG_SOURCE: &str = "schema: mitase/config/v2\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -400,7 +400,7 @@ mod tests {
         let temp = workspace_with(DEFAULT_SPEC_ROOT);
         fs::write(
             temp.path().join(CONFIG_FILE_NAME),
-            "schema: mitase/config/v1\nversion: 1\n",
+            "schema: mitase/config/v2\nversion: 1\n",
         )
         .expect("config");
         let before = fs::read(temp.path().join(CONFIG_FILE_NAME)).expect("config bytes");
@@ -417,7 +417,7 @@ mod tests {
         let temp = workspace_with("spec/contracts");
         fs::write(
             temp.path().join(CONFIG_FILE_NAME),
-            "schema: mitase/config/v1\nworkspace:\n  spec_roots: [spec/contracts]\n",
+            "schema: mitase/config/v2\nworkspace:\n  spec_roots: [spec/contracts]\n",
         )
         .expect("config");
         fs::write(
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn missing_marker_is_repaired_without_touching_config() {
         let temp = workspace_with("spec/contracts");
-        let source = "schema: mitase/config/v1\nworkspace:\n  spec_roots: [spec/contracts]\n";
+        let source = "schema: mitase/config/v2\nworkspace:\n  spec_roots: [spec/contracts]\n";
         fs::write(temp.path().join(CONFIG_FILE_NAME), source).expect("config");
         let plan = plan_init(temp.path(), None, false).expect("init plan");
         let report = plan.report();

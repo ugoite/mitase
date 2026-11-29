@@ -1,0 +1,39 @@
+philosophies:
+  PHIL-POLYGLOT-001:
+    principles:
+      exact-ownership:
+        statement: Polyglot delivery must preserve exact ownership across every participating language.
+        applies_to:
+        - code
+        - work
+policies:
+  POL-POLYGLOT-001:
+    rules:
+      traceable-delivery:
+        statement: Polyglot delivery must preserve exact ownership across every participating language.
+        level: must
+        governed_by:
+        - PHIL-POLYGLOT-001#principle.exact-ownership
+        applies_to:
+        - implementation
+        - verification
+        - documentation
+        enforced_by:
+        - frontend/feature.ts#marker=export%20function%20typescriptFeature%28%29%20%7B
+requirements:
+  REQ-POLYGLOT-001:
+    statement: The TypeScript frontend has a native test linked to its shared feature.
+    governed_by:
+    - POL-POLYGLOT-001#rule.traceable-delivery
+    implements: spec:FEAT-POLYGLOT-001#target.target-1
+    verifies: frontend/traceability.test.ts#test=typescriptRequirementTest
+    description: The TypeScript frontend in this polyglot sample has an exact native test linked to its
+      shared feature.
+features:
+  FEAT-POLYGLOT-001:
+    targets:
+      target-1: frontend/feature.ts#marker=export%20function%20typescriptFeature%28%29%20%7B
+    description: Show a TypeScript capability beside Rust and Python inventory examples.
+    facets:
+      delivery:
+      - target-1

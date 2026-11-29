@@ -1,10 +1,10 @@
 # Configuration
 
-`mitase` v1 uses one strict `mitase/config/v1` repository configuration. Unknown fields are rejected.
+`mitase` uses one strict `mitase/config/v2` repository configuration. Unknown fields are rejected.
 
 For a new repository, run `mitase init`. This page documents the complete configuration contract.
 
-The repository root `mitase.yaml` is Mitase's mature self-hosting dogfood profile, not a starter configuration. New repositories start from the minimal `init` output and adopt one connected capability at a time; the root profile deliberately applies the strictest current v1 validation boundary to itself.
+The repository root `mitase.yaml` is Mitase's self-hosting profile. New repositories start from the minimal `init` output and add settings only for a real non-default boundary.
 
 Configuration controls how Mitase interprets and validates the repository-owned
 specification; it does not transfer authority over repository work to Mitase.
@@ -18,7 +18,7 @@ configuration may supply a small set of explicit repository conventions. A
 minimal input is valid:
 
 ```yaml
-schema: mitase/config/v1
+schema: mitase/config/v2
 ```
 
 Inspect the complete resolved configuration without changing the workspace:
@@ -32,29 +32,26 @@ The output includes `applied_conventions`. Explicit values always win over
 conventions. The initial conventions cover the standard spec root and
 excludes, one default inventory profile, Rust/JavaScript/TypeScript source and
 test discovery, and validation defaults. Authoring validation defaults to a maximum of 1000 nonblank source
-lines and 12 semantic top-level items per file:
+lines per file:
 
 ```yaml
 validation:
   authoring:
     limits:
       max_nonblank_lines: 1000
-      max_top_level_items: 12
 ```
 
-These are hard safety ceilings, not recommended file sizes. Set positive values
-to tighten or relax either limit for the repository. A value of zero is
-invalid; use an explicit larger positive value when a repository needs more
-room. The effective config output shows both resolved values, while
+This is a hard safety ceiling, not a recommended file size. Set a positive
+value to tighten or relax it for the repository. A value of zero is invalid.
+The effective config output shows the resolved value, while
 `applied_conventions` identifies defaults that were not set in `mitase.yaml`.
-For example, a repository can raise both limits as follows:
+For example:
 
 ```yaml
 validation:
   authoring:
     limits:
       max_nonblank_lines: 1600
-      max_top_level_items: 20
 ```
 
 When a normal workspace load applies one of these mechanical conventions, the
@@ -83,7 +80,7 @@ inventory:
 ```
 
 ```yaml
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace:
   spec_roots: [docs/mitase]
   excludes: [target/**, node_modules/**]
@@ -127,21 +124,16 @@ portable repository `target/rust` location.
 
 Key fields:
 
-- `workspace.spec_roots`: canonical v1 specification roots.
+- `workspace.spec_roots`: canonical specification roots.
 - `workspace.excludes`: paths excluded from specification and inventory discovery.
 - `inventory.active_profile`: the one provider profile used to build canonical artifact identities.
 - `validation.readiness.target`: the repository-wide floor.
-- Readiness evaluates all current implemented criteria and declared ownership
-  scopes. Its evaluation scope cannot be selected with probes.
 - `validation.authoring.limits.max_nonblank_lines`: the maximum number of
   nonblank source lines in one authoring document (default `1000`).
-- `validation.authoring.limits.max_top_level_items`: the maximum number of
-  normalized Philosophy, Policy, Requirement, or Feature items in one document
-  (default `12`).
 - `validation.changed.baseline`: optional Git baseline for change validation.
-- Verification relations identify exact test or trusted checker artifacts.
-  Mitase checks their structure and does not record execution commands or
-  pass results.
+- Each current Criterion derives one Proof obligation. Its exact test or
+  trusted checker owner is a relationship; Mitase does not record execution
+  commands or results.
 
 Readiness evaluates the entire current implemented specification at the configured repository-wide target. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
 
@@ -154,10 +146,9 @@ headings, and `json`, `yaml`, or `json-schema` providers inventory exact JSON
 Pointer nodes. Enabling several providers unions their semantic units; it does
 not select one language at the expense of another.
 
-Cross-language dependency scope is declared in Feature contracts, not inferred
-from import text. A binding with role `generated` must give each output a
-`generated-from` claim containing exact source target references. Generated
-artifacts remain derived context and direct edits are rejected by validation.
+A target with `generated_from` must name exact source target references.
+Generated artifacts remain derived context and direct edits are rejected by
+validation.
 
 ## Review context rules
 

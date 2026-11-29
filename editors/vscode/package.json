@@ -20,8 +20,6 @@
   ],
   "activationEvents": [
     "workspaceContains:mitase.yaml",
-    "workspaceContains:docs/mitase/features/features.yaml",
-    "workspaceContains:features/features.yaml",
     "onCommand:mitase.refreshDiagnostics",
     "onCommand:mitase.showTraceForActiveFile",
     "onCommand:mitase.openSpecItemById",
@@ -32,9 +30,6 @@
   "scripts": {
     "check": "node --check src/extension.js && node --check src/model.js",
     "test": "node --test test/*.test.js"
-  },
-  "dependencies": {
-    "yaml": "^2.8.1"
   },
   "contributes": {
     "commands": [

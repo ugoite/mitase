@@ -17,7 +17,7 @@ proc-macro2 = { version = "1.0.103", features = ["span-locations"] }
 quote.workspace = true
 tree-sitter.workspace = true
 tree-sitter-javascript.workspace = true
-tree-sitter-typescript.workspace = true
+tree-sitter-typescript-next.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

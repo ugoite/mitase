@@ -1,0 +1,40 @@
+philosophies:
+  PHIL-DOCSFIRST-001:
+    principles:
+      exact-ownership:
+        statement: Documentation-first work still needs exact file ownership and verification evidence.
+        applies_to:
+        - code
+        - work
+policies:
+  POL-DOCSFIRST-001:
+    rules:
+      traceable-delivery:
+        statement: Documentation-first work still needs exact file ownership and verification evidence.
+        level: must
+        governed_by:
+        - PHIL-DOCSFIRST-001#principle.exact-ownership
+        applies_to:
+        - implementation
+        - verification
+        - documentation
+        enforced_by:
+        - scripts/publish-docs.sh#marker=%23%21/usr/bin/env%20bash
+requirements:
+  REQ-DOCSFIRST-001:
+    statement: Publishing docs keeps one implementation path and one review path.
+    governed_by:
+    - POL-DOCSFIRST-001#rule.traceable-delivery
+    implements:
+    - spec:FEAT-DOCSFIRST-001#target.target-1
+    - spec:FEAT-DOCSFIRST-001#target.target-2
+features:
+  FEAT-DOCSFIRST-001:
+    targets:
+      target-1: scripts/publish-docs.sh#marker=%23%21/usr/bin/env%20bash
+      target-2: config/navigation.yaml#marker=sections%3A
+    description: Keep documentation-led delivery traceable with markdown, shell, and YAML artifacts.
+    facets:
+      delivery:
+      - target-1
+      - target-2

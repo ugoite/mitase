@@ -429,27 +429,34 @@ fn verification_subject(
     if !assessment.has_implementation() {
         blockers.push("criterion has no exact implementation target".into());
     }
-    if assessment.owners.is_empty() && assessment.invalid_claims.is_empty() {
-        blockers.push("criterion has no eligible exact native test proof owner".into());
-    }
-    if assessment.has_owner_conflict() {
-        blockers.push(format!(
-            "criterion has {} distinct exact proof owners",
-            assessment.owners.len()
-        ));
-    }
-    for invalid in &assessment.invalid_claims {
-        let reason = proof_assessment
-            .verification_claim(criterion, invalid)
-            .and_then(|claim| claim.reason)
-            .map(|reason| format!(": {reason:?}"))
-            .unwrap_or_default();
-        blockers.push(format!("verification target {invalid} is invalid{reason}"));
-    }
-    for catalog in &assessment.catalog_claims {
-        blockers.push(format!(
-            "verification target {catalog} is catalog-only and cannot own a current proof"
-        ));
+    for proof in &assessment.proofs {
+        if proof.owners.is_empty() && proof.invalid_claims.is_empty() {
+            blockers.push(format!(
+                "proof {} has no eligible exact native test owner",
+                proof.proof.id
+            ));
+        }
+        if proof.owners.len() > 1 {
+            blockers.push(format!(
+                "proof {} has {} distinct exact owners",
+                proof.proof.id,
+                proof.owners.len()
+            ));
+        }
+        for invalid in &proof.invalid_claims {
+            let reason = proof_assessment
+                .verification_claim(&proof.proof, invalid)
+                .and_then(|claim| claim.reason)
+                .map(|reason| format!(": {reason:?}"))
+                .unwrap_or_default();
+            blockers.push(format!("verification target {invalid} is invalid{reason}"));
+        }
+        for catalog in &proof.catalog_claims {
+            blockers.push(format!(
+                "verification target {catalog} is catalog-only and cannot own proof {}",
+                proof.proof.id
+            ));
+        }
     }
     ReadinessSubject {
         id: format!("criterion:{criterion}/verification"),

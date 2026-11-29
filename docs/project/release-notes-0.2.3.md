@@ -35,7 +35,7 @@ Breaking machine-contract change: `mitase normalize` no longer returns
 - `semantic`, the schema-less semantic payload
 - `provenance.source_schema = mitase/authoring/v2`
 
-See [Upgrading to `v0.2.3`](../workflows/repository/migration.md#upgrading-to-v023).
+See [Upgrading to `v0.2.3`](https://github.com/ugoite/mitase/blob/v0.2.5/docs/workflows/repository/migration.md#upgrading-to-v023).
 
 ## Boundary
 

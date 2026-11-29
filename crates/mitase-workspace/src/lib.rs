@@ -5,7 +5,8 @@ use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
     ArtifactUnit, ArtifactUnitKind, InventoryContext, InventoryRegistry, TestResolution,
-    discover_tests_in_path, resolve_test_from_tests, resolve_test_in_path,
+    discover_tests_in_path, explicit_marker_units, literal_marker_spans, resolve_test_from_tests,
+    resolve_test_in_path,
 };
 use mitase_project_model::{CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig};
 use mitase_spec_model::format_sha256;
@@ -27,31 +28,20 @@ pub struct LoadedDocument {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthoringMetrics {
     pub nonblank_lines: usize,
-    pub top_level_items: usize,
 }
 
 impl AuthoringMetrics {
-    fn from_source(source: &str, document: &SemanticDocument) -> Self {
+    fn from_source(source: &str) -> Self {
         let nonblank_lines = source
             .lines()
             .filter(|line| !line.trim().is_empty())
             .count();
-        let top_level_items = match document {
-            SemanticDocument::Philosophies { philosophies, .. } => philosophies.len(),
-            SemanticDocument::Policies { policies, .. } => policies.len(),
-            SemanticDocument::Requirements { requirements, .. } => requirements.len(),
-            SemanticDocument::Features { features, .. } => features.len(),
-        };
-        Self {
-            nonblank_lines,
-            top_level_items,
-        }
+        Self { nonblank_lines }
     }
 }
 
-/// Legacy schema marker recognized only to route explicit migration guidance.
-/// Normal loading never parses this shape; see MITASE-SOURCE-001.
-const LEGACY_SOURCE_SCHEMA: &str = "mitase/spec/v1";
+/// Unsupported pre-v1 schema marker retained only to produce a precise source
+/// rejection. Normal loading never parses this shape.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrontendSeverity {
@@ -204,17 +194,15 @@ pub struct SpecIndex {
     /// Current verification claims from non-planned, present, and uniquely
     /// resolved targets.
     pub criteria_to_verification_targets: BTreeMap<SpecAnchor, Vec<BoundTargetRef>>,
+    /// Current exact verification owners grouped by their proof obligation.
+    pub proofs_to_verification_targets: BTreeMap<ProofRef, Vec<BoundTargetRef>>,
     /// Full implementation graph, including planned catalog entries.
     pub all_criteria_to_implementation_targets: BTreeMap<SpecAnchor, Vec<BoundTargetRef>>,
     /// Full verification graph, including planned catalog entries.
     pub all_criteria_to_verification_targets: BTreeMap<SpecAnchor, Vec<BoundTargetRef>>,
+    /// Full proof-owner graph, including planned and absent catalog entries.
+    pub all_proofs_to_verification_targets: BTreeMap<ProofRef, Vec<BoundTargetRef>>,
     pub contracts_by_target: BTreeMap<BoundTargetRef, Vec<SpecAnchor>>,
-    /// Current exact verification coverage from non-planned, present, and
-    /// uniquely resolved implementation and verification targets.
-    pub verification_by_target: BTreeMap<BoundTargetRef, Vec<BoundTargetRef>>,
-    /// Full authored verification coverage, including planned and absent
-    /// catalog entries. These relations are not current proof evidence.
-    pub all_verification_by_target: BTreeMap<BoundTargetRef, Vec<BoundTargetRef>>,
     /// Generated target -> exact source targets.
     pub generated_from: BTreeMap<BoundTargetRef, Vec<BoundTargetRef>>,
     /// Exact source target -> generated targets derived from it.
@@ -245,18 +233,19 @@ impl SpecWorkspace {
         let config_path = root.join("mitase.yaml");
         let config_source = fs::read_to_string(&config_path)
             .with_context(|| format!("read {}", config_path.display()))?;
-        let effective_config = match EffectiveProjectConfig::from_source(&root, &config_source) {
+        let mut effective_config = match EffectiveProjectConfig::from_source(&root, &config_source)
+        {
             Ok(config) => config,
             Err(_) if is_obsolete_pre_release_config(&config_source) => {
                 return Err(frontend_error(
                     FrontendDiagnostic::error(
                         "MITASE-CONFIG-001",
-                        "configuration uses an obsolete pre-release mitase/config/v1 shape",
+                        "configuration uses an obsolete pre-release mitase/config/v2 shape",
                         config_path.to_string_lossy(),
                     )
                     .with_span(1, 1, 1, 1)
                     .with_candidates([CONFIG_SCHEMA.to_string()])
-                    .with_help("rewrite mitase.yaml using the current mitase/config/v1 model"),
+                    .with_help("rewrite mitase.yaml using the current mitase/config/v2 model"),
                 ));
             }
             Err(error) => {
@@ -276,17 +265,34 @@ impl SpecWorkspace {
             collect_yaml(&root, spec_root.as_path(), &mut paths)?;
         }
         paths.sort();
-        let mut documents = Vec::new();
+        let mut authored = Vec::new();
+        let mut origins: BTreeMap<String, (PathBuf, String)> = BTreeMap::new();
         for path in paths {
             let source = fs::read_to_string(&path)?;
-            let document = load_spec_document(&source, &path)?;
-            let authoring_metrics = AuthoringMetrics::from_source(&source, &document);
-            documents.push(LoadedDocument {
-                path,
-                document,
-                authoring_metrics,
-            });
+            let document = parse_spec_document(&source, &path)?;
+            for (_, id) in document.source_items() {
+                origins.insert(id, (path.clone(), source.clone()));
+            }
+            authored.push(document);
         }
+        let combined = AuthoringDocument::combine(authored).map_err(|error| {
+            let path = origins
+                .values()
+                .next()
+                .map(|(path, _)| path.as_path())
+                .unwrap_or(&config_path);
+            frontend_error(normalization_diagnostic("", path, &error))
+        })?;
+        let normalized = combined.normalize().map_err(|error| {
+            let path = origins
+                .values()
+                .next()
+                .map(|(path, _)| path.as_path())
+                .unwrap_or(&config_path);
+            frontend_error(normalization_diagnostic("", path, &error))
+        })?;
+        let documents = split_semantic_documents(normalized.semantic, &origins);
+        add_explicit_declared_targets(&mut effective_config, &documents, &matcher);
         let frontend_diagnostics = effective_config
             .applied_conventions
             .iter()
@@ -322,95 +328,272 @@ impl SpecWorkspace {
     }
 }
 
-fn load_spec_document(source: &str, path: &Path) -> Result<SemanticDocument> {
-    match declared_schema(source).as_deref() {
-        Some(schema) if schema == LEGACY_SOURCE_SCHEMA => {
-            return Err(frontend_error(
-                FrontendDiagnostic::error(
-                    "MITASE-SOURCE-001",
-                    "legacy mitase/spec/v1 source is not accepted as workspace authoring input",
-                    path.to_string_lossy(),
-                )
-                .with_span(schema_span(source).0, schema_span(source).1, schema_span(source).0, schema_span(source).1 + 1)
-                .with_candidates([AUTHORING_SCHEMA.to_string()])
-                .with_help(format!(
-                    "run `mitase migrate {} --stdout` and save the result as mitase/authoring/v2 source",
-                    path.display()
-                )),
-            ));
+fn add_explicit_declared_targets(
+    config: &mut EffectiveProjectConfig,
+    documents: &[LoadedDocument],
+    matcher: &WorkspaceMatcher,
+) {
+    let active_profile = config.inventory.active_profile.clone();
+    let Some(profile) = config
+        .inventory
+        .profiles
+        .iter_mut()
+        .find(|profile| profile.id == active_profile)
+    else {
+        return;
+    };
+    let provider = profile
+        .providers
+        .entry("declared".into())
+        .or_insert_with(|| serde_yaml::Value::Mapping(Default::default()));
+    let Some(mapping) = provider.as_mapping_mut() else {
+        return;
+    };
+    let roots_key = serde_yaml::Value::String("roots".into());
+    let roots = mapping
+        .entry(roots_key)
+        .or_insert_with(|| serde_yaml::Value::Sequence(Vec::new()));
+    let Some(roots) = roots.as_sequence_mut() else {
+        return;
+    };
+    let mut seen = roots
+        .iter()
+        .filter_map(serde_yaml::Value::as_str)
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    for document in documents {
+        for target in semantic_targets(&document.document) {
+            if target.adapter == "declared"
+                && !matcher.is_excluded(target.path.as_path())
+                && seen.insert(target.path.to_string_lossy().into_owned())
+            {
+                roots.push(serde_yaml::Value::String(
+                    target.path.to_string_lossy().into_owned(),
+                ));
+            }
         }
-        Some(AUTHORING_SCHEMA) => {
-            let authoring = AuthoringDocument::parse(source).map_err(|error| {
-                frontend_error(
-                    FrontendDiagnostic::error(
-                        "MITASE-AUTHORING-001",
-                        format!("authoring document is invalid: {error}"),
-                        path.to_string_lossy(),
-                    )
-                    .with_span(
-                        error_span(source, &error).0,
-                        error_span(source, &error).1,
-                        error_span(source, &error).0,
-                        error_span(source, &error).1 + 1,
-                    )
-                    .with_candidates([AUTHORING_SCHEMA.to_string()])
-                    .with_help(
-                        "fix the YAML and keep the document schema set to mitase/authoring/v2",
-                    ),
-                )
-            })?;
-            return authoring
-                .normalize()
-                .map(|normalized| normalized.semantic)
-                .map_err(|error| frontend_error(normalization_diagnostic(source, path, &error)));
-        }
-        _ => {}
     }
+}
 
-    if is_obsolete_pre_release_spec(source) {
-        return Err(frontend_error(
-            FrontendDiagnostic::error(
-                "MITASE-SOURCE-003",
-                "document uses an obsolete pre-release specification shape",
-                path.to_string_lossy(),
-            )
-            .with_span(1, 1, 1, 1)
-            .with_candidates([AUTHORING_SCHEMA.to_string()])
-            .with_help("rewrite the document using the mitase/authoring/v2 schema"),
-        ));
+fn semantic_targets(document: &SemanticDocument) -> Vec<&ArtifactTarget> {
+    let bindings: Vec<&ArtifactBinding> = match document {
+        SemanticDocument::Philosophies { philosophies, .. } => philosophies
+            .iter()
+            .flat_map(|item| &item.bindings)
+            .collect(),
+        SemanticDocument::Policies { policies, .. } => {
+            policies.iter().flat_map(|item| &item.bindings).collect()
+        }
+        SemanticDocument::Requirements { requirements, .. } => requirements
+            .iter()
+            .flat_map(|item| &item.bindings)
+            .collect(),
+        SemanticDocument::Features { features, .. } => {
+            features.iter().flat_map(|item| &item.bindings).collect()
+        }
+    };
+    bindings
+        .into_iter()
+        .flat_map(|binding| &binding.targets)
+        .collect()
+}
+
+fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<Vec<ArtifactUnit>> {
+    let profile = workspace
+        .config
+        .inventory
+        .profiles
+        .iter()
+        .find(|profile| profile.id == workspace.config.inventory.active_profile)
+        .ok_or_else(|| anyhow::anyhow!("active inventory profile is not defined"))?;
+    let context = InventoryContext {
+        workspace_root: workspace.root.clone(),
+        profile: profile.id.clone(),
+        settings: serde_yaml::Value::Null,
+        excludes: workspace
+            .config
+            .workspace
+            .excludes
+            .iter()
+            .map(|pattern| pattern.0.clone())
+            .collect(),
+        overlays: BTreeMap::new(),
+    };
+    let mut units = InventoryRegistry::discover(&context, profile)?;
+    let active_files = units
+        .iter()
+        .filter(|unit| unit.kind == ArtifactUnitKind::File)
+        .map(|unit| (unit.adapter.clone(), unit.path.clone()))
+        .collect::<BTreeSet<_>>();
+    let mut requested_markers = BTreeMap::<(String, RepoPath), BTreeSet<String>>::new();
+    for loaded in &workspace.documents {
+        for target in semantic_targets(&loaded.document) {
+            if let Selector::Marker { value } = &target.selector {
+                requested_markers
+                    .entry((target.adapter.clone(), target.path.clone()))
+                    .or_default()
+                    .insert(value.clone());
+            }
+        }
     }
-    match serde_yaml::from_str::<serde_yaml::Value>(source) {
-        Ok(_) => Err(frontend_error(
+    for ((adapter, path), markers) in requested_markers {
+        // A marker is resolvable only inside a file already admitted by the
+        // active provider/profile. Explicit refs do not bypass inventory
+        // boundaries or exclusions. HTML markers are discovered by their
+        // language-specific provider.
+        if adapter == "html" || !active_files.contains(&(adapter.clone(), path.clone())) {
+            continue;
+        }
+        units.extend(explicit_marker_units(&context, &adapter, &path, &markers)?);
+    }
+    Ok(units)
+}
+
+fn parse_spec_document(source: &str, path: &Path) -> Result<AuthoringDocument> {
+    if declared_schema(source).is_some() {
+        return Err(frontend_error(FrontendDiagnostic::error(
+            "MITASE-AUTHORING-001",
+            "per-document schema and legacy authoring shapes are not accepted in authoring v3",
+            path.to_string_lossy(),
+        ).with_span(schema_span(source).0, schema_span(source).1, schema_span(source).0, schema_span(source).1 + 1)
+         .with_candidates([AUTHORING_SCHEMA.to_string()])
+         .with_help("rewrite the document using typed root collections such as requirements and features")));
+    }
+    let authoring = AuthoringDocument::parse(source).map_err(|error| {
+        frontend_error(
             FrontendDiagnostic::error(
-                "MITASE-SOURCE-004",
-                "specification document declares an unknown schema",
+                "MITASE-AUTHORING-001",
+                format!("authoring document is invalid: {error}"),
                 path.to_string_lossy(),
             )
             .with_span(
-                schema_span(source).0,
-                schema_span(source).1,
-                schema_span(source).0,
-                schema_span(source).1 + 1,
+                error_span(source, &error).0,
+                error_span(source, &error).1,
+                error_span(source, &error).0,
+                error_span(source, &error).1 + 1,
             )
             .with_candidates([AUTHORING_SCHEMA.to_string()])
-            .with_help("fix the YAML and declare mitase/authoring/v2"),
-        )),
-        Err(error) => Err(frontend_error(
-            FrontendDiagnostic::error(
-                "MITASE-SOURCE-004",
-                format!("specification document is not valid YAML: {error}"),
-                path.to_string_lossy(),
-            )
-            .with_span(
-                error_span(source, &error.to_string()).0,
-                error_span(source, &error.to_string()).1,
-                error_span(source, &error.to_string()).0,
-                error_span(source, &error.to_string()).1 + 1,
-            )
-            .with_candidates([AUTHORING_SCHEMA.to_string()])
-            .with_help("fix the YAML and declare mitase/authoring/v2"),
-        )),
+            .with_help("fix the YAML and use typed ID-keyed collections"),
+        )
+    })?;
+    Ok(authoring)
+}
+
+fn split_semantic_documents(
+    semantic: Vec<SemanticDocument>,
+    origins: &BTreeMap<String, (PathBuf, String)>,
+) -> Vec<LoadedDocument> {
+    let mut result = Vec::new();
+    let mut measured_paths = BTreeSet::new();
+    let mut add = |path: PathBuf, source: String, document: SemanticDocument| {
+        let metrics = if measured_paths.insert(path.clone()) {
+            AuthoringMetrics::from_source(&source)
+        } else {
+            AuthoringMetrics { nonblank_lines: 0 }
+        };
+        result.push(LoadedDocument {
+            path,
+            document,
+            authoring_metrics: metrics,
+        });
+    };
+    for document in semantic {
+        match document {
+            SemanticDocument::Philosophies {
+                namespace,
+                category,
+                philosophies,
+            } => {
+                for item in philosophies {
+                    let Some((path, source)) = origins.get(&item.id.to_string()) else {
+                        continue;
+                    };
+                    add(
+                        path.clone(),
+                        source.clone(),
+                        SemanticDocument::Philosophies {
+                            namespace: namespace.clone(),
+                            category: category.clone(),
+                            philosophies: vec![item],
+                        },
+                    );
+                }
+            }
+            SemanticDocument::Policies {
+                namespace,
+                category,
+                policies,
+            } => {
+                for item in policies {
+                    let Some((path, source)) = origins.get(&item.id.to_string()) else {
+                        continue;
+                    };
+                    add(
+                        path.clone(),
+                        source.clone(),
+                        SemanticDocument::Policies {
+                            namespace: namespace.clone(),
+                            category: category.clone(),
+                            policies: vec![item],
+                        },
+                    );
+                }
+            }
+            SemanticDocument::Requirements {
+                namespace,
+                category,
+                requirements,
+            } => {
+                for item in requirements {
+                    let Some((path, source)) = origins.get(&item.id.to_string()) else {
+                        continue;
+                    };
+                    add(
+                        path.clone(),
+                        source.clone(),
+                        SemanticDocument::Requirements {
+                            namespace: namespace.clone(),
+                            category: category.clone(),
+                            requirements: vec![item],
+                        },
+                    );
+                }
+            }
+            SemanticDocument::Features {
+                namespace,
+                category,
+                features,
+            } => {
+                for item in features {
+                    let direct_origin = item
+                        .bindings
+                        .iter()
+                        .flat_map(|binding| &binding.targets)
+                        .flat_map(|target| &target.claims)
+                        .find_map(|claim| match claim {
+                            TargetClaim::Satisfies { criterion } => {
+                                origins.get(&criterion.item.to_string())
+                            }
+                            _ => None,
+                        });
+                    let origin = origins.get(&item.id.to_string()).or(direct_origin);
+                    let Some((path, source)) = origin else {
+                        continue;
+                    };
+                    add(
+                        path.clone(),
+                        source.clone(),
+                        SemanticDocument::Features {
+                            namespace: namespace.clone(),
+                            category: category.clone(),
+                            features: vec![item],
+                        },
+                    );
+                }
+            }
+        }
     }
+    result
 }
 
 fn frontend_error(diagnostic: FrontendDiagnostic) -> anyhow::Error {
@@ -430,7 +613,7 @@ fn config_parse_diagnostic(path: &Path, source: &str, error: &str) -> FrontendDi
         error_span(source, error).1 + 1,
     )
     .with_candidates([CONFIG_SCHEMA.to_string()])
-    .with_help("fix mitase.yaml and keep its schema set to mitase/config/v1")
+    .with_help("fix mitase.yaml and keep its schema set to mitase/config/v2")
 }
 
 fn config_convention_diagnostic(path: &Path, convention: &str) -> FrontendDiagnostic {
@@ -471,6 +654,12 @@ fn normalization_diagnostic(
             vec![value.clone()],
             format!("replace {value} with the exact local reference expected by {field}"),
             field.as_str(),
+        ),
+        mitase_authoring::NormalizationError::Invalid { message } => (
+            "MITASE-AUTHORING-004",
+            Vec::new(),
+            "correct the invalid semantic field or exact reference".into(),
+            message.as_str(),
         ),
     };
     let mut diagnostic = FrontendDiagnostic::error(
@@ -559,25 +748,6 @@ fn declared_schema(source: &str) -> Option<String> {
                 .and_then(serde_yaml::Value::as_str)
                 .map(str::to_owned)
         })
-}
-
-fn is_obsolete_pre_release_spec(source: &str) -> bool {
-    [
-        "satisfies:",
-        "verifies:",
-        "documents:",
-        "enforces:",
-        "generated_from:",
-        "evidences:",
-        "names:",
-        "binding:",
-    ]
-    .iter()
-    .any(|field| {
-        source
-            .lines()
-            .any(|line| line.trim_start().starts_with(field))
-    })
 }
 
 fn is_obsolete_pre_release_config(source: &str) -> bool {
@@ -704,9 +874,9 @@ impl SpecIndex {
                             .entry(criterion.clone())
                             .or_default()
                             .push(anchor.clone()),
-                        (BindingRole::Verification, TargetClaim::Verifies { criterion, .. }) => out
+                        (BindingRole::Verification, TargetClaim::Verifies { proof }) => out
                             .criteria_to_verifications
-                            .entry(criterion.clone())
+                            .entry(proof.criterion.clone())
                             .or_default()
                             .push(anchor.clone()),
                         _ => {}
@@ -735,29 +905,7 @@ impl SpecIndex {
             values.sort();
             values.dedup();
         }
-        let profile = workspace
-            .config
-            .inventory
-            .profiles
-            .iter()
-            .find(|profile| profile.id == workspace.config.inventory.active_profile)
-            .ok_or_else(|| anyhow::anyhow!("active inventory profile is not defined"))?;
-        match InventoryRegistry::discover(
-            &InventoryContext {
-                workspace_root: workspace.root.clone(),
-                profile: profile.id.clone(),
-                settings: serde_yaml::Value::Null,
-                excludes: workspace
-                    .config
-                    .workspace
-                    .excludes
-                    .iter()
-                    .map(|p| p.0.clone())
-                    .collect(),
-                overlays: BTreeMap::new(),
-            },
-            profile,
-        ) {
+        match discover_workspace_inventory(workspace) {
             Ok(units) => out.artifact_units = units,
             Err(error) => out.inventory_error = Some(error.to_string()),
         }
@@ -866,54 +1014,26 @@ impl SpecIndex {
                                     .push(target_ref.clone());
                             }
                         }
-                        (
-                            BindingRole::Verification,
-                            TargetClaim::Verifies {
-                                criterion, covers, ..
-                            },
-                        ) => {
+                        (BindingRole::Verification, TargetClaim::Verifies { proof }) => {
                             out.all_criteria_to_verification_targets
-                                .entry(criterion.clone())
+                                .entry(proof.criterion.clone())
                                 .or_default()
                                 .push(target_ref.clone());
-                            for covered in covers {
-                                out.all_verification_by_target
-                                    .entry(covered.clone())
-                                    .or_default()
-                                    .push(target_ref.clone());
-                            }
+                            out.all_proofs_to_verification_targets
+                                .entry(proof.clone())
+                                .or_default()
+                                .push(target_ref.clone());
                             if active_binding
                                 && current_verification_target_refs.contains(&target_ref)
                             {
                                 out.criteria_to_verification_targets
-                                    .entry(criterion.clone())
+                                    .entry(proof.criterion.clone())
                                     .or_default()
                                     .push(target_ref.clone());
-                                for covered in covers {
-                                    let covered_satisfies_criterion =
-                                        out.target(covered).is_some_and(|covered_target| {
-                                            covered_target.claims.iter().any(|claim| {
-                                                matches!(
-                                                    claim,
-                                                    TargetClaim::Satisfies {
-                                                        criterion: actual
-                                                    } if actual == criterion
-                                                )
-                                            })
-                                        });
-                                    if current_implementation_target_refs.contains(covered)
-                                        && covered_satisfies_criterion
-                                        && matches!(
-                                            out.anchors.get(criterion),
-                                            Some(AnchorValue::Criterion(_))
-                                        )
-                                    {
-                                        out.verification_by_target
-                                            .entry(covered.clone())
-                                            .or_default()
-                                            .push(target_ref.clone());
-                                    }
-                                }
+                                out.proofs_to_verification_targets
+                                    .entry(proof.clone())
+                                    .or_default()
+                                    .push(target_ref.clone());
                             }
                         }
                         _ => {}
@@ -994,12 +1114,10 @@ impl SpecIndex {
             .criteria_to_implementation_targets
             .values_mut()
             .chain(out.criteria_to_verification_targets.values_mut())
-            .chain(out.verification_by_target.values_mut())
+            .chain(out.proofs_to_verification_targets.values_mut())
         {
             values.retain(|reference| current_target_refs.contains(reference));
         }
-        out.verification_by_target
-            .retain(|reference, _| current_target_refs.contains(reference));
         out.exposes_by_target
             .retain(|reference, _| current_target_refs.contains(reference));
         out.generated_from
@@ -1015,10 +1133,10 @@ impl SpecIndex {
             .criteria_to_implementation_targets
             .values_mut()
             .chain(out.criteria_to_verification_targets.values_mut())
-            .chain(out.verification_by_target.values_mut())
+            .chain(out.proofs_to_verification_targets.values_mut())
             .chain(out.all_criteria_to_implementation_targets.values_mut())
             .chain(out.all_criteria_to_verification_targets.values_mut())
-            .chain(out.all_verification_by_target.values_mut())
+            .chain(out.all_proofs_to_verification_targets.values_mut())
             .chain(out.generated_from.values_mut())
             .chain(out.generated_by_source.values_mut())
         {
@@ -1107,7 +1225,7 @@ fn artifact_identities_for_target(
             artifact_unit_matches_selector(unit, &target.selector)
         })
         .map(|unit| unit.identity.clone())
-        .collect()
+        .collect::<Vec<_>>()
 }
 
 fn artifact_unit_matches_selector(unit: &ArtifactUnit, selector: &Selector) -> bool {
@@ -1359,13 +1477,33 @@ pub fn selector_kind(selector: &Selector) -> SelectorKind {
     }
 }
 
-const FILE_SELECTORS: &[SelectorKind] = &[SelectorKind::File];
-const SYMBOL_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Symbol];
-const TEST_SELECTORS: &[SelectorKind] =
-    &[SelectorKind::File, SelectorKind::Symbol, SelectorKind::Test];
-const MARKDOWN_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Heading];
-const OPENAPI_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Operation];
-const STRUCTURED_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::JsonPointer];
+const FILE_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Marker];
+const SYMBOL_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::Symbol,
+    SelectorKind::Marker,
+];
+const TEST_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::Symbol,
+    SelectorKind::Test,
+    SelectorKind::Marker,
+];
+const MARKDOWN_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::Heading,
+    SelectorKind::Marker,
+];
+const OPENAPI_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::Operation,
+    SelectorKind::Marker,
+];
+const STRUCTURED_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::JsonPointer,
+    SelectorKind::Marker,
+];
 const HTML_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Marker];
 
 /// The authoritative adapter × exact-selector compatibility matrix.
@@ -1527,29 +1665,7 @@ pub fn resolve_target_in_workspace(
             vec![],
         ));
     }
-    let profile = workspace
-        .config
-        .inventory
-        .profiles
-        .iter()
-        .find(|profile| profile.id == workspace.config.inventory.active_profile)
-        .expect("checked active inventory profile");
-    let units = match InventoryRegistry::discover(
-        &InventoryContext {
-            workspace_root: workspace.root.clone(),
-            profile: profile.id.clone(),
-            settings: serde_yaml::Value::Null,
-            excludes: workspace
-                .config
-                .workspace
-                .excludes
-                .iter()
-                .map(|pattern| pattern.0.clone())
-                .collect(),
-            overlays: BTreeMap::new(),
-        },
-        profile,
-    ) {
+    let units = match discover_workspace_inventory(workspace) {
         Ok(units) => units,
         Err(error) => {
             return ArtifactResolution::Unresolved(failure(
@@ -2204,7 +2320,7 @@ fn resolve_target_from_content_with_tests(
                 if value.trim().is_empty() {
                     bail!("marker selector must not be empty");
                 }
-                let matches = html_marker_matches(&text, value);
+                let matches = marker_matches(&target.adapter, &text, value);
                 if matches.is_empty() {
                     bail!("marker {value} not found");
                 }
@@ -2345,7 +2461,7 @@ fn target_identity(target: &ArtifactTarget, text: &str, byte_start: usize) -> St
         Selector::Heading { value } => format!("{}:{path}::heading::{value}", target.adapter),
         Selector::JsonPointer { value } => format!("{}:{path}::pointer::{value}", target.adapter),
         Selector::Marker { value } => {
-            let occurrence = html_marker_matches(text, value)
+            let occurrence = marker_matches(&target.adapter, text, value)
                 .into_iter()
                 .find(|(start, _, _)| *start == byte_start)
                 .map(|(_, _, occurrence)| occurrence)
@@ -2353,6 +2469,16 @@ fn target_identity(target: &ArtifactTarget, text: &str, byte_start: usize) -> St
             format!("{}:{path}::marker::{value}@{occurrence}", target.adapter)
         }
     }
+}
+
+fn marker_matches(adapter: &str, text: &str, value: &str) -> Vec<(usize, usize, usize)> {
+    if adapter == "html" {
+        return html_marker_matches(text, value);
+    }
+    if value.is_empty() {
+        return Vec::new();
+    }
+    literal_marker_spans(text, value)
 }
 
 fn html_marker_matches(text: &str, value: &str) -> Vec<(usize, usize, usize)> {
@@ -2981,7 +3107,7 @@ mod tests {
         fs::write(
             temp.path().join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "inventory:\n  profiles:\n    - id: default\n      providers:\n",
                 "        rust: { roots: [native.rs], mode: test }\n",
                 "        declared: { roots: [other.txt] }\n",
@@ -3258,151 +3384,76 @@ mod tests {
         fs::create_dir_all(tempdir.path().join("spec/requirements")).expect("nested spec dir");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            concat!(
-                "schema: mitase/config/v1\n",
-                "workspace:\n",
-                "  spec_roots: [spec]\n",
-                "  excludes: []\n",
-                "inventory:\n",
-                "  active_profile: default\n",
-                "  profiles:\n",
-                "    - id: default\n",
-                "      providers: { rust: {} }\n",
-                "validation:\n",
-                "  preset: strict\n",
-                "  readiness:\n",
-                "    target: verifiable\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
-                "  changed:\n",
-                "    baseline:\n",
-                "      strategy: merge-base\n",
-                "      against: origin/main\n",
-                "    require_owned_changes: true\n",
-            ),
+            "schema: mitase/config/v2\nworkspace: { spec_roots: [spec], excludes: [] }\n",
         )
         .expect("config");
         fs::write(
             tempdir.path().join("spec/requirements/req-new.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirements\n",
-                "namespace: test\n",
-                "category: Test\n",
                 "requirements:\n",
-                "  - id: REQ-NEW-001\n",
-                "    title: New requirement\n",
-                "    description: Nested spec file\n",
-                "    priority: medium\n",
+                "  REQ-NEW-001:\n",
+                "    statement: Loads from a nested directory.\n",
                 "    status: planned\n",
-                "    criteria:\n",
-                "      - id: acceptance\n",
-                "        kind: behavior\n",
-                "        statement: Loads from nested directory\n",
-                "        governed_by: []\n",
-                "    bindings: []\n",
             ),
         )
         .expect("spec");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         assert_eq!(workspace.documents.len(), 1);
+        let SemanticDocument::Requirements { requirements, .. } = &workspace.documents[0].document
+        else {
+            panic!("requirement document");
+        };
+        assert_eq!(requirements[0].id, "REQ-NEW-001".into());
     }
 
     #[test]
-    fn authoring_documents_normalize_before_entering_the_workspace_graph() {
+    fn sparse_authoring_documents_normalize_before_entering_the_workspace_graph() {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::create_dir_all(tempdir.path().join("tests")).expect("test dir");
+        fs::write(tempdir.path().join("src/lib.rs"), "pub fn api() {}\n").expect("source");
+        fs::write(
+            tempdir.path().join("tests/example.rs"),
+            "#[test] fn behavior_is_proved() {}\n",
+        )
+        .expect("test");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            concat!(
-                "schema: mitase/config/v1\n",
-                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
-                "inventory:\n",
-                "  active_profile: default\n",
-                "  profiles: [{ id: default, providers: { rust: {} } }]\n",
-                "validation:\n",
-                "  preset: strict\n",
-                "  readiness: { target: 'off', limits: { max_ownership_scope_units: 64 } }\n",
-                "  changed: { require_owned_changes: false }\n",
-            ),
+            "schema: mitase/config/v2\n",
         )
         .expect("config");
         fs::write(
-            tempdir
-                .path()
-                .join("docs/mitase/authoring-requirement.yaml"),
+            tempdir.path().join("docs/mitase/specification.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: requirement\n",
-                "namespace: test\n",
-                "category: Test\n",
-                "requirement:\n",
-                "  id: REQ-AUTHORING-001\n",
-                "  title: Authoring requirement\n",
-                "  description: A requirement loaded through the authoring frontend.\n",
-                "  priority: medium\n",
-                "  status: planned\n",
-                "  criterion:\n",
-                "    id: behavior\n",
-                "    kind: behavior\n",
-                "    statement: The authoring document is normalized.\n",
-                "    governed_by: []\n",
-                "  implementation:\n",
-                "    facet: delivery\n",
-                "    responsibility: Own the exact implementation.\n",
-                "    target:\n",
-                "      adapter: rust\n",
-                "      path: src/lib.rs\n",
-                "      satisfies: behavior\n",
-                "  verification:\n",
-                "    facet: verification\n",
-                "    responsibility: Verify the exact behavior.\n",
-                "    target:\n",
-                "      adapter: rust\n",
-                "      path: src/lib.rs\n",
-                "      verifies:\n",
-                "        criterion: behavior\n",
-                "        covers: [source]\n",
+                "philosophies:\n",
+                "  PHIL-AUTHORING-001:\n",
+                "    principles:\n",
+                "      exact-meaning:\n",
+                "        statement: Meaning is authored once.\n",
+                "policies:\n",
+                "  POL-AUTHORING-001:\n",
+                "    rules:\n",
+                "      exact-link:\n",
+                "        statement: Exact relationships must resolve.\n",
+                "requirements:\n",
+                "  REQ-AUTHORING-001:\n",
+                "    statement: The sparse document normalizes into a graph.\n",
+                "    implements: spec:FEAT-AUTHORING-001#target.api\n",
+                "    verifies: tests/example.rs#test=behavior_is_proved\n",
+                "features:\n",
+                "  FEAT-AUTHORING-001:\n",
+                "    targets:\n",
+                "      api: src/lib.rs#symbol=api\n",
+                "    facets:\n",
+                "      delivery: [api]\n",
             ),
         )
-        .expect("authoring requirement");
-        for (filename, kind, collection) in [
-            (
-                "authoring-philosophies.yaml",
-                "philosophies",
-                "philosophies",
-            ),
-            ("authoring-policies.yaml", "policies", "policies"),
-            (
-                "authoring-requirements.yaml",
-                "requirements",
-                "requirements",
-            ),
-            ("authoring-features.yaml", "features", "features"),
-        ] {
-            fs::write(
-                tempdir.path().join(format!("docs/mitase/{filename}")),
-                format!(
-                    "schema: mitase/authoring/v2\nkind: {kind}\nnamespace: test\ncategory: Test\n{collection}: []\n"
-                ),
-            )
-            .expect("authoring document");
-        }
-        fs::write(
-            tempdir.path().join("docs/mitase/canonical-feature.yaml"),
-            concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Test\n",
-                "features: []\n",
-            ),
-        )
-        .expect("canonical feature");
+        .expect("authoring document");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-
-        assert_eq!(workspace.documents.len(), 6);
+        assert_eq!(workspace.documents.len(), 4);
         assert!(workspace.documents.iter().all(|loaded| {
             let namespace = match &loaded.document {
                 SemanticDocument::Philosophies { namespace, .. }
@@ -3410,7 +3461,7 @@ mod tests {
                 | SemanticDocument::Requirements { namespace, .. }
                 | SemanticDocument::Features { namespace, .. } => namespace,
             };
-            namespace == "test"
+            namespace == "specification"
         }));
         let requirement = workspace
             .documents
@@ -3421,105 +3472,145 @@ mod tests {
             })
             .expect("normalized requirement");
         assert_eq!(requirement.id, "REQ-AUTHORING-001".into());
-        assert_eq!(requirement.bindings.len(), 2);
-        assert_eq!(requirement.bindings[0].targets[0].adapter, "rust");
-        assert_eq!(
-            requirement.bindings[0].targets[0].selector,
-            ExactSelector::File
-        );
+        assert_eq!(requirement.criteria[0].id.0, "default");
+        assert_eq!(requirement.bindings.len(), 1);
+        assert_eq!(requirement.bindings[0].role, BindingRole::Verification);
 
-        let invalid_source = concat!(
-            "schema: mitase/authoring/v2\n",
-            "kind: requirement\n",
-            "namespace: test\n",
-            "category: Test\n",
-            "requirement:\n",
-            "  id: REQ-AUTHORING-INVALID-001\n",
-            "  title: Invalid authoring requirement\n",
-            "  description: The adapter must be explicit for an unknown extension.\n",
-            "  priority: medium\n",
-            "  status: planned\n",
-            "  criterion: { id: behavior, kind: behavior, statement: Explicit meaning, governed_by: [] }\n",
-            "  implementation:\n",
-            "    facet: delivery\n",
-            "    responsibility: Own the exact implementation.\n",
-            "    target: { path: src/example.txt, satisfies: behavior }\n",
-            "  verification:\n",
-            "    facet: verification\n",
-            "    responsibility: Verify the exact behavior.\n",
-            "    target:\n",
-            "      adapter: rust\n",
-            "      path: src/lib.rs\n",
-            "      verifies: { criterion: behavior, covers: [source] }\n",
+        let feature = workspace
+            .documents
+            .iter()
+            .find_map(|loaded| match &loaded.document {
+                SemanticDocument::Features { features, .. } => features.first(),
+                _ => None,
+            })
+            .expect("normalized feature");
+        assert_eq!(feature.bindings[0].targets[0].id.0, "api");
+        assert_eq!(
+            feature.bindings[0].targets[0].selector,
+            ExactSelector::Symbol { name: "api".into() }
         );
-        fs::write(
-            tempdir
-                .path()
-                .join("docs/mitase/authoring-requirement.yaml"),
-            invalid_source,
-        )
-        .expect("invalid authoring requirement");
-        let error = SpecWorkspace::load(tempdir.path())
-            .err()
-            .expect("normalization error");
-        let diagnostic = error
-            .downcast_ref::<FrontendDiagnosticError>()
-            .expect("normalization should retain its structured diagnostic");
-        assert_eq!(diagnostic.diagnostic.code, "MITASE-AUTHORING-002");
-        assert_eq!(diagnostic.diagnostic.line, Some(15));
-        assert_eq!(diagnostic.diagnostic.column, Some(5));
-        assert!(diagnostic.diagnostic.help.is_some());
-        let error = format!("{error:#}");
-        assert!(error.contains("docs/mitase/authoring-requirement.yaml"));
-        assert!(error.contains("normalize authoring document"));
-        assert!(error.contains("cannot infer requirement.implementation.target.adapter"));
     }
 
     #[test]
-    fn authoring_metrics_count_nonblank_source_and_normalized_short_requirements() {
+    fn explicit_text_markers_are_exact_inventory_artifacts() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("src/OrderSummary.cs"),
+            "public sealed class OrderSummary { }\n",
+        )
+        .expect("source");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\n",
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("docs/mitase/specification.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-MARKER-001:\n",
+                "    statement: The fallback source remains exactly anchored.\n",
+                "    implements: spec:FEAT-MARKER-001#target.order\n",
+                "features:\n",
+                "  FEAT-MARKER-001:\n",
+                "    targets:\n",
+                "      order: src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary\n",
+            ),
+        )
+        .expect("authoring document");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let identity = "declared:src/OrderSummary.cs::marker::public sealed class OrderSummary@0";
+        assert!(
+            index
+                .artifact_units
+                .iter()
+                .any(|unit| unit.identity == identity)
+        );
+        assert!(
+            index
+                .target_to_artifact
+                .values()
+                .any(|target| target == identity)
+        );
+        let feature_target = index
+            .bindings
+            .values()
+            .flat_map(|binding| &binding.targets)
+            .find(|target| target.path == RepoPath::new("src/OrderSummary.cs").unwrap())
+            .expect("feature marker target");
+        let resolution = resolve_target_in_workspace(&workspace, feature_target);
+        assert!(
+            resolution.resolved().is_some(),
+            "target={feature_target:?}; source={:?}; resolution={}",
+            fs::read_to_string(tempdir.path().join("src/OrderSummary.cs")),
+            resolution.message().unwrap_or("unresolved")
+        );
+        assert_eq!(
+            resolution.resolved().map(|target| target.identity.as_str()),
+            Some(identity)
+        );
+    }
+
+    #[test]
+    fn repeated_text_markers_remain_ambiguous() {
+        assert_eq!(literal_marker_spans("aaa", "aa").len(), 2);
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("src/OrderSummary.cs"),
+            "public sealed class OrderSummary {}\npublic sealed class OrderSummary {}\n",
+        )
+        .expect("source");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\n",
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("docs/mitase/specification.yaml"),
+            concat!(
+                "features:\n",
+                "  FEAT-MARKER-001:\n",
+                "    targets:\n",
+                "      order: src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary\n",
+            ),
+        )
+        .expect("authoring document");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let marker = index
+            .bindings
+            .values()
+            .flat_map(|binding| &binding.targets)
+            .find(|target| target.path == RepoPath::new("src/OrderSummary.cs").unwrap())
+            .expect("feature marker target");
+        assert!(matches!(
+            resolve_target_in_workspace(&workspace, marker),
+            ArtifactResolution::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn authoring_metrics_count_nonblank_source_lines() {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("docs/mitase/nested")).expect("spec directory");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            "schema: mitase/config/v1\n",
+            "schema: mitase/config/v2\n",
         )
         .expect("minimal config");
         let source = concat!(
             "# leading comment\n",
-            "schema: mitase/authoring/v2\n",
-            "kind: requirement\n",
-            "namespace: test\n",
-            "category: Test\n",
-            "\n",
-            "# before item\n",
-            "requirement:\n",
-            "  id: REQ-METRIC-001\n",
-            "  title: Count the short requirement\n",
-            "  description: A short-form requirement is one semantic item.\n",
-            "  priority: medium\n",
-            "  status: planned\n",
-            "  criterion:\n",
-            "    id: behavior\n",
-            "    kind: behavior\n",
-            "    statement: The normalized document contains one requirement.\n",
-            "    governed_by: []\n",
-            "  implementation:\n",
-            "    facet: delivery\n",
-            "    responsibility: Implement the requirement.\n",
-            "    target:\n",
-            "      adapter: rust\n",
-            "      path: src/lib.rs\n",
-            "      satisfies: behavior\n",
-            "  verification:\n",
-            "    facet: verification\n",
-            "    responsibility: Verify the requirement.\n",
-            "    target:\n",
-            "      adapter: rust\n",
-            "      path: tests/example.rs\n",
-            "      verifies:\n",
-            "        criterion: behavior\n",
-            "        covers: [source]\n",
-            "\n",
+            "requirements:\n",
+            "  REQ-METRIC-001:\n",
+            "    statement: Count the source lines.\n",
+            "    implements: src/lib.rs#symbol=submit\n",
+            "    verifies: tests/example.rs#test=submit_is_stable\n",
         );
         let path = tempdir
             .path()
@@ -3535,90 +3626,40 @@ mod tests {
             .expect("nested authoring document");
         assert_eq!(
             loaded.authoring_metrics,
-            AuthoringMetrics {
-                nonblank_lines: 33,
-                top_level_items: 1,
-            }
+            AuthoringMetrics { nonblank_lines: 6 }
         );
-
-        let collection_source = concat!(
-            "schema: mitase/authoring/v2\n",
-            "kind: features\n",
-            "namespace: test\n",
-            "category: Test\n",
-            "features:\n",
-            "  - id: FEAT-METRIC-001\n",
-            "    title: First feature\n",
-            "    summary: First semantic item.\n",
-            "    status: planned\n",
-            "    bindings: []\n",
-            "  - id: FEAT-METRIC-002\n",
-            "    title: Second feature\n",
-            "    summary: Second semantic item.\n",
-            "    status: planned\n",
-            "    bindings: []\n",
-        );
-        let collection_path = tempdir.path().join("docs/mitase/nested/features.yaml");
-        fs::write(&collection_path, collection_source).expect("feature collection");
-        let collection_path = collection_path
-            .canonicalize()
-            .expect("canonical feature collection path");
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace with collection");
-        let collection = workspace
-            .documents
-            .iter()
-            .find(|loaded| loaded.path == collection_path)
-            .expect("nested feature collection");
-        assert_eq!(collection.authoring_metrics.top_level_items, 2);
     }
 
     #[test]
-    fn workspace_rejects_legacy_v1_with_an_explicit_migration_action() {
+    fn workspace_rejects_authoring_v2_schema() {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            concat!(
-                "schema: mitase/config/v1\n",
-                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
-                "inventory:\n",
-                "  active_profile: default\n",
-                "  profiles: [{ id: default, providers: { rust: {} } }]\n",
-                "validation:\n",
-                "  preset: strict\n",
-                "  readiness: { target: 'off', limits: { max_ownership_scope_units: 64 } }\n",
-                "  changed: { require_owned_changes: false }\n",
-            ),
+            "schema: mitase/config/v2\n",
         )
         .expect("config");
         fs::write(
-            tempdir.path().join("docs/mitase/legacy.yaml"),
-            concat!(
-                "schema: mitase/spec/v1\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Test\n",
-                "features: []\n",
-            ),
+            tempdir.path().join("docs/mitase/unsupported.yaml"),
+            "schema: mitase/authoring/v2\nkind: features\nfeatures: []\n",
         )
-        .expect("canonical source");
+        .expect("unsupported authoring source");
 
         let error = SpecWorkspace::load(tempdir.path())
             .err()
-            .expect("legacy source rejection");
+            .expect("removed authoring source rejection");
         let diagnostic = error
             .downcast_ref::<FrontendDiagnosticError>()
-            .expect("legacy rejection should retain its structured diagnostic");
-        assert_eq!(diagnostic.diagnostic.code, "MITASE-SOURCE-001");
+            .expect("rejection should retain its structured diagnostic");
+        assert_eq!(diagnostic.diagnostic.code, "MITASE-AUTHORING-001");
         assert_eq!(
             diagnostic.diagnostic.candidates,
             vec![AUTHORING_SCHEMA.to_string()]
         );
         assert!(diagnostic.diagnostic.help.is_some());
         let error = format!("{error:#}");
-        assert!(error.contains("docs/mitase/legacy.yaml"));
-        assert!(error.contains("not accepted as workspace authoring input"));
-        assert!(error.contains("mitase migrate"));
+        assert!(error.contains("docs/mitase/unsupported.yaml"));
+        assert!(error.contains("not accepted in authoring v3"));
     }
 
     #[test]
@@ -3627,7 +3668,7 @@ mod tests {
         fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            "schema: mitase/config/v1\n",
+            "schema: mitase/config/v2\n",
         )
         .expect("minimal config");
 
@@ -3650,58 +3691,24 @@ mod tests {
         fs::write(tempdir.path().join("src/lib.rs"), "pub fn api() {}\n").expect("source");
         fs::write(
             tempdir.path().join("mitase.yaml"),
-            concat!(
-                "schema: mitase/config/v1\n",
-                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
-                "inventory:\n",
-                "  active_profile: default\n",
-                "  profiles: [{ id: default, providers: { rust: {} } }]\n",
-                "validation:\n",
-                "  preset: strict\n",
-                "  readiness:\n",
-                "    target: 'off'\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
-                "  changed: { require_owned_changes: false }\n",
-            ),
+            "schema: mitase/config/v2\n",
         )
         .expect("config");
         fs::write(
-            tempdir.path().join("docs/mitase/planned.yaml"),
+            tempdir.path().join("docs/mitase/specification.yaml"),
             concat!(
-                "schema: mitase/authoring/v2\n",
-                "kind: features\n",
-                "namespace: test\n",
-                "category: Test\n",
+                "requirements:\n",
+                "  REQ-TEST-001:\n",
+                "    statement: The API is planned.\n",
+                "    implements: spec:FEAT-TEST-001#target.api\n",
                 "features:\n",
-                "  - id: FEAT-TEST-001\n",
-                "    title: Absent target\n",
-                "    summary: Preserve an explicit removed target.\n",
-                "    status: implemented\n",
-                "    bindings:\n",
-                "      - id: implementation\n",
-                "        role: implementation\n",
-                "        facet: test\n",
-                "        responsibility: Describe future work.\n",
-                "        owns:\n",
-                "          - { id: module, adapter: rust, path: src/lib.rs, selector: { kind: module, name: lib } }\n",
-                "        targets:\n",
-                "          - { id: api, adapter: rust, path: src/lib.rs, selector: { kind: symbol, name: api }, lifecycle: absent, claims: [{ kind: satisfies, criterion: REQ-TEST-001#criterion.api }] }\n",
-                "      - id: verification\n",
-                "        role: verification\n",
-                "        facet: test\n",
-                "        responsibility: Describe future verification.\n",
-                "        targets:\n",
-                "          - id: api-test\n",
-                "            adapter: rust\n",
-                "            path: src/lib.rs\n",
-                "            selector: { kind: symbol, name: api }\n",
-                "            claims:\n",
-                "              - kind: verifies\n",
-                "                criterion: REQ-TEST-001#criterion.api\n",
-                "                covers: [FEAT-TEST-001#binding.implementation/target.api]\n",
+                "  FEAT-TEST-001:\n",
+                "    status: planned\n",
+                "    targets:\n",
+                "      api: src/lib.rs#symbol=api\n",
             ),
         )
-        .expect("feature");
+        .expect("feature and requirement");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
@@ -3712,21 +3719,16 @@ mod tests {
                 .iter()
                 .any(|unit| unit.identity == identity)
         );
-        assert!(index.artifact_owners.get(identity).is_none_or(|owners| {
-            owners.iter().all(|owner| {
-                owner
-                    .target_id
-                    .as_ref()
-                    .is_none_or(|target_id| target_id.0 != "api")
-            })
-        }));
-        let criterion: SpecAnchor = "REQ-TEST-001#criterion.api".parse().expect("criterion");
+        assert!(
+            index
+                .artifact_owners
+                .get(identity)
+                .is_none_or(|owners| owners.is_empty())
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.default".parse().expect("criterion");
         let implementation: BoundTargetRef = "FEAT-TEST-001#binding.implementation/target.api"
             .parse()
             .expect("implementation target");
-        let verification: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.api-test"
-            .parse()
-            .expect("verification target");
         assert!(
             index
                 .all_criteria_to_implementation_targets
@@ -3735,32 +3737,8 @@ mod tests {
         );
         assert!(
             index
-                .all_criteria_to_verification_targets
-                .get(&criterion)
-                .is_some_and(|targets| targets.contains(&verification))
-        );
-        assert!(
-            index
-                .all_verification_by_target
-                .get(&implementation)
-                .is_some_and(|targets| targets.contains(&verification))
-        );
-        assert!(
-            index
                 .criteria_to_implementation_targets
                 .get(&criterion)
-                .is_none_or(Vec::is_empty)
-        );
-        assert!(
-            index
-                .criteria_to_verification_targets
-                .get(&criterion)
-                .is_some_and(|targets| targets.contains(&verification))
-        );
-        assert!(
-            index
-                .verification_by_target
-                .get(&implementation)
                 .is_none_or(Vec::is_empty)
         );
     }
@@ -3778,7 +3756,7 @@ mod tests {
         fs::write(
             tempdir.path().join("mitase.yaml"),
             concat!(
-                "schema: mitase/config/v1\n",
+                "schema: mitase/config/v2\n",
                 "workspace:\n",
                 "  spec_roots: [spec]\n",
                 "  excludes: []\n",

@@ -1,0 +1,36 @@
+philosophies:
+  PHIL-RUBYONLY-001:
+    principles:
+      exact-ownership:
+        statement: Ruby example files must still have explicit implementation and verification bindings.
+        applies_to:
+        - code
+        - work
+policies:
+  POL-RUBYONLY-001:
+    rules:
+      traceable-delivery:
+        statement: Ruby example files must still have explicit implementation and verification bindings.
+        level: must
+        governed_by:
+        - PHIL-RUBYONLY-001#principle.exact-ownership
+        applies_to:
+        - implementation
+        - verification
+        - documentation
+        enforced_by:
+        - lib/order_summary.rb#marker=class%20OrderSummary
+requirements:
+  REQ-RUBYONLY-001:
+    statement: The Ruby sample keeps library and test ownership visible in review.
+    governed_by:
+    - POL-RUBYONLY-001#rule.traceable-delivery
+    implements: spec:FEAT-RUBYONLY-001#target.target-1
+features:
+  FEAT-RUBYONLY-001:
+    targets:
+      target-1: lib/order_summary.rb#marker=class%20OrderSummary
+    description: Keep a Ruby-first example represented in the semantic graph with file-level ownership.
+    facets:
+      delivery:
+      - target-1

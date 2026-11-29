@@ -41,8 +41,10 @@ generate_lcov() {
 generate_spec_coverage_summary() {
   local lcov_path="$1"
   local output_path="$2"
+  local graph_path="${output_path}.graph.json"
 
-  python3 scripts/ci/write-spec-coverage-summary.py "$lcov_path" "$output_path"
+  cargo run --locked --quiet -- report graph . >"$graph_path"
+  python3 scripts/ci/write-spec-coverage-summary.py "$lcov_path" "$output_path" "$graph_path"
 
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {

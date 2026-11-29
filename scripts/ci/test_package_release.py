@@ -41,20 +41,8 @@ class PackageReleaseTests(unittest.TestCase):
                 ["tar", "-tzf", str(archive)], text=True
             ).splitlines()
             self.assertEqual(entries, ["mitase"])
-            smoke = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                    "v0.1.8",
-                    "x86_64-unknown-linux-gnu",
-                    str(archive),
-                    str(root),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(smoke.returncode, 0, smoke.stderr)
 
-    def test_v2_package_smoke_checks_v1_rejection_and_read_only_migration(self) -> None:
+    def test_v3_package_smoke_checks_v2_rejection_and_machine_projections(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "mitase"
@@ -65,21 +53,31 @@ import json
 import sys
 
 if sys.argv[1:] == ["--version"]:
-    print("mitase 0.2.0")
-    raise SystemExit(0)
-if sys.argv[1] == "migrate":
-    print("schema: mitase/authoring/v2")
+    print("mitase 0.3.0")
     raise SystemExit(0)
 if sys.argv[1] in {"check", "validate"}:
-    if "valid-web-app" in " ".join(sys.argv):
+    if "authoring-v2" in " ".join(sys.argv):
         print(json.dumps({
             "diagnostics": [{
-                "code": "MITASE-SOURCE-001",
-                "suggested_action": "run mitase migrate <source> --stdout",
-                "primary": {"path": "spec/feature.yaml"},
+                "code": "MITASE-AUTHORING-001",
+                "suggested_action": "rewrite as sparse authoring v3",
+                "primary": {"path": "spec/specification.yaml"},
             }]
         }))
         raise SystemExit(1)
+    raise SystemExit(0)
+if sys.argv[1:3] == ["report", "graph"]:
+    print(json.dumps({"schema_version": "mitase/cli/v2", "items": [{"id": "REQ-TEST-001"}]}))
+    raise SystemExit(0)
+if sys.argv[1:3] == ["report", "proofs"]:
+    print(json.dumps({"schema_version": "mitase/cli/v2", "obligations": [{"criterion": "REQ-TEST-001#criterion.default", "assessment": {"proofs": []}}]}))
+    raise SystemExit(0)
+if sys.argv[1] == "normalize":
+    print(json.dumps({
+        "contract_version": "mitase/normalization-result/v2",
+        "provenance": {"source_schema": "mitase/authoring/v3"},
+        "semantic": [{"kind": "requirements"}],
+    }))
     raise SystemExit(0)
 raise SystemExit(2)
 """,
@@ -93,21 +91,21 @@ raise SystemExit(2)
                     "x86_64-unknown-linux-gnu",
                     str(binary),
                     str(output),
-                    "v0.2.0",
+                    "v0.3.0",
                 ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            archive = output / "mitase-v0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+            archive = output / "mitase-v0.3.0-x86_64-unknown-linux-gnu.tar.gz"
             smoke = subprocess.run(
                 [
                     str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                    "v0.2.0",
+                    "v0.3.0",
                     "x86_64-unknown-linux-gnu",
                     str(archive),
-                    str(root),
+                    str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),
                 ],
                 capture_output=True,
                 text=True,

@@ -140,7 +140,7 @@ function createOwnerNode(workspaceRoot, owner) {
       arguments: [
         {
           path: path.join(workspaceRoot, owner.documentPath.split('/').join(path.sep)),
-          searchText: `id: ${owner.id}`
+          searchText: owner.id
         }
       ]
     }
@@ -158,7 +158,7 @@ function createSpecItemNode(workspaceRoot, item) {
       arguments: [
         {
           path: path.join(workspaceRoot, item.documentPath.split('/').join(path.sep)),
-          searchText: `id: ${item.id}`
+          searchText: item.id
         }
       ]
     }
@@ -209,7 +209,7 @@ async function ensureModel(folder, modelCache) {
     return cached.model;
   }
 
-  const model = await loadSpecModel(workspace.workspaceRoot);
+  const model = await loadSpecModel(workspace.workspaceRoot, getBinaryPath(folder));
   modelCache.set(workspace.workspaceRoot, { model, dirty: false });
   return model;
 }

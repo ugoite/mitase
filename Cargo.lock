@@ -694,7 +694,6 @@ dependencies = [
  "mitase-code-intel",
  "mitase-diagnostics",
  "mitase-inventory",
- "mitase-migration",
  "mitase-project-model",
  "mitase-spec-model",
  "mitase-validation",
@@ -717,6 +716,7 @@ dependencies = [
  "mitase-spec-model",
  "serde",
  "serde_yaml",
+ "sha2",
 ]
 
 [[package]]
@@ -756,17 +756,7 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "tree-sitter-javascript",
- "tree-sitter-typescript",
-]
-
-[[package]]
-name = "mitase-migration"
-version = "0.2.5"
-dependencies = [
- "mitase-authoring",
- "mitase-spec-model",
- "serde",
- "serde_yaml",
+ "tree-sitter-typescript-next",
 ]
 
 [[package]]
@@ -1289,10 +1279,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009994f150cc0cd50ff54917d5bc8bffe8cad10ca10d81c34da2ec421ae61782"
 
 [[package]]
-name = "tree-sitter-typescript"
-version = "0.23.2"
+name = "tree-sitter-typescript-next"
+version = "0.25.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
+checksum = "6e3c287bb3ab315045615d238aa4e0f6cbd344deb3ee0f3ec96024393e03dd95"
 dependencies = [
  "cc",
  "tree-sitter-language",

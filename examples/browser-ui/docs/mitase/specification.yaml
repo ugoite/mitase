@@ -1,0 +1,37 @@
+philosophies:
+  PHIL-BROWSERUI-001:
+    principles:
+      exact-ownership:
+        statement: UI changes must stay connected to explicit implementation and verification targets.
+        applies_to:
+        - code
+        - work
+policies:
+  POL-BROWSERUI-001:
+    rules:
+      traceable-delivery:
+        statement: UI changes must stay connected to explicit implementation and verification targets.
+        level: must
+        governed_by:
+        - PHIL-BROWSERUI-001#principle.exact-ownership
+        applies_to:
+        - implementation
+        - verification
+        - documentation
+        enforced_by:
+        - src/components/Counter.tsx#marker=export%20function%20Counter%28%29%20%7B
+requirements:
+  REQ-BROWSERUI-001:
+    statement: A counter component remains owned by one feature and one verification path.
+    governed_by:
+    - POL-BROWSERUI-001#rule.traceable-delivery
+    implements: spec:FEAT-BROWSERUI-001#target.target-1
+    verifies: src/components/Counter.test.tsx#test=should%20increment%20count%20when%20button%20is%20clicked
+features:
+  FEAT-BROWSERUI-001:
+    targets:
+      target-1: src/components/Counter.tsx#marker=export%20function%20Counter%28%29%20%7B
+    description: Keep a small TypeScript UI example traceable through exact bindings.
+    facets:
+      delivery:
+      - target-1

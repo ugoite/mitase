@@ -79,7 +79,7 @@ mise run setup:vscode
 
 1. Open `editors/vscode/` in VS Code.
 2. Press `F5` to start an Extension Development Host.
-3. Open a repository that contains `mitase.yaml` or `docs/mitase/features/features.yaml`.
+3. Open a repository that contains `mitase.yaml` and authoring files under `docs/mitase/`.
 
 If the `mitase` binary is not already on your `PATH`, open VS Code settings and set
 `mitase.binaryPath` to the installed CLI.

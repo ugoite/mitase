@@ -214,6 +214,19 @@ pub struct BoundTargetRef {
     pub binding: SpecAnchor,
     pub target_id: LocalId,
 }
+
+/// A stable proof obligation within one normative criterion.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofRef {
+    pub criterion: SpecAnchor,
+    pub id: LocalId,
+}
+impl fmt::Display for ProofRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/proof.{}", self.criterion, self.id)
+    }
+}
 impl fmt::Display for BoundTargetRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/target.{}", self.binding, self.target_id)
@@ -299,28 +312,13 @@ pub struct OwnershipScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum TargetClaim {
-    Satisfies {
-        criterion: SpecAnchor,
-    },
-    Verifies {
-        criterion: SpecAnchor,
-        covers: Vec<BoundTargetRef>,
-    },
-    Documents {
-        anchor: SpecAnchor,
-    },
-    Enforces {
-        rule: SpecAnchor,
-    },
-    GeneratedFrom {
-        targets: Vec<BoundTargetRef>,
-    },
-    Exposes {
-        target: BoundTargetRef,
-    },
-    Evidences {
-        anchor: SpecAnchor,
-    },
+    Satisfies { criterion: SpecAnchor },
+    Verifies { proof: ProofRef },
+    Documents { anchor: SpecAnchor },
+    Enforces { rule: SpecAnchor },
+    GeneratedFrom { targets: Vec<BoundTargetRef> },
+    Exposes { target: BoundTargetRef },
+    Evidences { anchor: SpecAnchor },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,7 +351,7 @@ pub enum ArtifactTargetLifecycle {
     Absent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BindingRole {
     Implementation,
@@ -394,7 +392,7 @@ pub struct Principle {
 pub enum RuleLevel {
     /// The source did not declare a normative strength for this rule.
     ///
-    /// This preserves source meaning during migration without treating an
+    /// This preserves the absence of an authored level without treating an
     /// inferred default as a governance decision.
     Unspecified,
     Must,
@@ -443,6 +441,17 @@ pub struct Criterion {
     pub kind: CriterionKind,
     pub statement: String,
     pub governed_by: Vec<SpecAnchor>,
+    /// The independent proof obligations declared for this criterion. A
+    /// single implicit `default` proof is derived unless the authoring source
+    /// explicitly splits the criterion into named proof scopes.
+    #[serde(default)]
+    pub proofs: Vec<Proof>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proof {
+    pub id: LocalId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,7 +544,7 @@ pub struct Feature {
     pub contracts: Vec<Contract>,
 }
 
-/// Schema-less semantic representation derived from `mitase/authoring/v2`.
+/// Schema-less semantic representation derived from `mitase/authoring/v3`.
 ///
 /// This is the only document shape used by workspace loading, indexing,
 /// validation, queries, reports, and editor integration. It deliberately has

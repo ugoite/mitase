@@ -13,6 +13,12 @@ sidebar_position: 2
 This is a foundation freeze, not a claim that every re-foundation phase is
 complete. It fixes the product that later code and documentation must preserve.
 
+This freeze records the v0.2 source line. Its references to authoring v2, the
+v1 CLI, and the read-only migration command describe that historical line;
+[ADR 0005](./adr-0005-sparse-authoring-and-proof-ownership.md) explicitly
+amends the authoring contract for v0.3. The product boundary and the decisions
+in ADRs 0002 and 0003 remain in force.
+
 ## One-sentence definition
 
 Mitase is a compiler for executable software specifications. It connects intent
@@ -209,5 +215,5 @@ exception is bounded bootstrap initialization of Mitase-owned metadata under
 
 For the complete vocabulary and the architectural consequences, see the
 [domain glossary](../understand/model/domain-glossary.md), [architecture
-guide](../understand/model/v1-architecture.md), and [ADR
+guide](../understand/model/architecture.md), and [ADR
 0002](./adr-0002-remove-work-execution.md).

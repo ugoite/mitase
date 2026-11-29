@@ -65,12 +65,7 @@ const journeys = [
       'Learn the common bad-but-valid specification-graph shapes before a green spec turns into a painful rewrite.',
     to: '/docs/understand/quality/spec-antipatterns'
   },
-  {
-    title: 'Historical migration notes',
-    description:
-      'Open the historical migration notes when an old workspace still references v0.1 sources or removed CLI shapes.',
-    to: '/docs/workflows/repository/migration'
-  },
+
   {
     title: 'Stay in VS Code',
     description: 'Run the checked-in editor extension so diagnostics and trace links stay inside your editor.',

@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-pub const CONFIG_SCHEMA: &str = "mitase/config/v1";
+pub const CONFIG_SCHEMA: &str = "mitase/config/v2";
 pub const DEFAULT_SPEC_ROOT: &str = "docs/mitase";
 pub const STANDARD_EXCLUDES: &[&str] = &[
     ".git/**",
@@ -106,8 +106,6 @@ pub struct AuthoringValidationConfigInput {
 pub struct AuthoringLimitsInput {
     #[serde(default)]
     pub max_nonblank_lines: Option<usize>,
-    #[serde(default)]
-    pub max_top_level_items: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -373,9 +371,24 @@ fn merge_provider_exceptions(
                         ));
                     };
                     for root in explicit_roots {
-                        if !existing_roots.contains(root) {
-                            existing_roots.push(root.clone());
+                        let Some(candidate) = root.as_str().map(Path::new) else {
+                            return Err(format!(
+                                "inventory provider {adapter}.roots entries must be paths"
+                            ));
+                        };
+                        if existing_roots.iter().any(|existing| {
+                            existing
+                                .as_str()
+                                .is_some_and(|path| candidate.starts_with(Path::new(path)))
+                        }) {
+                            continue;
                         }
+                        existing_roots.retain(|existing| {
+                            !existing
+                                .as_str()
+                                .is_some_and(|path| Path::new(path).starts_with(candidate))
+                        });
+                        existing_roots.push(root.clone());
                     }
                 } else {
                     existing_mapping.insert(key.clone(), value.clone());
@@ -424,25 +437,13 @@ fn resolve_validation(
         applied_conventions.push("validation.authoring.limits.max_nonblank_lines=1000".into());
         1000
     });
-    let max_top_level_items = authoring_limits.max_top_level_items.unwrap_or_else(|| {
-        applied_conventions.push("validation.authoring.limits.max_top_level_items=12".into());
-        12
-    });
     if max_nonblank_lines == 0 {
         return Err("validation.authoring.limits.max_nonblank_lines must be greater than 0".into());
-    }
-    if max_top_level_items == 0 {
-        return Err(
-            "validation.authoring.limits.max_top_level_items must be greater than 0".into(),
-        );
     }
     Ok(ValidationConfig {
         preset,
         authoring: AuthoringValidationConfig {
-            limits: AuthoringLimits {
-                max_nonblank_lines,
-                max_top_level_items,
-            },
+            limits: AuthoringLimits { max_nonblank_lines },
         },
         readiness: ReadinessConfig {
             target: readiness_target,
@@ -484,17 +485,25 @@ fn discover_inventory_providers(
             serde_yaml::Value::Mapping(Default::default()),
         );
     }
-    let markdown_roots = spec_roots
-        .iter()
-        .filter(|path| root.join(path.as_path()).is_dir())
-        .map(|path| serde_yaml::Value::String(path.to_string_lossy().into_owned()))
-        .collect::<Vec<_>>();
+    let markdown_roots = if root.join("docs").is_dir() {
+        vec![serde_yaml::Value::String("docs".into())]
+    } else {
+        spec_roots
+            .iter()
+            .filter(|path| root.join(path.as_path()).is_dir())
+            .map(|path| serde_yaml::Value::String(path.to_string_lossy().into_owned()))
+            .collect::<Vec<_>>()
+    };
     if !markdown_roots.is_empty() {
         providers.insert(
             "markdown".into(),
             mapping_value([("roots", serde_yaml::Value::Sequence(markdown_roots))]),
         );
     }
+    providers.insert(
+        "declared".into(),
+        serde_yaml::Value::Mapping(Default::default()),
+    );
     providers
 }
 
@@ -571,7 +580,6 @@ pub struct AuthoringValidationConfig {
 #[serde(deny_unknown_fields)]
 pub struct AuthoringLimits {
     pub max_nonblank_lines: usize,
-    pub max_top_level_items: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -647,7 +655,7 @@ mod tests {
     #[test]
     fn project_config_preserves_readiness_configuration() {
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace: { spec_roots: [docs/mitase], excludes: [] }
 inventory:
   active_profile: default
@@ -655,7 +663,7 @@ inventory:
 validation:
   preset: strict
   authoring:
-    limits: { max_nonblank_lines: 1000, max_top_level_items: 12 }
+    limits: { max_nonblank_lines: 1000 }
   readiness:
     target: traceable
     limits: { max_ownership_scope_units: 64 }
@@ -719,7 +727,7 @@ validation:
     #[test]
     fn minimal_input_resolves_repository_conventions() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let effective = EffectiveProjectConfig::from_source(&root, "schema: mitase/config/v1\n")
+        let effective = EffectiveProjectConfig::from_source(&root, "schema: mitase/config/v2\n")
             .expect("minimal config");
         assert_eq!(
             effective.workspace.spec_roots,
@@ -730,7 +738,6 @@ validation:
             effective.validation.authoring.limits,
             AuthoringLimits {
                 max_nonblank_lines: 1000,
-                max_top_level_items: 12,
             }
         );
         assert_eq!(effective.validation.readiness.target, ReadinessLevel::Off);
@@ -740,12 +747,6 @@ validation:
             effective.inventory.profiles[0]
                 .providers
                 .contains_key("rust")
-        );
-        assert!(
-            effective
-                .applied_conventions
-                .iter()
-                .all(|convention| !convention.starts_with("verification.runners"))
         );
         assert!(
             effective
@@ -762,19 +763,14 @@ validation:
                 .applied_conventions
                 .contains(&"validation.authoring.limits.max_nonblank_lines=1000".to_string())
         );
-        assert!(
-            effective
-                .applied_conventions
-                .contains(&"validation.authoring.limits.max_top_level_items=12".to_string())
-        );
     }
 
     #[test]
     fn authoring_limits_accept_positive_overrides_and_reject_zero_or_unknown_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (lines, items) in [(500, 8), (1600, 20)] {
+        for lines in [500, 1600] {
             let source = format!(
-                "schema: mitase/config/v1\nvalidation:\n  authoring:\n    limits: {{ max_nonblank_lines: {lines}, max_top_level_items: {items} }}\n"
+                "schema: mitase/config/v2\nvalidation:\n  authoring:\n    limits: {{ max_nonblank_lines: {lines} }}\n"
             );
             let effective = EffectiveProjectConfig::from_source(&root, &source)
                 .expect("positive authoring limit overrides");
@@ -782,7 +778,6 @@ validation:
                 effective.validation.authoring.limits,
                 AuthoringLimits {
                     max_nonblank_lines: lines,
-                    max_top_level_items: items,
                 }
             );
             assert!(
@@ -792,20 +787,16 @@ validation:
                     .all(|convention| { !convention.starts_with("validation.authoring.limits.") })
             );
         }
-        for (field, value) in [("max_nonblank_lines", 0), ("max_top_level_items", 0)] {
-            let source = format!(
-                "schema: mitase/config/v1\nvalidation:\n  authoring:\n    limits: {{ {field}: {value} }}\n"
-            );
-            assert!(
-                EffectiveProjectConfig::from_source(&root, &source)
-                    .unwrap_err()
-                    .contains(&format!("{field} must be greater than 0"))
-            );
-        }
+        let source = "schema: mitase/config/v2\nvalidation:\n  authoring:\n    limits: { max_nonblank_lines: 0 }\n";
+        assert!(
+            EffectiveProjectConfig::from_source(&root, source)
+                .unwrap_err()
+                .contains("max_nonblank_lines must be greater than 0")
+        );
         assert!(
             EffectiveProjectConfig::from_source(
                 &root,
-                "schema: mitase/config/v1\nvalidation: { authoring: { unknown: true } }\n"
+                "schema: mitase/config/v2\nvalidation: { authoring: { unknown: true } }\n"
             )
             .is_err()
         );
@@ -815,7 +806,7 @@ validation:
     fn review_rules_are_optional_strict_and_validate_path_patterns() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 review:
   always:
     - id: frontend
@@ -828,7 +819,7 @@ review:
         assert!(
             EffectiveProjectConfig::from_source(
                 &root,
-                "schema: mitase/config/v1\nreview: { unknown: true }\n"
+                "schema: mitase/config/v2\nreview: { unknown: true }\n"
             )
             .is_err()
         );
@@ -844,11 +835,11 @@ review:
     fn discovery_merges_explicit_provider_exceptions() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   discovery: true
   providers:
-    markdown: { roots: [docs/understand] }
+    markdown: { roots: [docs/understand, examples] }
     declared: { roots: [README.md] }
 "#;
         let effective = EffectiveProjectConfig::from_source(&root, source)
@@ -859,7 +850,7 @@ inventory:
         assert!(providers.contains_key("markdown"));
         assert_eq!(
             providers["markdown"]["roots"],
-            serde_yaml::from_str::<serde_yaml::Value>("[docs/mitase, docs/understand]").unwrap()
+            serde_yaml::from_str::<serde_yaml::Value>("[docs, examples]").unwrap()
         );
         assert_eq!(
             providers["declared"]["roots"],
@@ -875,7 +866,7 @@ inventory:
     #[test]
     fn explicit_input_preserves_the_effective_canonical_config() {
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace:
   spec_roots: [spec]
   excludes: [target/**]
@@ -887,7 +878,7 @@ inventory:
 validation:
   preset: strict
   authoring:
-    limits: { max_nonblank_lines: 800, max_top_level_items: 10 }
+    limits: { max_nonblank_lines: 800 }
   readiness:
     target: traceable
     limits: { max_ownership_scope_units: 12 }
@@ -904,7 +895,7 @@ validation:
     fn input_rejects_ambiguous_profiles_and_unknown_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let ambiguous = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   profiles:
     - providers: { rust: {} }
@@ -918,12 +909,12 @@ inventory:
         assert!(
             EffectiveProjectConfig::from_source(
                 root.as_path(),
-                "schema: mitase/config/v1\nextra: true\n"
+                "schema: mitase/config/v2\nextra: true\n"
             )
             .is_err()
         );
         let duplicate_ids = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   active_profile: default
   profiles:

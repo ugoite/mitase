@@ -11,7 +11,6 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mitase_authoring::{AuthoringDocument, NormalizationContract};
 use mitase_diagnostics::{Diagnostic, ValidationPhase, ValidationResult};
-use mitase_migration::migrate_v1_to_v2;
 use mitase_project_model::{ChangeBaseline, EffectiveProjectConfig, GitRef};
 use mitase_spec_model::RepoPath;
 use mitase_validation::{ChangeStatus, ChangedFile, ChangedRange, ValidationContext, validate};
@@ -67,7 +66,6 @@ enum CommandKind {
     Readiness(ReadinessArgs),
     Config(ConfigArgs),
     Init(InitArgs),
-    Migrate(MigrateArgs),
     Normalize(NormalizeArgs),
     Query(QueryArgs),
     Show(ShowArgs),
@@ -113,16 +111,8 @@ struct InitArgs {
     format: Format,
 }
 #[derive(Debug, Args)]
-struct MigrateArgs {
-    /// A legacy v1 document to convert.
-    source: PathBuf,
-    /// Migration is deliberately read-only; output is written only to stdout.
-    #[arg(long)]
-    stdout: bool,
-}
-#[derive(Debug, Args)]
 struct NormalizeArgs {
-    /// An authoring/v2 document to normalize without writing it.
+    /// An authoring v3 document to inspect without writing it.
     source: PathBuf,
     /// Normalization is deliberately read-only; output is written only to stdout.
     #[arg(long)]
@@ -178,6 +168,17 @@ struct ReportArgs {
 }
 #[derive(Debug, Subcommand)]
 enum ReportCommand {
+    /// Emit the resolved semantic graph for editor and machine clients.
+    Graph {
+        #[arg(default_value = ".")]
+        workspace: PathBuf,
+    },
+    /// Emit each current proof obligation, its implementation links, owners,
+    /// and exact resolution status.
+    Proofs {
+        #[arg(default_value = ".")]
+        workspace: PathBuf,
+    },
     Pr {
         #[arg(long)]
         base: String,
@@ -252,7 +253,6 @@ pub fn run() -> Result<i32> {
         CommandKind::Readiness(args) => run_readiness(args),
         CommandKind::Config(args) => run_config(args),
         CommandKind::Init(args) => run_init(args),
-        CommandKind::Migrate(args) => run_migrate(args),
         CommandKind::Normalize(args) => run_normalize(args),
         CommandKind::Query(args) => run_query(args),
         CommandKind::Show(args) => run_show(args),
@@ -271,7 +271,7 @@ fn run_config(args: ConfigArgs) -> Result<i32> {
     let source = fs::read_to_string(&config_path)
         .with_context(|| format!("read {}", config_path.display()))?;
     let effective = EffectiveProjectConfig::from_source(&root, &source)
-        .map_err(|error| anyhow::anyhow!("parse mitase/config/v1: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("parse mitase/config/v2: {error}"))?;
     match args.format {
         ConfigFormat::Yaml => print!("{}", serde_yaml::to_string(&effective)?),
         ConfigFormat::Json => println!("{}", serde_json::to_string_pretty(&effective)?),
@@ -281,6 +281,8 @@ fn run_config(args: ConfigArgs) -> Result<i32> {
 
 fn run_report(args: ReportArgs) -> Result<i32> {
     match args.command {
+        ReportCommand::Graph { workspace } => run_report_graph(&workspace),
+        ReportCommand::Proofs { workspace } => run_report_proofs(&workspace),
         ReportCommand::Pr {
             base,
             head,
@@ -293,6 +295,26 @@ fn run_report(args: ReportArgs) -> Result<i32> {
             format,
         } => run_report_facets(&source, &workspace, format),
     }
+}
+
+fn run_report_graph(workspace: &Path) -> Result<i32> {
+    let Some(workspace) = load_workspace_or_report(workspace, Format::Json)? else {
+        return Ok(1);
+    };
+    let index = workspace.index()?;
+    let report = query::graph(&workspace, &index);
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(0)
+}
+
+fn run_report_proofs(workspace: &Path) -> Result<i32> {
+    let Some(workspace) = load_workspace_or_report(workspace, Format::Json)? else {
+        return Ok(1);
+    };
+    let index = workspace.index()?;
+    let report = mitase_validation::build_proof_report(&workspace, &index);
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(0)
 }
 
 fn run_report_facets(source: &str, workspace: &Path, format: ReportFormat) -> Result<i32> {
@@ -469,19 +491,6 @@ fn render_init_text(report: &init::InitReport) -> String {
         }
     }
     out
-}
-
-fn run_migrate(args: MigrateArgs) -> Result<i32> {
-    if !args.stdout {
-        bail!("migration is read-only; pass --stdout to write the v0.2 document to stdout");
-    }
-    let source = fs::read_to_string(&args.source)
-        .with_context(|| format!("read migration source {}", args.source.display()))?;
-    let document = migrate_v1_to_v2(&source).map_err(|error| {
-        anyhow::anyhow!("migration failed for {}: {error}", args.source.display())
-    })?;
-    print!("{}", serde_yaml::to_string(&document)?);
-    Ok(0)
 }
 
 fn run_normalize(args: NormalizeArgs) -> Result<i32> {

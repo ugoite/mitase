@@ -1987,6 +1987,86 @@ pub fn read_bytes(context: &InventoryContext, path: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(path)?)
 }
 
+/// Discover exact text markers that were explicitly referenced by the
+/// specification. This keeps marker inventory sparse: ordinary source files
+/// do not acquire a second, line-by-line symbol inventory, while exact
+/// authored anchors still participate in ownership and change analysis.
+///
+/// HTML markers retain their language-specific `data-*` attribute semantics
+/// and are discovered by the HTML provider instead.
+pub fn explicit_marker_units(
+    context: &InventoryContext,
+    adapter: &str,
+    path: &RepoPath,
+    markers: &BTreeSet<String>,
+) -> Result<Vec<ArtifactUnit>> {
+    if adapter == "html" || markers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let absolute = context.workspace_root.join(path.as_path());
+    let bytes = read_bytes(context, &absolute)?;
+    let source = std::str::from_utf8(&bytes)
+        .with_context(|| format!("marker source {} is not UTF-8", path.display()))?;
+    let mut units = Vec::new();
+    for marker in markers {
+        if marker.is_empty() {
+            continue;
+        }
+        for (start, end, occurrence) in literal_marker_spans(source, marker) {
+            let line_start = source[..start]
+                .bytes()
+                .filter(|byte| *byte == b'\n')
+                .count()
+                + 1;
+            let line_end = source[..end].bytes().filter(|byte| *byte == b'\n').count() + 1;
+            units.push(ArtifactUnit {
+                adapter: adapter.to_owned(),
+                path: path.clone(),
+                identity: format!(
+                    "{adapter}:{}::marker::{marker}@{occurrence}",
+                    path.to_string_lossy()
+                ),
+                kind: ArtifactUnitKind::Marker,
+                exposure: ArtifactExposure::Support,
+                reachability: ArtifactReachability::Active,
+                span: SourceSpan {
+                    byte_start: start,
+                    byte_end: end,
+                    line_start,
+                    line_end,
+                },
+                digest: digest(marker.as_bytes()),
+                structural_digest: digest(marker.as_bytes()),
+            });
+        }
+    }
+    Ok(units)
+}
+
+/// Return every exact literal occurrence, including overlapping matches.
+/// Byte offsets always stay on UTF-8 boundaries.
+pub fn literal_marker_spans(source: &str, marker: &str) -> Vec<(usize, usize, usize)> {
+    if marker.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    let mut offset = 0;
+    while offset <= source.len() {
+        let Some(relative) = source[offset..].find(marker) else {
+            break;
+        };
+        let start = offset + relative;
+        let end = start + marker.len();
+        let occurrence = spans.len();
+        spans.push((start, end, occurrence));
+        let Some(next_character) = source[start..].chars().next() else {
+            break;
+        };
+        offset = start + next_character.len_utf8();
+    }
+    spans
+}
+
 pub fn union(
     context: &InventoryContext,
     providers: &[Box<dyn InventoryProvider>],
@@ -1999,9 +2079,6 @@ pub fn union(
         (a.path.to_string_lossy(), a.identity.as_str())
             .cmp(&(b.path.to_string_lossy(), b.identity.as_str()))
     });
-    if units.is_empty() {
-        bail!("active inventory is empty");
-    }
     if units
         .windows(2)
         .any(|pair| pair[0].identity == pair[1].identity)
@@ -2121,8 +2198,8 @@ fn provider_for(adapter: &str, settings: serde_yaml::Value) -> Result<Box<dyn In
         "documentation" | "markdown" => &["md", "mdx"],
         "html" => &["html"],
         // Declared artifacts are explicitly configured in the profile. The
-        // current v1 model intentionally does not treat a broad declaration
-        // as a fallback inventory denominator.
+        // current inventory model intentionally does not treat a broad
+        // declaration as a fallback inventory denominator.
         "declared" => {
             if roots.is_empty() {
                 return Ok(Box::new(EmptyInventoryProvider));
@@ -2188,7 +2265,10 @@ impl InventoryProvider for ExtensionInventoryProvider {
             } else if matches!(self.adapter.as_str(), "json" | "json-schema" | "yaml") {
                 units.extend(schema_nodes(context, path, &self.adapter)?);
             } else if matches!(self.adapter.as_str(), "javascript" | "typescript") {
-                units.extend(source_symbol_units(context, path, &self.adapter)?);
+                units.extend(
+                    source_symbol_units(context, path.clone(), &self.adapter)
+                        .with_context(|| format!("inventory source {}", path.display()))?,
+                );
             } else if matches!(self.adapter.as_str(), "python" | "go" | "shell") {
                 units.extend(source_text_symbol_units(context, path, &self.adapter)?);
             } else if self.adapter == "html" {
@@ -4215,6 +4295,7 @@ mod tests {
                 "const pattern = /{/;\n",
                 "const local = 1;\n",
                 "export { local as public_name };\n",
+                "export type * from './types';\n",
                 "export const { value } = source;\n",
                 "export const 日本語 = `value: ${value}`;\n",
                 "export default function () {}\n",

@@ -17,173 +17,105 @@ const {
   resolveIssueTarget
 } = require('../src/model');
 
-function v1FixtureRoot(name) {
-  return path.resolve(__dirname, '../../../fixtures/v1', name);
+const proof = {
+  criterion: 'REQ-AUTH-001#criterion.invalid-credentials',
+  id: 'default'
+};
+const graph = {
+  schema_version: 'mitase/cli/v2',
+  items: [
+    {
+      id: 'PHIL-AUTH-001', kind: 'philosophy', title: 'Generic failures',
+      source: 'spec/specification.yaml', criteria: [], bindings: [],
+      authored_relations: [], derived_relations: []
+    },
+    {
+      id: 'POL-AUTH-001', kind: 'policy', title: 'Generic login response',
+      source: 'spec/specification.yaml', criteria: [], bindings: [],
+      authored_relations: [{ relation: 'governed-by', source: 'POL-AUTH-001#rule.generic-failure', targets: ['PHIL-AUTH-001#principle.generic-failure'] }],
+      derived_relations: []
+    },
+    {
+      id: 'REQ-AUTH-001', kind: 'requirement', title: 'Invalid credentials',
+      source: 'spec/specification.yaml',
+      criteria: [{
+        id: 'REQ-AUTH-001#criterion.invalid-credentials',
+        implementation_targets: ['FEAT-AUTH-001#binding.implementation/target.submit', 'FEAT-AUTH-001#binding.implementation/target.handler'],
+        verification_targets: ['REQ-AUTH-001#binding.proof-default/target.owner-1']
+      }],
+      authored_relations: [{ relation: 'governed-by', source: 'REQ-AUTH-001#criterion.invalid-credentials', targets: ['POL-AUTH-001#rule.generic-failure'] }],
+      derived_relations: [],
+      bindings: [{ role: 'verification', targets: [{
+        adapter: 'rust', path: 'tests/login.rs', selector: { kind: 'test', name: 'invalid_credentials' }, claims: [{ kind: 'verifies', proof }]
+      }] }]
+    },
+    {
+      id: 'FEAT-AUTH-001', kind: 'feature', title: 'Login',
+      source: 'spec/specification.yaml', criteria: [],
+      authored_relations: [], derived_relations: [],
+      bindings: [{ role: 'implementation', targets: [
+        { adapter: 'typescript', path: 'web/login.ts', selector: { kind: 'symbol', name: 'submitLogin' }, claims: [{ kind: 'satisfies', criterion: proof.criterion }] },
+        { adapter: 'rust', path: 'api/login.rs', selector: { kind: 'symbol', name: 'login' }, claims: [{ kind: 'satisfies', criterion: proof.criterion }] }
+      ] }]
+    }
+  ]
+};
+
+async function createWorkspace() {
+  const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mitase-vscode-v3-'));
+  await fs.mkdir(path.join(workspaceRoot, 'spec'), { recursive: true });
+  await fs.mkdir(path.join(workspaceRoot, 'bin'), { recursive: true });
+  await fs.mkdir(path.join(workspaceRoot, 'api'), { recursive: true });
+  await fs.mkdir(path.join(workspaceRoot, 'web'), { recursive: true });
+  await fs.mkdir(path.join(workspaceRoot, 'tests'), { recursive: true });
+  await fs.writeFile(path.join(workspaceRoot, 'mitase.yaml'), 'schema: mitase/config/v2\n');
+  await fs.writeFile(
+    path.join(workspaceRoot, 'spec/specification.yaml'),
+    'requirements:\n  REQ-AUTH-001:\n    statement: Invalid credentials return a generic error.\n'
+  );
+  const binaryPath = path.join(workspaceRoot, 'bin/mitase');
+  const encodedGraph = JSON.stringify(JSON.stringify(graph));
+  await fs.writeFile(binaryPath, `#!/usr/bin/env node\nprocess.stdout.write(${encodedGraph} + '\\n')\n`);
+  await fs.chmod(binaryPath, 0o755);
+  return { workspaceRoot, specRoot: path.join(workspaceRoot, 'spec'), binaryPath };
 }
 
-async function createCustomSpecRootWorkspace() {
-  const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'mitase-vscode-spec-root-'));
-  const specRoot = path.join(workspaceRoot, 'spec', 'contracts');
+test('loadSpecModel consumes the official semantic graph projection', async () => {
+  const workspace = await createWorkspace();
+  const model = await loadSpecModel(workspace.workspaceRoot, workspace.binaryPath);
 
-  await fs.mkdir(specRoot, { recursive: true });
-  await fs.writeFile(
-    path.join(workspaceRoot, 'mitase.yaml'),
-    [
-      'schema: mitase/config/v1',
-      'workspace:',
-      '  spec_roots: [spec/contracts]',
-      '  excludes: []',
-      'profiles: { active: [], custom: {} }',
-      'validation:',
-      '  preset: standard',
-      '  deny_warnings: false',
-      '  rules: {}',
-      '  changed: { require_owned_changes: false }',
-      'work:',
-      '  slicing:',
-      '    max_editable_files: 2',
-      '    max_editable_symbols: 2',
-      '    max_verification_targets: 2',
-      '    max_readonly_targets: 2',
-      '    max_total_bytes: 4096',
-      '  context:',
-      '    include_parent_principles: false',
-      '    include_parent_rules: false',
-      'adapters: { enabled: [rust] }',
-      ''
-    ].join('\n')
-  );
-  await fs.writeFile(
-    path.join(specRoot, 'foundation.yaml'),
-    [
-      'schema: mitase/spec/v1',
-      'kind: philosophies',
-      'namespace: custom',
-      'category: Custom',
-      'philosophies:',
-      '  - id: PHIL-CUSTOM-001',
-      '    title: Custom root',
-      '    summary: Custom summary.',
-      '    principles:',
-      '      - { id: governed, statement: Keep it governed., applies_to: [product] }',
-      '    bindings: []',
-      ''
-    ].join('\n')
-  );
-  await fs.writeFile(
-    path.join(specRoot, 'policy.yaml'),
-    [
-      'schema: mitase/spec/v1',
-      'kind: policies',
-      'namespace: custom',
-      'category: Custom',
-      'policies:',
-      '  - id: POL-CUSTOM-001',
-      '    title: Custom policy',
-      '    summary: Custom policy summary.',
-      '    description: Custom policy description.',
-      '    rules:',
-      '      - id: governed',
-      '        level: must',
-      '        statement: Keep it governed.',
-      '        governed_by: [PHIL-CUSTOM-001#principle.governed]',
-      '    bindings: []',
-      ''
-    ].join('\n')
-  );
-  await fs.writeFile(
-    path.join(specRoot, 'requirement.yaml'),
-    [
-      'schema: mitase/spec/v1',
-      'kind: requirements',
-      'namespace: custom',
-      'category: Custom',
-      'requirements:',
-      '  - id: REQ-CUSTOM-001',
-      '    title: Custom requirement',
-      '    description: Custom requirement.',
-      '    priority: high',
-      '    status: implemented',
-      '    criteria:',
-      '      - id: check',
-      '        kind: behavior',
-      '        statement: Verify the custom behavior.',
-      '        governed_by: [POL-CUSTOM-001#rule.governed]',
-      '    bindings:',
-      '      - id: verify',
-      '        role: verification',
-      '        facet: verification',
-      '        responsibility: Verify the custom behavior.',
-      '        targets:',
-      '          - { id: case, adapter: rust, path: tests/check.rs, selector: { kind: symbol, name: check_behavior } }',
-      '        verifies: [REQ-CUSTOM-001#criterion.check]',
-      ''
-    ].join('\n')
-  );
-  await fs.writeFile(
-    path.join(specRoot, 'feature.yaml'),
-    [
-      'schema: mitase/spec/v1',
-      'kind: features',
-      'namespace: custom',
-      'category: Custom',
-      'features:',
-      '  - id: FEAT-CUSTOM-001',
-      '    title: Custom feature',
-      '    summary: Custom feature summary.',
-      '    status: implemented',
-      '    bindings:',
-      '      - id: app',
-      '        role: implementation',
-      '        facet: backend',
-      '        responsibility: Implement the custom behavior.',
-      '        targets:',
-      '          - { id: code, adapter: rust, path: src/lib.rs, selector: { kind: symbol, name: run } }',
-      '        satisfies: [REQ-CUSTOM-001#criterion.check]',
-      ''
-    ].join('\n')
-  );
-
-  return { workspaceRoot, specRoot };
-}
-
-test('loadSpecModel indexes v1 spec documents and derives relationships', async () => {
-  const model = await loadSpecModel(v1FixtureRoot('valid-web-app'));
-
-  assert.equal(model.byKind.get('philosophy').length, 1);
-  assert.equal(model.byKind.get('policy').length, 1);
-  assert.equal(model.byKind.get('requirement').length, 1);
-  assert.equal(model.byKind.get('feature').length, 1);
-  assert.equal(model.byId.get('REQ-AUTH-001').documentPath, 'spec/requirement.yaml');
+  assert.deepEqual([...model.byKind.keys()], ['philosophy', 'policy', 'requirement', 'feature']);
+  assert.equal(model.byId.get('REQ-AUTH-001').documentPath, 'spec/specification.yaml');
   assert.deepEqual(model.byId.get('REQ-AUTH-001').linkedPolicies, ['POL-AUTH-001']);
   assert.deepEqual(model.byId.get('REQ-AUTH-001').linkedFeatures, ['FEAT-AUTH-001']);
   assert.deepEqual(model.byId.get('FEAT-AUTH-001').linkedRequirements, ['REQ-AUTH-001']);
 });
 
-test('lookupTrace links implementation files back to requirements and governance', async () => {
-  const model = await loadSpecModel(v1FixtureRoot('valid-web-app'));
-  const trace = lookupTrace(model, path.join(v1FixtureRoot('valid-web-app'), 'api/login.rs'));
+test('lookupTrace links implementation files back to governed requirements', async () => {
+  const workspace = await createWorkspace();
+  const model = await loadSpecModel(workspace.workspaceRoot, workspace.binaryPath);
+  const trace = lookupTrace(model, path.join(workspace.workspaceRoot, 'api/login.rs'));
 
   assert.equal(trace.status, 'owned');
   assert.deepEqual(trace.matchedOwners.map((item) => item.id), ['FEAT-AUTH-001']);
   assert.deepEqual(trace.requirements.map((item) => item.id), ['REQ-AUTH-001']);
-  assert.deepEqual(trace.features.map((item) => item.id), ['FEAT-AUTH-001']);
   assert.deepEqual(trace.policies.map((item) => item.id), ['POL-AUTH-001']);
   assert.deepEqual(trace.philosophies.map((item) => item.id), ['PHIL-AUTH-001']);
 });
 
-test('lookupTrace links verification files back to their owning requirement', async () => {
-  const model = await loadSpecModel(v1FixtureRoot('valid-web-app'));
-  const trace = lookupTrace(model, path.join(v1FixtureRoot('valid-web-app'), 'tests/login.rs'));
+test('lookupTrace links exact native tests to their proof owner', async () => {
+  const workspace = await createWorkspace();
+  const model = await loadSpecModel(workspace.workspaceRoot, workspace.binaryPath);
+  const trace = lookupTrace(model, path.join(workspace.workspaceRoot, 'tests/login.rs'));
 
   assert.equal(trace.status, 'owned');
   assert.deepEqual(trace.matchedOwners.map((item) => item.id), ['REQ-AUTH-001']);
-  assert.deepEqual(trace.requirements.map((item) => item.id), ['REQ-AUTH-001']);
   assert.deepEqual(trace.features.map((item) => item.id), ['FEAT-AUTH-001']);
 });
 
-test('openTargetsForSpecId returns the YAML document and v1 binding targets', async () => {
-  const model = await loadSpecModel(v1FixtureRoot('valid-web-app'));
+test('openTargetsForSpecId returns the source and projected exact feature targets', async () => {
+  const workspace = await createWorkspace();
+  const model = await loadSpecModel(workspace.workspaceRoot, workspace.binaryPath);
   const targets = openTargetsForSpecId(model, 'FEAT-AUTH-001');
 
   assert.equal(targets[0].kind, 'document');
@@ -191,59 +123,41 @@ test('openTargetsForSpecId returns the YAML document and v1 binding targets', as
   assert.ok(targets.some((target) => target.path.endsWith(path.join('web', 'login.ts'))));
 });
 
-test('resolveIssueTarget maps definition issues back to v1 YAML files', async () => {
-  const workspaceRoot = v1FixtureRoot('valid-web-app');
-  const model = await loadSpecModel(workspaceRoot);
+test('resolveIssueTarget selects the ID-keyed v3 source entry', async () => {
+  const workspace = await createWorkspace();
+  const model = await loadSpecModel(workspace.workspaceRoot, workspace.binaryPath);
   const target = await resolveIssueTarget(
-    {
-      subject: 'requirement REQ-AUTH-001',
-      location: 'status',
-      message: 'status is broken'
-    },
+    { subject: 'requirement REQ-AUTH-001', location: 'status', message: 'status is broken' },
     model,
-    workspaceRoot
+    workspace.workspaceRoot
   );
 
-  assert.ok(target.path.endsWith(path.join('spec', 'requirement.yaml')));
-  assert.ok(target.range.line >= 0);
+  assert.ok(target.path.endsWith(path.join('spec', 'specification.yaml')));
+  assert.equal(target.range.line, 1);
 });
 
 test('normalizeRelativePath keeps repository relative paths portable', () => {
   assert.equal(normalizeRelativePath('.\\src\\feature.js'), 'src/feature.js');
 });
 
-test('resolveWorkspaceContext honors configured v1 workspace roots', async () => {
-  const workspace = await createCustomSpecRootWorkspace();
-  const context = await resolveWorkspaceContext(workspace.workspaceRoot);
-
-  assert.equal(context.workspaceRoot, workspace.workspaceRoot);
-  assert.equal(context.specRoot, workspace.specRoot);
-});
-
-test('resolveWorkspaceContext resolves an opened v1 spec root back to the repository root', async () => {
-  const workspace = await createCustomSpecRootWorkspace();
+test('resolveWorkspaceContext finds the repository root from a configured custom root', async () => {
+  const workspace = await createWorkspace();
   const context = await resolveWorkspaceContext(workspace.specRoot);
 
   assert.equal(context.workspaceRoot, workspace.workspaceRoot);
-  assert.equal(context.specRoot, workspace.specRoot);
+  assert.equal(context.specRoot, null);
 });
 
-test('collectInlineNavigationTargets finds v1 spec IDs target paths and selector names', () => {
+test('collectInlineNavigationTargets finds v3 IDs and exact references', () => {
   const targets = collectInlineNavigationTargets(`
 requirements:
-  - id: REQ-AUTH-001
-    criteria:
-      - id: invalid-credentials
-        governed_by: [POL-AUTH-001#rule.generic-failure]
+  REQ-AUTH-001:
+    governed_by: [POL-AUTH-001#rule.generic-failure]
+    verifies: tests/login.rs#test=invalid_credentials
 features:
-  - id: FEAT-AUTH-001
-    bindings:
-      - id: ui
-        targets:
-          - path: web/login.ts
-            selector:
-              kind: symbol
-              name: submitLogin
+  FEAT-AUTH-001:
+    targets:
+      submit: web/login.ts#symbol=submitLogin
 `);
 
   assert.deepEqual(
@@ -254,12 +168,12 @@ features:
   );
   assert.deepEqual(
     targets.filter((target) => target.kind === 'traceFile').map((target) => target.file),
-    ['web/login.ts']
+    ['tests/login.rs', 'web/login.ts']
   );
   assert.deepEqual(
     targets
       .filter((target) => target.kind === 'traceSymbol')
       .map((target) => [target.file, target.symbol]),
-    [['web/login.ts', 'submitLogin']]
+    [['tests/login.rs', 'invalid_credentials'], ['web/login.ts', 'submitLogin']]
   );
 });
