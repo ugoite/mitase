@@ -4429,7 +4429,10 @@ requirements:
             "FEAT-AUTH-001#binding.backend/target.handler, role: provider",
             "FEAT-AUTH-001#binding.backend/target.missing, role: provider",
         );
-        assert_ne!(malformed_contract, source, "fixture participant should match");
+        assert_ne!(
+            malformed_contract, source,
+            "fixture participant should match"
+        );
         fs::write(&feature_path, malformed_contract).expect("malform explicit contract");
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
