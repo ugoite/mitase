@@ -3552,8 +3552,7 @@ features:
             false,
         );
         assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-TARGET-002"
-                && diagnostic.message.contains("ambiguous")
+            diagnostic.rule_id == "MITASE-TARGET-002" && diagnostic.message.contains("ambiguous")
         }));
         assert!(
             verification_diagnostics(&result)
