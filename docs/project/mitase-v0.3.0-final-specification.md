@@ -127,7 +127,18 @@ requirements:
 
 `verifies` の対象は、当該 profile で一意に解決し、実体と有効な harness への所属を静的に確定できる native test。Rust は crate/target/module/test の文脈、JS/TS は project/framework/suite/test の判別可能な文脈を identity に含める。provider をまたいで同一 native identity が見つかる場合は一つの実物に正規化する。解決できない、曖昧、除外、非テストは無効。known inactive、`#[ignore]`、ts/js の skip/todo、default で観測対象外となる focus selection は一次 owner として無効。依存する cfg や収録が不明なら `unknown`。所有判定は実行可能性の静的根拠を扱う。
 
-初期受入は通常の Cargo unit/integration と、manifest・静的設定から帰属を決められる Vitest、Playwright、Deno の literal test/suite。プロジェクト固有 wrapper、動的タイトル・suite、任意 JS で生成される runner 設定は partial として根拠を返す。対応部分の詳しい表を fixture とともに公開する。パラメータ化されたテストは provider が宣言の native identity を一意に証明できる場合に宣言単位で扱う。生成ケースの列挙は不要。未対応形式は既存 framework の適格な薄い native test から検査関数を呼ぶことで結び付けられる。
+初期受入は通常の Cargo unit/integration と、manifest・静的設定から帰属を決められる Node `node:test`、Vitest、Playwright、Deno の literal test/suite。プロジェクト固有 wrapper、動的タイトル・suite、任意 JS で生成される runner 設定は partial として根拠を返す。パラメータ化されたテストは provider が宣言の native identity を一意に証明できる場合に宣言単位で扱う。生成ケースの列挙は不要。未対応形式は既存 framework の適格な薄い native test から検査関数を呼ぶことで結び付けられる。
+
+静的な JS/TS の対応範囲は次のとおり。framework import はlocal aliasを含めて字句参照を確認し、同名のshadow、再代入、曖昧なimportがあれば、そのbindingを含むfileから owner を作らない。frameworkをimportしただけではtestと認めず、projectのscriptとdefault test patternを照合する。任意の設定fileやwrapperの意味は実行せず、対応範囲外はownerとして採用しない。
+
+| Provider | 静的な所属根拠 | 認識する宣言と制限 |
+|---|---|---|
+| Node | 直近の `package.json` の `scripts.test` が `node ... --test <workspace-relative exact path>` を直接指定 | `node:test` からimportした `test` / `it`。Node optionの後ろにある正確なfile pathを要求。 |
+| Vitest | packageに `vitest` dependency、直接の `vitest` / `vitest run` script、標準の `.test.*` / `.spec.*` 名。`vite.config.*` / `vitest.config.*` があるprojectは現状unknown | `vitest` の `test` / `it` と literal suite `describe` / `suite`。 |
+| Playwright | packageに `playwright` dependency、直接の `playwright test` script、標準の `tests/` 配下と `.test.*` / `.spec.*` 名。Playwright configがあるprojectは現状unknown | `@playwright/test` / `playwright/test` の `test` / `describe`。 |
+| Deno | 直近の `deno.json` の `tasks.test` が直接 `deno test` を呼び、exact pathか `_test.*` conventionに一致 | `Deno.test` のliteral title。 |
+
+skip/todo宣言と、それらを含むsuite配下はownerにならない。`.only` があるfileではfocused testとfocused suite配下だけを候補にする。動的なrunner設定、suite名、またはtest名を静的に一意化できないときはfail closedにし、適格な薄いnative testから対象checkerを呼ぶ形にする。
 
 コマンド文字列、任意の script の存在、文書、通常関数、CI ジョブ名を動作 Proof に昇格させない。独立した checker が必要なら native test の入口から呼ぶ。その実行は外部 CI 側。Mitase 内蔵の exact structural check の結果は別種の証拠として出す。関係が成立した状態は `owned` と表示する。テストを実際に実行したこと、assertion の妥当性、コードの行 coverage は静的評価の出力に含めない。
 
