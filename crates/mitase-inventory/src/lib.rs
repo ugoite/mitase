@@ -1152,6 +1152,21 @@ fn javascript_object_property_value<'tree>(
     value
 }
 
+fn deno_test_callback(body: Node<'_>, source: &str) -> bool {
+    match body.kind() {
+        "arrow_function" | "function_expression" => true,
+        "method_definition" => {
+            let Some(name) = body.child_by_field_name("name") else {
+                return false;
+            };
+            let prefix = &source[body.start_byte()..name.start_byte()];
+            !javascript_next_token(prefix, 0, prefix.len())
+                .is_some_and(|(modifier, _)| matches!(modifier, "get" | "set"))
+        }
+        _ => false,
+    }
+}
+
 fn deno_test_options(options: Node<'_>, source: &str) -> (bool, bool, bool) {
     let ignore = javascript_object_boolean_property(options, source, "ignore", false);
     let only = javascript_object_boolean_property(options, source, "only", false);
@@ -1182,9 +1197,7 @@ fn deno_test_definition<'tree>(
             (first_argument, (false, false, false))
         } else if modifier != DenoTestModifier::Test && second_argument.kind() == "object" {
             let callback = arguments.named_child(2)?;
-            if !matches!(callback.kind(), "arrow_function" | "function_expression")
-                || arguments.named_child(3).is_some()
-            {
+            if !deno_test_callback(callback, source) || arguments.named_child(3).is_some() {
                 return None;
             }
             (first_argument, deno_test_options(second_argument, source))
@@ -1197,12 +1210,7 @@ fn deno_test_definition<'tree>(
         }
         let name = javascript_object_property_value(first_argument, source, "name")?;
         let body = javascript_object_property_value(first_argument, source, "fn")?;
-        if name.kind() != "string"
-            || !matches!(
-                body.kind(),
-                "arrow_function" | "function_expression" | "method_definition"
-            )
-        {
+        if name.kind() != "string" || !deno_test_callback(body, source) {
             return None;
         }
         (name, deno_test_options(first_argument, source))
@@ -4889,6 +4897,22 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(tests.len(), 1);
         assert!(tests[0].identity.contains("::test::method-form@0"));
+
+        let deno_accessor_test = project.path().join("tests/deno_accessor_test.ts");
+        fs::write(
+            &deno_accessor_test,
+            concat!(
+                "Deno.test({ name: 'getter-form', get fn() { return () => {}; } });\n",
+                "Deno.test({ name: 'setter-form', set fn(value) {} });\n",
+            ),
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, deno_accessor_test, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(tests.is_empty(), "accessor methods are not test callbacks");
 
         let deno_variable_ignore = project.path().join("tests/deno_variable_ignore_test.ts");
         fs::write(
