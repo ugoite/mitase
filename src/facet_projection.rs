@@ -11,12 +11,12 @@ use mitase_spec_model::{
     ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, RepoPath, Selector,
     SemanticDocument, SpecAnchor, SpecId, TargetClaim,
 };
-use mitase_validation::{VerificationAssessmentStatus, assess_verification_claim};
+use mitase_validation::ProofAssessment;
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v2";
+pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v3";
 const CLI_SCHEMA_VERSION: &str = "mitase/cli/v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -30,7 +30,6 @@ pub enum FacetSourceKind {
 #[serde(rename_all = "kebab-case")]
 pub enum DeclaredStatus {
     Declared,
-    Partial,
     Unverified,
 }
 
@@ -124,6 +123,7 @@ pub fn build_facet_projection(
     index: &SpecIndex,
     source: &str,
 ) -> Result<FacetProjectionReport> {
+    let proof_assessment = ProofAssessment::evaluate(index);
     if source.contains('#') {
         let anchor: SpecAnchor = source
             .parse()
@@ -131,13 +131,13 @@ pub fn build_facet_projection(
         if !matches!(index.anchor(&anchor), Some(AnchorValue::Criterion(_))) {
             bail!("facet projection source {source} is not a feature or criterion");
         }
-        build_criterion_report(index, source, &anchor)
+        build_criterion_report(index, &proof_assessment, source, &anchor)
     } else {
         let id = SpecId::from(source);
         if feature_record(workspace, &id).is_none() {
             bail!("facet projection source {source} was not found");
         }
-        build_feature_report(workspace, index, source, &id)
+        build_feature_report(workspace, index, &proof_assessment, source, &id)
     }
 }
 
@@ -153,42 +153,6 @@ fn feature_record(workspace: &SpecWorkspace, id: &SpecId) -> Option<ItemStatus> 
         }
     }
     None
-}
-
-/// Aggregate declared verification relationships without executing tests.
-///
-/// Every implementation target of the facet row is checked for at least one
-/// structurally valid exact verification claim. The result describes
-/// declarations only; it never means a test ran or passed.
-fn aggregate_declared_verification(covered: usize, total: usize) -> DeclaredStatus {
-    if total == 0 || covered == 0 {
-        DeclaredStatus::Unverified
-    } else if covered == total {
-        DeclaredStatus::Declared
-    } else {
-        DeclaredStatus::Partial
-    }
-}
-
-fn valid_verifications_for(
-    index: &SpecIndex,
-    criterion: &SpecAnchor,
-    implementation: &BoundTargetRef,
-) -> Vec<BoundTargetRef> {
-    let mut verifications = index
-        .verification_by_target
-        .get(implementation)
-        .into_iter()
-        .flatten()
-        .filter(|verification| {
-            assess_verification_claim(index, verification, criterion).status
-                == VerificationAssessmentStatus::Valid
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    verifications.sort();
-    verifications.dedup();
-    verifications
 }
 
 fn direct_satisfies(target: &mitase_spec_model::ArtifactTarget) -> Vec<SpecAnchor> {
@@ -311,7 +275,11 @@ fn semantic_targets_of_criterion(index: &SpecIndex, criterion: &SpecAnchor) -> V
     semantic
 }
 
-fn criterion_entries(index: &SpecIndex, semantic: &[SemanticTarget]) -> Vec<FacetCriterionEntry> {
+fn criterion_entries(
+    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
+    semantic: &[SemanticTarget],
+) -> Vec<FacetCriterionEntry> {
     let mut grouped: CriterionGrouping = BTreeMap::new();
     for entry in semantic {
         let Some(target) = index.target(&entry.target) else {
@@ -337,22 +305,21 @@ fn criterion_entries(index: &SpecIndex, semantic: &[SemanticTarget]) -> Vec<Face
                 .into_iter()
                 .map(|((facet, feature, binding), targets)| {
                     let implementation_targets = targets.into_iter().collect::<Vec<_>>();
-                    let mut verification_targets = implementation_targets
-                        .iter()
-                        .flat_map(|implementation| {
-                            valid_verifications_for(index, &criterion, implementation)
-                        })
+                    let obligation = proof_assessment.obligation(&criterion);
+                    let mut verification_targets = obligation
+                        .into_iter()
+                        .flat_map(|obligation| obligation.owners.iter())
+                        .flat_map(|owner| owner.targets.iter().cloned())
                         .collect::<Vec<_>>();
                     verification_targets.sort();
                     verification_targets.dedup();
-                    let covered = implementation_targets
-                        .iter()
-                        .filter(|implementation| {
-                            !valid_verifications_for(index, &criterion, implementation).is_empty()
-                        })
-                        .count();
-                    let status =
-                        aggregate_declared_verification(covered, implementation_targets.len());
+                    let status = if obligation.is_some_and(|obligation| {
+                        obligation.has_implementation() && obligation.has_one_owner()
+                    }) {
+                        DeclaredStatus::Declared
+                    } else {
+                        DeclaredStatus::Unverified
+                    };
                     FacetRow {
                         facet,
                         feature,
@@ -373,6 +340,7 @@ fn criterion_entries(index: &SpecIndex, semantic: &[SemanticTarget]) -> Vec<Face
 fn build_feature_report(
     workspace: &SpecWorkspace,
     index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     source: &str,
     feature: &SpecId,
 ) -> Result<FacetProjectionReport> {
@@ -419,13 +387,14 @@ fn build_feature_report(
         source_kind: FacetSourceKind::Feature,
         feature_status: status,
         bindings,
-        criteria: criterion_entries(index, &semantic),
+        criteria: criterion_entries(index, proof_assessment, &semantic),
         non_semantic_targets,
     })
 }
 
 fn build_criterion_report(
     index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     source: &str,
     criterion: &SpecAnchor,
 ) -> Result<FacetProjectionReport> {
@@ -452,7 +421,7 @@ fn build_criterion_report(
         source_kind: FacetSourceKind::Criterion,
         feature_status: status,
         bindings,
-        criteria: criterion_entries(index, &semantic),
+        criteria: criterion_entries(index, proof_assessment, &semantic),
         non_semantic_targets: Vec::new(),
     })
 }
@@ -460,7 +429,6 @@ fn build_criterion_report(
 fn cell_value(row: &FacetRow) -> String {
     let status = match row.declared_verification.status {
         DeclaredStatus::Declared => "declared",
-        DeclaredStatus::Partial => "partial",
         DeclaredStatus::Unverified => "unverified",
     };
     format!("{} / {status}", row.implementation_targets.len())
@@ -694,26 +662,6 @@ mod tests {
         let rendered = render_markdown(&report);
         assert!(!rendered.contains("passed"));
         assert!(rendered.contains(" / declared"));
-    }
-
-    #[test]
-    fn aggregation_reports_declared_partial_and_unverified() {
-        assert_eq!(
-            aggregate_declared_verification(2, 2),
-            DeclaredStatus::Declared
-        );
-        assert_eq!(
-            aggregate_declared_verification(1, 2),
-            DeclaredStatus::Partial
-        );
-        assert_eq!(
-            aggregate_declared_verification(0, 2),
-            DeclaredStatus::Unverified
-        );
-        assert_eq!(
-            aggregate_declared_verification(0, 0),
-            DeclaredStatus::Unverified
-        );
     }
 
     #[test]

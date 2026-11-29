@@ -76,7 +76,9 @@ features:
             adapter: rust
             path: src/lsp/mod.rs
             selector: { kind: symbol, name: run_lsp_server }
-            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-navigation }]
+            claims:
+              - { kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-navigation }
+              - { kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-diagnostics }
 
   - id: FEAT-FACET-PROJECTION-001
     title: Facet projection report
@@ -95,6 +97,12 @@ features:
             claims:
               - kind: satisfies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-opaque
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-declaration
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-cli
 
   - id: FEAT-INIT-001
     title: Bounded workspace bootstrap
@@ -112,7 +120,9 @@ features:
             selector: { kind: symbol, name: plan_init }
             claims:
               - kind: satisfies
-                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
+                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap-plan
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap-cli
 
   - id: FEAT-DOCS-001
     title: Documentation generation

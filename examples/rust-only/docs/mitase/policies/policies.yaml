@@ -25,11 +25,11 @@ policies:
     responsibility: Keep the example rule connected to an active owned artifact.
     targets:
     - id: policy-target
-      adapter: shell
+      adapter: rust
       path: src/trace.rs
       selector:
-        kind: marker
-        value: "pub fn rust_requirement_test() {}"
+        kind: symbol
+        name: rust_feature_impl
       claims:
       - kind: enforces
         rule: POL-RUSTONLY-001#rule.traceable-delivery

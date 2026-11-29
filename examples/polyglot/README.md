@@ -13,8 +13,9 @@ Primary implementation targets:
 - `python/app.py` (python)
 - `src/trace.rs` (rust)
 
-Primary verification targets:
-- `frontend/traceability.test.ts` (typescript)
-- `python/test_traceability.py` (python)
+Primary native test proof owner:
+- `frontend/traceability.test.ts::typescriptRequirementTest`
+
+Rust and Python remain visible as implementation inventory examples. This sample links only the TypeScript native test because the current inventory has no exact native-test provider for Python.
 
 The example is written for the active v1 CLI and spec model.

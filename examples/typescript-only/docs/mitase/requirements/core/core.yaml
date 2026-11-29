@@ -21,11 +21,11 @@ requirements:
     responsibility: Verify the owned example behavior through checked-in evidence.
     targets:
     - id: target-1
-      adapter: shell
+      adapter: typescript
       path: src/app.test.ts
       selector:
-        kind: marker
-        value: "import assert from 'node:assert/strict'"
+        kind: test
+        name: typescriptRequirementTest
       claims:
       - kind: verifies
         criterion: REQ-TYPESCRIPTONLY-001#criterion.owned-delivery

@@ -21,45 +21,25 @@ requirements:
       - id: verification
         role: verification
         facet: verification
-        responsibility: Verify each facet target with the exact test that exercises it.
+        responsibility: Verify all creation facets through one exact composite test and preserve one recovery test.
         targets:
-          - id: core-creation-case
+          - id: all-facets-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_core_creation }
+            selector: { kind: test, name: test_all_facets_creation }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
-                covers: [FEAT-FACET-001#binding.core/target.create-entry]
+                covers:
+                  - FEAT-FACET-001#binding.core/target.create-entry
+                  - FEAT-FACET-001#binding.frontend/target.entry-api
+                  - FEAT-FACET-001#binding.mcp/target.save
+                  - FEAT-FACET-001#binding.weird/target.batch-tool
           - id: core-recovery-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_core_recovery }
+            selector: { kind: test, name: test_core_recovery }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.recovery
                 covers: [FEAT-FACET-001#binding.core/target.delete-entry]
-          - id: frontend-creation-case
-            adapter: rust
-            path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_frontend_creation }
-            claims:
-              - kind: verifies
-                criterion: REQ-FACET-001#criterion.creation
-                covers: [FEAT-FACET-001#binding.frontend/target.entry-api]
-          - id: mcp-creation-case
-            adapter: rust
-            path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_mcp_save }
-            claims:
-              - kind: verifies
-                criterion: REQ-FACET-001#criterion.creation
-                covers: [FEAT-FACET-001#binding.mcp/target.save]
-          - id: batch-creation-case
-            adapter: rust
-            path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_batch_tool }
-            claims:
-              - kind: verifies
-                criterion: REQ-FACET-001#criterion.creation
-                covers: [FEAT-FACET-001#binding.weird/target.batch-tool]

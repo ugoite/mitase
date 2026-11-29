@@ -11,7 +11,7 @@ Current commands:
 Primary implementation targets:
 - `src/components/Counter.tsx` (typescript)
 
-Primary verification targets:
-- `src/components/Counter.test.tsx` (typescript)
+Primary native test proof owner:
+- `src/components/Counter.test.tsx::should increment count when button is clicked`
 
 The example is written for the active v1 CLI and spec model.

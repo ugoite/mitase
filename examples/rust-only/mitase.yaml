@@ -6,7 +6,7 @@ inventory:
   active_profile: default
   profiles:
     - id: default
-      providers: { rust: {}, documentation: {}, declared: {}, shell: {} }
+      providers: { rust: { mode: test, include_tests: true }, documentation: {}, declared: {}, shell: {} }
 validation:
   preset: standard
   readiness:

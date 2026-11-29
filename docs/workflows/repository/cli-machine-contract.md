@@ -26,7 +26,7 @@ same level so consumers can select the contract before reading a payload.
 `mitase report pr --base <commit> --head <commit>` accepts two commits already
 present in the same repository and defaults to JSON. Its JSON object includes
 the normal `schema_version: "mitase/cli/v2"` envelope field and the independent
-`contract_version: "mitase/pr-context-report/v2"`. The command reads archived
+`contract_version: "mitase/pr-context-report/v3"`. The command reads archived
 commit snapshots, does not fetch missing commits, and ignores uncommitted
 working-tree changes. It reports declared verification state and exact target
 references; it does not include test commands or execution results.
@@ -35,7 +35,7 @@ The read models use the canonical specification identifiers and exact relation
 references. Their arrays are deterministic for the same workspace and command
 arguments.
 
-## Facet projection report (v2 contract)
+## Facet projection report (v3 contract)
 
 `mitase report facets <source> <workspace> --format json|markdown` is a
 read-only projection over the unchanged graph.
@@ -45,14 +45,14 @@ criterion anchor (`REQ-*#criterion.*`). Any other source is a top-level error
 (exit `2`) with no JSON error envelope, matching the existing CLI policy.
 
 JSON keeps the normal `schema_version: "mitase/cli/v2"` envelope and adds the
-independent `contract_version: "mitase/facet-projection-report/v2"`. The
+independent `contract_version: "mitase/facet-projection-report/v3"`. The
 payload groups current `role: implementation` exact targets with direct
-`satisfies` claims by criterion and opaque facet, carries exact verification
-references as `declared_verification` (`declared` / `partial` / `unverified`),
-and lists every other current target under `non_semantic_targets` without
-calling it a gap. Facet names are passed through untouched. Missing facets
-are never validation failures. `declared_verification` describes exact
-relationships and never means a test ran or passed. `show`, `query`, `list`,
+`satisfies` claims by criterion and opaque facet, and reports each criterion's
+shared proof-owner assessment as `declared` or `unverified`. It lists every
+other current target under `non_semantic_targets` without calling it a gap.
+Facet names are passed through untouched. Missing facets are never validation
+failures. `declared_verification` describes one exact native test identity and
+never means a test ran or passed. `show`, `query`, `list`,
 PR context, and facet reports use the `mitase/cli/v2` envelope and omit runner
 commands.
 

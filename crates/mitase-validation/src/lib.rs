@@ -25,17 +25,11 @@ pub use readiness::{
     evaluate as evaluate_readiness, required_axes,
 };
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VerificationClaimRef {
-    pub target: BoundTargetRef,
-    pub criterion: SpecAnchor,
-}
 
 /// The semantic status of a declared verification relationship.
 ///
@@ -57,8 +51,10 @@ pub enum VerificationAssessmentReason {
     TargetNotFound,
     NotVerificationBinding,
     CatalogPlanned,
+    CatalogDeprecated,
     CatalogAbsent,
     NotCurrentExactTarget,
+    NotNativeTest,
     CriterionNotFound,
     MissingCriterionClaim,
     MultipleCriterionClaims,
@@ -79,6 +75,159 @@ pub struct VerificationAssessment {
     pub covers: Vec<BoundTargetRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<VerificationAssessmentReason>,
+}
+
+/// One canonical native test identity and all authored aliases that resolve
+/// to it. Aliases do not create additional proof owners.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProofOwnerAssessment {
+    pub identity: String,
+    pub targets: Vec<BoundTargetRef>,
+}
+
+/// The derived proof obligation for one current Criterion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CriterionProofAssessment {
+    pub criterion: SpecAnchor,
+    pub implementations: Vec<BoundTargetRef>,
+    pub owners: Vec<ProofOwnerAssessment>,
+    pub invalid_claims: Vec<BoundTargetRef>,
+    pub catalog_claims: Vec<BoundTargetRef>,
+}
+
+impl CriterionProofAssessment {
+    pub fn has_implementation(&self) -> bool {
+        !self.implementations.is_empty()
+    }
+
+    pub fn has_one_owner(&self) -> bool {
+        self.owners.len() == 1
+    }
+
+    pub fn has_owner_conflict(&self) -> bool {
+        self.owners.len() > 1
+    }
+
+    /// Invalid declarations receive their own fixed reference diagnostic;
+    /// do not duplicate that same failure as a missing-owner warning.
+    pub fn needs_missing_owner_diagnostic(&self) -> bool {
+        self.owners.is_empty() && self.invalid_claims.is_empty()
+    }
+}
+
+/// Immutable proof facts derived once from a workspace index snapshot.
+/// Consumers project this result rather than rechecking ownership rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProofAssessment {
+    pub obligations: BTreeMap<SpecAnchor, CriterionProofAssessment>,
+    claims: BTreeMap<SpecAnchor, BTreeMap<BoundTargetRef, VerificationAssessment>>,
+}
+
+impl ProofAssessment {
+    pub fn evaluate(index: &SpecIndex) -> Self {
+        let mut claims = BTreeMap::new();
+        for (criterion, candidates) in &index.all_criteria_to_verification_targets {
+            let mut candidates = candidates.clone();
+            candidates.sort();
+            candidates.dedup();
+            let assessments = candidates
+                .into_iter()
+                .map(|target| {
+                    let assessment = assess_verification_claim(index, &target, criterion);
+                    (target, assessment)
+                })
+                .collect();
+            claims.insert(criterion.clone(), assessments);
+        }
+
+        let obligations = index
+            .criterion_status
+            .iter()
+            .filter(|(_, status)| **status == ItemStatus::Implemented)
+            .map(|(criterion, _)| {
+                let mut implementations = index
+                    .criteria_to_implementation_targets
+                    .get(criterion)
+                    .cloned()
+                    .unwrap_or_default();
+                implementations.sort();
+                implementations.dedup();
+
+                let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
+                let mut invalid_claims = Vec::new();
+                let mut catalog_claims = Vec::new();
+                for (target, assessment) in claims.get(criterion).into_iter().flatten() {
+                    match assessment.status {
+                        VerificationAssessmentStatus::Valid => {
+                            if let Some(identity) = index.target_to_artifact.get(target) {
+                                owners
+                                    .entry(identity.clone())
+                                    .or_default()
+                                    .push(target.clone());
+                            }
+                        }
+                        VerificationAssessmentStatus::Invalid => {
+                            invalid_claims.push(target.clone());
+                        }
+                        VerificationAssessmentStatus::CatalogOnly => {
+                            catalog_claims.push(target.clone());
+                        }
+                    }
+                }
+                let owners = owners
+                    .into_iter()
+                    .map(|(identity, mut targets)| {
+                        targets.sort();
+                        targets.dedup();
+                        ProofOwnerAssessment { identity, targets }
+                    })
+                    .collect();
+                invalid_claims.sort();
+                invalid_claims.dedup();
+                catalog_claims.sort();
+                catalog_claims.dedup();
+                (
+                    criterion.clone(),
+                    CriterionProofAssessment {
+                        criterion: criterion.clone(),
+                        implementations,
+                        owners,
+                        invalid_claims,
+                        catalog_claims,
+                    },
+                )
+            })
+            .collect();
+
+        Self {
+            obligations,
+            claims,
+        }
+    }
+
+    pub fn obligation(&self, criterion: &SpecAnchor) -> Option<&CriterionProofAssessment> {
+        self.obligations.get(criterion)
+    }
+
+    pub fn verification_claim(
+        &self,
+        criterion: &SpecAnchor,
+        verification: &BoundTargetRef,
+    ) -> Option<&VerificationAssessment> {
+        self.claims.get(criterion)?.get(verification)
+    }
+
+    pub fn verification_claims_for_criterion(
+        &self,
+        criterion: &SpecAnchor,
+    ) -> impl Iterator<Item = (&BoundTargetRef, &VerificationAssessment)> {
+        self.claims
+            .get(criterion)
+            .into_iter()
+            .flat_map(|claims| claims.iter())
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -142,6 +291,17 @@ macro_rules! advisory_metadata {
         }
     };
 }
+macro_rules! graduated_metadata {
+    ($id:literal) => {
+        RuleMetadata {
+            id: $id,
+            title: $id,
+            default_error: false,
+            override_policy: OverridePolicy::Suppressible,
+            presets: &[ValidationPreset::Standard, ValidationPreset::Strict],
+        }
+    };
+}
 pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-SCHEMA-001"),
     fixed_metadata!("MITASE-SCHEMA-002"),
@@ -191,6 +351,9 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-READINESS-001"),
     fixed_metadata!("MITASE-VERIFICATION-001"),
     fixed_metadata!("MITASE-VERIFICATION-002"),
+    graduated_metadata!("MITASE-PROOF-001"),
+    graduated_metadata!("MITASE-PROOF-002"),
+    graduated_metadata!("MITASE-PROOF-003"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -522,62 +685,8 @@ pub fn validate_without_readiness(ctx: &ValidationContext<'_>) -> ValidationResu
     validate_inner(ctx, false)
 }
 
-/// Resolve one declared verification claim. A verification target may serve
-/// several criteria, so readiness inspection names precisely one criterion.
-pub(crate) fn resolve_verification_claim<'a>(
-    index: &'a SpecIndex,
-    claim: &VerificationClaimRef,
-) -> Result<(&'a ArtifactTarget, &'a [BoundTargetRef])> {
-    if !index.target_to_artifact.contains_key(&claim.target) {
-        bail!(
-            "verification target {} is not a current exact artifact",
-            claim.target
-        );
-    }
-    if !index
-        .bindings
-        .get(&claim.target.binding)
-        .is_some_and(|binding| binding.role == BindingRole::Verification)
-    {
-        bail!(
-            "verification target {} is not owned by a verification binding",
-            claim.target
-        );
-    }
-    let target = index
-        .target(&claim.target)
-        .ok_or_else(|| anyhow::anyhow!("verification target {} is unresolved", claim.target))?;
-    let mut matching = target.claims.iter().filter_map(|entry| match entry {
-        TargetClaim::Verifies { criterion, covers } if criterion == &claim.criterion => {
-            Some(covers.as_slice())
-        }
-        _ => None,
-    });
-    let Some(covers) = matching.next() else {
-        bail!(
-            "verification target {} has no claim for criterion {}",
-            claim.target,
-            claim.criterion
-        );
-    };
-    if matching.next().is_some() {
-        bail!(
-            "verification target {} has multiple claims for criterion {}",
-            claim.target,
-            claim.criterion
-        );
-    }
-    if covers.is_empty() {
-        bail!(
-            "verification target {} has no covers for criterion {}",
-            claim.target,
-            claim.criterion
-        );
-    }
-    Ok((target, covers))
-}
-
 fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> ValidationResult {
+    let proof_assessment = ProofAssessment::evaluate(ctx.index);
     let mut diagnostics = Vec::new();
     let start = diagnostics.len();
     validate_config(ctx, &mut diagnostics);
@@ -595,7 +704,7 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     quality::validate_quality(ctx.workspace, ctx.index, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
-    validate_targets(ctx, &mut diagnostics);
+    validate_targets(ctx, &proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
@@ -612,7 +721,9 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
     });
-    let readiness = include_readiness.then(|| crate::evaluate_readiness(ctx.workspace, ctx.index));
+    let readiness = include_readiness.then(|| {
+        readiness::evaluate_with_assessment(ctx.workspace, ctx.index, &proof_assessment)
+    });
     if let Some(report) = &readiness {
         if readiness_required(ctx.config.validation.readiness.target)
             && !report.meets_configured(ctx.config)
@@ -1849,31 +1960,6 @@ fn validate_document_shapes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnosti
                                     );
                                     continue;
                                 }
-                                let verified = ctx
-                                    .index
-                                    .verification_by_target
-                                    .get(&verified_target)
-                                    .into_iter()
-                                    .flatten()
-                                    .any(|verification_ref| {
-                                        current_verification_covers(
-                                            ctx,
-                                            verification_ref,
-                                            &criterion,
-                                            &verified_target,
-                                        )
-                                    });
-                                if !verified {
-                                    push(
-                                        out,
-                                        "MITASE-FEATURE-002",
-                                        format!(
-                                            "implemented feature target {target_ref} has no exact verification for {criterion} through {verified_target}"
-                                        ),
-                                        &path,
-                                        Some(binding_anchor.clone()),
-                                    );
-                                }
                             }
                         }
                     }
@@ -1956,6 +2042,26 @@ fn push(
         d = d.with_next_read("show", anchor.item.to_string());
     }
     out.push(d);
+}
+
+fn push_proof_diagnostic(
+    ctx: &ValidationContext<'_>,
+    out: &mut Vec<Diagnostic>,
+    rule: &str,
+    message: impl Into<String>,
+    path: impl Into<String>,
+    criterion: SpecAnchor,
+) {
+    let mut diagnostic = match ctx.preset {
+        ValidationPreset::Standard => Diagnostic::warning(rule, message, path),
+        ValidationPreset::Strict => Diagnostic::error(rule, message, path),
+    };
+    diagnostic.help = Some(
+        "add one exact implementation relation and one eligible native test owner".into(),
+    );
+    diagnostic.set_subject_anchor(&criterion);
+    diagnostic = diagnostic.with_next_read("show", criterion.item.to_string());
+    out.push(diagnostic);
 }
 
 fn push_resolution(
@@ -2235,30 +2341,7 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                     }
                     for claim in &artifact_target.claims {
                         match claim {
-                            mitase_spec_model::TargetClaim::Verifies { covers, .. } => {
-                                if covers.is_empty() {
-                                    push(
-                                        out,
-                                        "MITASE-VERIFICATION-001",
-                                        "verification target must cover at least one exact target",
-                                        &path,
-                                        Some(anchor.clone()),
-                                    );
-                                }
-                                for covered in covers {
-                                    if ctx.index.target(covered).is_none() {
-                                        push(
-                                            out,
-                                            "MITASE-VERIFICATION-002",
-                                            format!(
-                                                "verification covers unresolved target {covered}"
-                                            ),
-                                            &path,
-                                            Some(anchor.clone()),
-                                        );
-                                    }
-                                }
-                            }
+                            mitase_spec_model::TargetClaim::Verifies { .. } => {}
                             mitase_spec_model::TargetClaim::Exposes { target } => {
                                 let valid = ctx.index.target(target).is_some()
                                     && ctx.index.bindings.get(&target.binding).is_some_and(
@@ -2567,27 +2650,6 @@ fn check_kind(
     }
 }
 
-fn is_current_exact_target(
-    ctx: &ValidationContext<'_>,
-    reference: &BoundTargetRef,
-    role: BindingRole,
-) -> bool {
-    ctx.index.target_to_artifact.contains_key(reference)
-        && ctx
-            .index
-            .bindings
-            .get(&reference.binding)
-            .is_some_and(|binding| binding.role == role)
-}
-
-fn target_satisfies(
-    ctx: &ValidationContext<'_>,
-    reference: &BoundTargetRef,
-    criterion: &SpecAnchor,
-) -> bool {
-    target_satisfies_index(ctx.index, reference, criterion)
-}
-
 fn target_satisfies_index(
     index: &SpecIndex,
     reference: &BoundTargetRef,
@@ -2605,21 +2667,17 @@ fn target_satisfies_index(
         })
 }
 
-fn current_verification_covers(
-    ctx: &ValidationContext<'_>,
-    verification: &BoundTargetRef,
-    criterion: &SpecAnchor,
-    implementation: &BoundTargetRef,
-) -> bool {
-    let assessment = assess_verification_claim(ctx.index, verification, criterion);
-    assessment.status == VerificationAssessmentStatus::Valid
-        && assessment.covers.contains(implementation)
+fn is_native_test_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool {
+    index.target_to_artifact.contains_key(reference)
+        && index
+            .target(reference)
+            .is_some_and(|target| matches!(&target.selector, Selector::Test { .. }))
 }
 
 /// Assess one declared verification relationship without running the linked
-/// test or checker. Catalog-only claims remain visible for planned or absent items,
-/// while invalid claims describe why a current relationship is not trusted.
-pub fn assess_verification_claim(
+/// test. Catalog-only claims remain visible for planned, deprecated, or absent
+/// items; invalid claims describe why a current relationship is not trusted.
+fn assess_verification_claim(
     index: &SpecIndex,
     verification: &BoundTargetRef,
     criterion: &SpecAnchor,
@@ -2660,6 +2718,13 @@ pub fn assess_verification_claim(
             Vec::new(),
         );
     }
+    if index.item_status.get(&verification.binding.item) == Some(&ItemStatus::Deprecated) {
+        return base(
+            VerificationAssessmentStatus::CatalogOnly,
+            Some(VerificationAssessmentReason::CatalogDeprecated),
+            Vec::new(),
+        );
+    }
     if target.lifecycle == ArtifactTargetLifecycle::Absent {
         return base(
             VerificationAssessmentStatus::CatalogOnly,
@@ -2678,6 +2743,13 @@ pub fn assess_verification_claim(
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotCurrentExactTarget),
+            Vec::new(),
+        );
+    }
+    if !is_native_test_target(index, verification) {
+        return base(
+            VerificationAssessmentStatus::Invalid,
+            Some(VerificationAssessmentReason::NotNativeTest),
             Vec::new(),
         );
     }
@@ -2741,7 +2813,11 @@ pub fn assess_verification_claim(
     base(VerificationAssessmentStatus::Valid, None, covers.clone())
 }
 
-fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
+fn validate_targets(
+    ctx: &ValidationContext<'_>,
+    proof_assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
     // Planned items are an advisory catalog, not current ownership. Their
     // exact targets can intentionally be absent until a later implementation
     // change creates them.
@@ -2946,120 +3022,111 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
         if binding.role != BindingRole::Verification {
             continue;
         }
-        let planned = ctx.index.item_status.get(&anchor.item) == Some(&ItemStatus::Planned);
+        let mut assessed_claims = BTreeSet::new();
         for target in &binding.targets {
             let reference = BoundTargetRef {
                 binding: anchor.clone(),
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies { criterion, covers } = claim else {
+                let TargetClaim::Verifies { criterion, .. } = claim else {
                     continue;
                 };
-                let claim_count = target
-                    .claims
-                    .iter()
-                    .filter(|claim| {
-                        matches!(
-                            claim,
-                            TargetClaim::Verifies {
-                                criterion: actual,
-                                ..
-                            } if actual == criterion
+                if !assessed_claims.insert((reference.clone(), criterion.clone())) {
+                    continue;
+                }
+                let Some(assessment) = proof_assessment.verification_claim(criterion, &reference)
+                else {
+                    continue;
+                };
+                if assessment.status == VerificationAssessmentStatus::CatalogOnly {
+                    continue;
+                }
+                if assessment.status == VerificationAssessmentStatus::Invalid {
+                    if matches!(
+                        assessment.reason,
+                        Some(
+                            VerificationAssessmentReason::TargetNotFound
+                            | VerificationAssessmentReason::NotCurrentExactTarget
+                            | VerificationAssessmentReason::CriterionNotFound,
                         )
-                    })
-                    .count();
-                if claim_count > 1 {
+                    ) {
+                        continue;
+                    }
+                    let rule = match assessment.reason {
+                        Some(
+                            VerificationAssessmentReason::MissingCriterionClaim
+                            | VerificationAssessmentReason::MultipleCriterionClaims
+                            | VerificationAssessmentReason::NoCoveredTargets,
+                        ) => "MITASE-VERIFICATION-001",
+                        _ => "MITASE-VERIFICATION-002",
+                    };
                     push(
                         out,
-                        "MITASE-VERIFICATION-001",
+                        rule,
                         format!(
-                            "verification target {reference} has multiple claims for criterion {criterion}"
+                            "verification target {reference} is invalid for {criterion}: {:?}",
+                            assessment.reason
                         ),
                         target.path.to_string_lossy(),
                         Some(anchor.clone()),
                     );
-                }
-                for covered in covers {
-                    if ctx.index.target(covered).is_none() {
-                        push(
-                            out,
-                            "MITASE-VERIFICATION-002",
-                            format!("verification covers unresolved target {covered}"),
-                            target.path.to_string_lossy(),
-                            Some(anchor.clone()),
-                        );
-                    }
-                }
-                // Planned claims remain available in the catalog, but do not
-                // assert current proof coverage. Their structural anchor
-                // checks still happen in graph validation.
-                if planned {
-                    continue;
-                }
-                if !is_current_exact_target(ctx, &reference, BindingRole::Verification) {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-002",
-                        format!(
-                            "verification target {reference} must resolve to one current exact artifact"
-                        ),
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
-                    continue;
-                }
-                if covers.is_empty() {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-001",
-                        "verification target must cover at least one implementation target",
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
-                }
-                for covered in covers {
-                    let valid = target_satisfies(ctx, covered, criterion);
-                    if !valid {
-                        push(
-                            out,
-                            "MITASE-VERIFICATION-002",
-                            format!(
-                                "{reference} covers a non-current implementation target or a target for another criterion: {covered}"
-                            ),
-                            target.path.to_string_lossy(),
-                            Some(anchor.clone()),
-                        );
-                    }
                 }
             }
         }
     }
-    for (criterion, implementations) in &ctx.index.criteria_to_implementation_targets {
-        if ctx.index.criterion_status.get(criterion) != Some(&ItemStatus::Implemented) {
-            continue;
+    for obligation in proof_assessment.obligations.values() {
+        let path = ctx
+            .index
+            .item_paths
+            .get(&obligation.criterion.item)
+            .and_then(|path| workspace_relative_display(path, &ctx.workspace.root))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workspace".into());
+        if !obligation.has_implementation() {
+            push_proof_diagnostic(
+                ctx,
+                out,
+                "MITASE-PROOF-001",
+                format!(
+                    "current criterion {} has no exact implementation target",
+                    obligation.criterion
+                ),
+                &path,
+                obligation.criterion.clone(),
+            );
         }
-        for implementation in implementations {
-            if !ctx
-                .index
-                .criteria_to_verification_targets
-                .get(criterion)
-                .into_iter()
-                .flatten()
-                .any(|verification| {
-                    current_verification_covers(ctx, verification, criterion, implementation)
-                })
-            {
-                push(
-                    out,
-                    "MITASE-VERIFICATION-002",
-                    format!(
-                        "implementation target {implementation} is not covered by a verification target for {criterion}"
-                    ),
-                    "workspace",
-                    Some(criterion.clone()),
-                );
-            }
+        if obligation.needs_missing_owner_diagnostic() {
+            push_proof_diagnostic(
+                ctx,
+                out,
+                "MITASE-PROOF-002",
+                format!(
+                    "current criterion {} has no valid native test proof owner",
+                    obligation.criterion
+                ),
+                &path,
+                obligation.criterion.clone(),
+            );
+        }
+        if obligation.has_owner_conflict() {
+            let owners = obligation
+                .owners
+                .iter()
+                .map(|owner| owner.identity.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            push_proof_diagnostic(
+                ctx,
+                out,
+                "MITASE-PROOF-003",
+                format!(
+                    "current criterion {} has multiple distinct proof owners: {owners}",
+                    obligation.criterion
+                ),
+                &path,
+                obligation.criterion.clone(),
+            );
         }
     }
 }
@@ -3252,13 +3319,13 @@ mod tests {
         implementation_lifecycle: Option<&str>,
         verification_lifecycle: Option<&str>,
         verification_criterion: &str,
-        guide: &str,
+        proof_source: &str,
         reverse_binding_order: bool,
     ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("spec")).expect("spec dir");
         fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
-        fs::create_dir_all(tempdir.path().join("docs")).expect("docs dir");
+        fs::create_dir_all(tempdir.path().join("tests")).expect("tests dir");
         fs::write(
             tempdir.path().join("mitase.yaml"),
             concat!(
@@ -3272,7 +3339,6 @@ mod tests {
                 "    - id: default\n",
                 "      providers:\n",
                 "        rust: { mode: test, include_tests: true }\n",
-                "        markdown: { roots: [docs] }\n",
                 "validation:\n",
                 "  preset: standard\n",
                 "  readiness:\n",
@@ -3292,7 +3358,8 @@ mod tests {
             "pub fn implementation() {}\n",
         )
         .expect("implementation");
-        fs::write(tempdir.path().join("docs/guide.md"), guide).expect("verification artifact");
+        fs::write(tempdir.path().join("tests/proof.rs"), proof_source)
+            .expect("native proof test");
         let implementation_lifecycle = implementation_lifecycle
             .map(|value| format!("            lifecycle: {value}\n"))
             .unwrap_or_default();
@@ -3358,11 +3425,11 @@ features:
         responsibility: Declare the proof relationship.
         targets:
           - id: proof
-            adapter: markdown
-            path: docs/guide.md
+            adapter: rust
+            path: tests/proof.rs
             selector:
-              kind: heading
-              value: Proof
+              kind: test
+              name: proof
 {verification_lifecycle}            claims:
               - kind: verifies
                 criterion: {verification_criterion}
@@ -3375,6 +3442,222 @@ features:
         let index = workspace.index().expect("index");
         let result = validate_loaded_workspace(&workspace, &index);
         (tempdir, workspace, index, result)
+    }
+
+    #[test]
+    fn proof_assessment_deduplicates_aliases_but_reports_distinct_owners() {
+        let proof_source = concat!(
+            "#[test]\nfn proof() { assert!(true); }\n",
+            "#[test]\nfn second_proof() { assert!(true); }\n",
+        );
+        let (tempdir, _, _, _) = verification_fixture(
+            "implemented",
+            None,
+            None,
+            "REQ-TEST-001#criterion.acceptance",
+            proof_source,
+            false,
+        );
+        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let feature = fs::read_to_string(&feature_path).expect("feature fixture");
+        let original = concat!(
+            "                covers:\n",
+            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
+        );
+        let aliases = concat!(
+            "                covers:\n",
+            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
+            "          - id: proof-alias\n",
+            "            adapter: rust\n",
+            "            path: tests/proof.rs\n",
+            "            selector:\n",
+            "              kind: test\n",
+            "              name: proof\n",
+            "            claims:\n",
+            "              - kind: verifies\n",
+            "                criterion: REQ-TEST-001#criterion.acceptance\n",
+            "                covers: [",
+            "FEAT-TEST-001#binding.implementation/target.implementation]\n",
+            "          - id: second-proof\n",
+            "            adapter: rust\n",
+            "            path: tests/proof.rs\n",
+            "            selector:\n",
+            "              kind: test\n",
+            "              name: second_proof\n",
+            "            claims:\n",
+            "              - kind: verifies\n",
+            "                criterion: REQ-TEST-001#criterion.acceptance\n",
+            "                covers: [",
+            "FEAT-TEST-001#binding.implementation/target.implementation]\n",
+        );
+        assert!(feature.contains(original));
+        fs::write(&feature_path, feature.replacen(original, aliases, 1))
+            .expect("write proof aliases");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
+            .parse()
+            .expect("criterion");
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment.obligation(&criterion).expect("current obligation");
+        assert_eq!(obligation.owners.len(), 2);
+        let aliased_identity = obligation
+            .owners
+            .iter()
+            .find(|owner| owner.identity.ends_with("::test::proof@0"))
+            .expect("identity with two authored aliases");
+        assert_eq!(aliased_identity.targets.len(), 2);
+        let conflicts = result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-003")
+            .collect::<Vec<_>>();
+        assert_eq!(conflicts.len(), 1, "one conflict is reported per Criterion");
+        assert_eq!(conflicts[0].severity, mitase_diagnostics::Severity::Warning);
+    }
+
+    #[test]
+    fn one_native_test_can_own_separate_current_criteria() {
+        let (tempdir, _, _, _) = verification_fixture(
+            "implemented",
+            None,
+            None,
+            "REQ-TEST-001#criterion.acceptance",
+            "#[test]\nfn proof() { assert!(true); }\n",
+            false,
+        );
+        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let feature = fs::read_to_string(&feature_path).expect("feature fixture");
+        let next_binding = "      - id: verification\n";
+        let other_implementation = concat!(
+            "          - id: implementation-other\n",
+            "            adapter: rust\n",
+            "            path: src/lib.rs\n",
+            "            selector:\n",
+            "              kind: symbol\n",
+            "              name: implementation\n",
+            "            claims:\n",
+            "              - kind: satisfies\n",
+            "                criterion: REQ-TEST-001#criterion.other\n",
+        );
+        let feature = feature.replacen(
+            next_binding,
+            &format!("{other_implementation}{next_binding}"),
+            1,
+        );
+        let original_claim = concat!(
+            "                covers:\n",
+            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
+        );
+        let second_criterion_claim = concat!(
+            "                covers:\n",
+            "                  - FEAT-TEST-001#binding.implementation/target.implementation\n",
+            "              - kind: verifies\n",
+            "                criterion: REQ-TEST-001#criterion.other\n",
+            "                covers: [",
+            "FEAT-TEST-001#binding.implementation/target.implementation-other]\n",
+        );
+        assert!(feature.contains(original_claim));
+        fs::write(
+            &feature_path,
+            feature.replacen(original_claim, second_criterion_claim, 1),
+        )
+        .expect("write second criterion proof");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let assessment = ProofAssessment::evaluate(&index);
+        let first: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
+            .parse()
+            .expect("first criterion");
+        let second: SpecAnchor = "REQ-TEST-001#criterion.other"
+            .parse()
+            .expect("second criterion");
+        let first_owner = &assessment.obligation(&first).expect("first obligation").owners[0];
+        let second_owner = &assessment.obligation(&second).expect("second obligation").owners[0];
+        assert_eq!(first_owner.identity, second_owner.identity);
+        assert!(assessment.obligation(&first).unwrap().has_one_owner());
+        assert!(assessment.obligation(&second).unwrap().has_one_owner());
+    }
+
+    #[test]
+    fn proof_completeness_severity_changes_only_with_the_validation_preset() {
+        let (tempdir, _, _, _) = verification_fixture(
+            "implemented",
+            None,
+            Some("absent"),
+            "REQ-TEST-001#criterion.acceptance",
+            "#[test]\nfn proof() { assert!(true); }\n",
+            false,
+        );
+        fs::remove_file(tempdir.path().join("tests/proof.rs")).expect("remove catalog-only test");
+        let mut workspace = SpecWorkspace::load(tempdir.path()).expect("workspace without test");
+        let index = workspace.index().expect("index");
+        let standard = validate_loaded_workspace(&workspace, &index);
+        let standard_missing = standard
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
+            .expect("standard missing-owner finding");
+        assert_eq!(standard_missing.severity, mitase_diagnostics::Severity::Warning);
+
+        workspace.config.validation.preset = ValidationPreset::Strict;
+        let strict = validate_loaded_workspace(&workspace, &index);
+        let strict_missing = strict
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
+            .expect("strict missing-owner finding");
+        assert_eq!(strict_missing.severity, mitase_diagnostics::Severity::Error);
+    }
+
+    #[test]
+    fn exact_symbol_is_not_a_native_test_proof_owner() {
+        let (tempdir, _, _, _) = verification_fixture(
+            "implemented",
+            None,
+            None,
+            "REQ-TEST-001#criterion.acceptance",
+            "#[test]\nfn proof() { assert!(true); }\n",
+            false,
+        );
+        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let feature = fs::read_to_string(&feature_path)
+            .expect("feature fixture")
+            .replace(
+                "              kind: test\n              name: proof",
+                "              kind: symbol\n              name: proof",
+            );
+        fs::write(&feature_path, feature).expect("write non-test selector");
+        let mut workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        workspace.config.validation.readiness.target = ReadinessLevel::Verifiable;
+        let index = workspace.index().expect("index");
+        let standalone_readiness =
+            serde_json::to_value(evaluate_readiness(&workspace, &index)).expect("readiness");
+        let result = validate(&ValidationContext {
+            config: &workspace.config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            preset: workspace.config.validation.preset,
+            revision: None,
+            change_base_revision: None,
+        });
+        let validation_readiness = result.readiness.as_ref().expect("validation readiness");
+        assert_eq!(validation_readiness, &standalone_readiness);
+        assert!(standalone_readiness["verification"]["blockers"]
+            .to_string()
+            .contains("NotNativeTest"));
+        let invalid_native_test = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-VERIFICATION-002")
+            .expect("fixed non-native verification error");
+        assert_eq!(invalid_native_test.severity, mitase_diagnostics::Severity::Error);
+        assert!(invalid_native_test.message.contains("NotNativeTest"));
     }
 
     fn verification_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
@@ -3392,7 +3675,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
         assert!(verification_diagnostics(&result).is_empty());
@@ -3426,7 +3709,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             true,
         );
         assert!(verification_diagnostics(&result).is_empty());
@@ -3452,18 +3735,22 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.other",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
         assert!(
             verification_diagnostics(&result)
                 .iter()
-                .any(|diagnostic| diagnostic.message.contains("another criterion"))
+                .any(|diagnostic| {
+                    diagnostic
+                        .message
+                        .contains("CoveredTargetDoesNotSatisfyCriterion")
+                })
         );
         assert!(
             verification_diagnostics(&result)
                 .iter()
-                .any(|diagnostic| diagnostic.message.contains("not covered"))
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-VERIFICATION-002")
         );
         let implementation: BoundTargetRef =
             "FEAT-TEST-001#binding.implementation/target.implementation"
@@ -3479,17 +3766,17 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n## Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n#[test]\nfn proof() { assert!(false); }\n",
             false,
         );
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-TARGET-002"
-                && diagnostic.message.contains("heading Proof is ambiguous")
+                && diagnostic.message.contains("test proof is ambiguous")
         }));
         assert!(
             verification_diagnostics(&result)
                 .iter()
-                .any(|diagnostic| diagnostic.message.contains("current exact artifact"))
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
         );
         let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
             .parse()
@@ -3510,7 +3797,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
         let implementation: BoundTargetRef =
@@ -3545,13 +3832,13 @@ features:
             None,
             Some("absent"),
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
         assert!(
             verification_diagnostics(&absent_result)
                 .iter()
-                .any(|diagnostic| diagnostic.message.contains("current exact artifact"))
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
         );
         assert!(
             absent_index
@@ -3572,13 +3859,13 @@ features:
             Some("absent"),
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
         assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
             diagnostic
                 .message
-                .contains("non-current implementation target")
+                .contains("CoveredTargetNotCurrentImplementation")
         }));
         let implementation: BoundTargetRef =
             "FEAT-TEST-001#binding.implementation/target.implementation"

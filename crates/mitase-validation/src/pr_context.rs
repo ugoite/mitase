@@ -1,4 +1,6 @@
-use crate::{VerificationAssessment, VerificationAssessmentStatus, assess_verification_claim};
+use crate::{
+    ProofAssessment, VerificationAssessment, VerificationAssessmentStatus,
+};
 use globset::{Glob, GlobSetBuilder};
 use mitase_inventory::{ArtifactUnitKind, SemanticChange, SemanticChangeKind};
 use mitase_spec_model::{
@@ -8,7 +10,7 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v2";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v3";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -128,6 +130,8 @@ pub fn build_pr_context_report(
     let head_index = head.index;
     let base = base.workspace;
     let head = head.workspace;
+    let base_proof_assessment = ProofAssessment::evaluate(base_index);
+    let head_proof_assessment = ProofAssessment::evaluate(head_index);
     let mut changed_symbol_identities: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for change in semantic_changes {
         let identity = change
@@ -520,8 +524,8 @@ pub fn build_pr_context_report(
 
     let mut verifications = BTreeMap::new();
     for criterion in affected_criteria {
-        let base_claims = claim_assessments(base_index, &criterion);
-        let head_claims = claim_assessments(head_index, &criterion);
+        let base_claims = claim_assessments(&base_proof_assessment, &criterion);
+        let head_claims = claim_assessments(&head_proof_assessment, &criterion);
         let claims: BTreeSet<_> = base_claims
             .keys()
             .chain(head_claims.keys())
@@ -620,20 +624,13 @@ fn claim_declaration(
 }
 
 fn claim_assessments(
-    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     criterion: &SpecAnchor,
 ) -> BTreeMap<String, VerificationAssessment> {
-    let mut out = BTreeMap::new();
-    for target in index
-        .all_criteria_to_verification_targets
-        .get(criterion)
-        .into_iter()
-        .flatten()
-    {
-        let assessment = assess_verification_claim(index, target, criterion);
-        out.insert(target.to_string(), assessment);
-    }
-    out
+    proof_assessment
+        .verification_claims_for_criterion(criterion)
+        .map(|(target, assessment)| (target.to_string(), assessment.clone()))
+        .collect()
 }
 
 fn add_always_review(

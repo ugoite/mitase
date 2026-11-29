@@ -87,9 +87,11 @@ ship a fixed vocabulary.
 
 - Missing facets are **not** validation failures. `mitase check` and
   `mitase validate` never require any facet to exist.
-- `declared_verification` is **declared structural verification**: an exact
-  `Verifies` claim covers the target and resolves to a current artifact. Mitase
-  never runs the linked test or checker, so the report never says it passed.
+- `declared_verification` is **declared proof ownership**: one current Criterion
+  resolves to exactly one eligible native test identity. That owner can support
+  a Criterion implemented by several exact targets; the projection does not
+  multiply owners across those targets. Mitase never runs the linked test, so
+  the report never says it passed.
 - The projection is read-only. It cannot change the graph, add coverage, or
   decide which surfaces a product requires.
 

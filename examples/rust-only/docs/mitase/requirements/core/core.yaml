@@ -21,11 +21,11 @@ requirements:
     responsibility: Verify the owned example behavior through checked-in evidence.
     targets:
     - id: target-1
-      adapter: shell
+      adapter: rust
       path: src/trace.rs
       selector:
-        kind: marker
-        value: "pub fn rust_requirement_test() {}"
+        kind: test
+        name: tests::rust_requirement_test
       claims:
       - kind: verifies
         criterion: REQ-RUSTONLY-001#criterion.owned-delivery

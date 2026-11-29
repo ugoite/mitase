@@ -14,11 +14,11 @@ features:
     responsibility: Implement the owned behavior for this example workspace.
     targets:
     - id: target-1
-      adapter: shell
+      adapter: rust
       path: src/trace.rs
       selector:
-        kind: marker
-        value: "pub fn rust_requirement_test() {}"
+        kind: symbol
+        name: rust_feature_impl
       claims:
       - kind: satisfies
         criterion: REQ-RUSTONLY-001#criterion.owned-delivery

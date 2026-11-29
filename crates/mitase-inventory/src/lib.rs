@@ -169,6 +169,16 @@ fn has_test_attribute(attributes: &[syn::Attribute]) -> bool {
     })
 }
 
+fn has_ignore_attribute(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute
+            .path()
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "ignore")
+    })
+}
+
 fn test_reachability(active: bool, profile: &str, attributes: &[String]) -> ArtifactReachability {
     if active {
         ArtifactReachability::Active
@@ -201,7 +211,7 @@ fn discover_rust_tests(source: &str) -> Result<Vec<TestResolution>> {
         }
 
         fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-            if !has_test_attribute(&item.attrs) {
+            if !has_test_attribute(&item.attrs) || has_ignore_attribute(&item.attrs) {
                 return;
             }
             let start = item.span().start();
@@ -275,6 +285,41 @@ fn is_javascript_test_function(function: Node<'_>, source: &str) -> bool {
     &source[object.byte_range()] == "Deno" && &source[property.byte_range()] == "test"
 }
 
+fn is_javascript_skip_call(function: Node<'_>, source: &str) -> bool {
+    if function.kind() == "identifier" {
+        return matches!(
+            &source[function.byte_range()],
+            "xdescribe" | "xsuite" | "xcontext" | "xit" | "xtest"
+        );
+    }
+    if function.kind() != "member_expression" {
+        return false;
+    }
+    let Some(object) = function.child_by_field_name("object") else {
+        return false;
+    };
+    let Some(property) = function.child_by_field_name("property") else {
+        return false;
+    };
+    matches!(
+        (&source[object.byte_range()], &source[property.byte_range()]),
+        ("describe" | "suite" | "context" | "it" | "test", "skip")
+    )
+}
+
+fn has_skipped_javascript_ancestor(mut node: Node<'_>, source: &str) -> bool {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "call_expression"
+            && let Some(function) = parent.child_by_field_name("function")
+            && is_javascript_skip_call(function, source)
+        {
+            return true;
+        }
+        node = parent;
+    }
+    false
+}
+
 fn discover_javascript_tests_with_language(
     adapter: &str,
     source: &str,
@@ -300,6 +345,7 @@ fn javascript_tests_in_tree(root: Node<'_>, source: &str) -> Result<Vec<TestReso
         if node.kind() == "call_expression"
             && let Some(function) = node.child_by_field_name("function")
             && is_javascript_test_function(function, source)
+            && !has_skipped_javascript_ancestor(node, source)
             && let Some(arguments) = node.child_by_field_name("arguments")
             && let Some(title) = arguments.named_child(0)
             && title.kind() == "string"
@@ -1768,7 +1814,11 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
                     line_start: start.line.max(1),
                     line_end: end.line.max(start.line.max(1)),
                 },
-                test_reachability(active, self.profile, &self.attributes),
+                test_reachability(
+                    active && !has_ignore_attribute(&item.attrs),
+                    self.profile,
+                    &self.attributes,
+                ),
                 0,
             ));
         }
@@ -3450,6 +3500,9 @@ mod tests {
                 "#[cfg(feature = \"enterprise\")]\n",
                 "#[test]\n",
                 "fn enterprise_test() {}\n",
+                "#[test]\n",
+                "#[ignore = \"not portable\"]\n",
+                "fn ignored_test() {}\n",
                 "pub fn active() {}\n",
             ),
         )
@@ -3498,6 +3551,10 @@ mod tests {
         }));
         assert!(units.iter().any(|unit| {
             unit.identity.ends_with("::test::enterprise_test@0")
+                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+        }));
+        assert!(units.iter().any(|unit| {
+            unit.identity.ends_with("::test::ignored_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
     }
@@ -3764,11 +3821,31 @@ mod tests {
         assert_eq!(tests[0].line_start, 1);
         assert_eq!(tests[0].line_end, 3);
 
+        let inactive = concat!(
+            "describe.skip(\"blocked suite\", () => {\n",
+            "  test(\"nested skipped test\", () => {});\n",
+            "});\n",
+            "xdescribe(\"also blocked\", () => { it(\"nested x test\", () => {}); });\n",
+            "test.skip(\"direct skipped test\", () => {});\n",
+            "it.skip(\"direct skipped spec\", () => {});\n",
+            "test(\"active test\", () => {});\n",
+        );
+        let active = discover_tests("typescript", inactive).expect("inactive test filtering");
+        assert_eq!(
+            active
+                .iter()
+                .map(|test| test.identity.as_str())
+                .collect::<Vec<_>>(),
+            ["active test"]
+        );
+
         let rust = "#[test]\nfn exact_test() {}\nfn helper() {}\n";
         let resolved = resolve_test("rust", rust, "exact_test").expect("Rust test");
         assert_eq!(resolved.identity, "exact_test");
         assert_eq!(resolved.line_start, 1);
         assert_eq!(resolved.line_end, 2);
+        let ignored_rust = "#[test]\n#[ignore]\nfn inactive_test() {}\n";
+        assert!(resolve_test("rust", ignored_rust, "inactive_test").is_err());
 
         let duplicate = r#"it("duplicate", () => {}); it("duplicate", () => {});"#;
         let error = resolve_test("javascript", duplicate, "duplicate")

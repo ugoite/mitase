@@ -16,20 +16,4 @@ requirements:
       shell check.
     governed_by:
     - POL-CSHARPFALLBACK-001#rule.traceable-delivery
-  bindings:
-  - id: verification
-    role: verification
-    facet: verification
-    responsibility: Verify the owned example behavior through checked-in evidence.
-    targets:
-    - id: target-1
-      adapter: shell
-      path: tests/OrderSummaryTests.cs
-      selector:
-        kind: marker
-        value: "public sealed class OrderSummaryTests"
-      claims:
-      - kind: verifies
-        criterion: REQ-CSHARPFALLBACK-001#criterion.owned-delivery
-        covers:
-        - FEAT-CSHARPFALLBACK-001#binding.implementation/target.target-1
+  bindings: []

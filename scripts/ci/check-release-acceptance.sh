@@ -193,7 +193,7 @@ import os
 from pathlib import Path
 
 report = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
-if report.get("contract_version") != "mitase/facet-projection-report/v2":
+if report.get("contract_version") != "mitase/facet-projection-report/v3":
     raise SystemExit("facet report has an unexpected contract version")
 criteria = {entry["criterion"]: entry for entry in report.get("criteria", [])}
 creation = criteria.get("REQ-FACET-001#criterion.creation", {}).get("facets", [])

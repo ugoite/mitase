@@ -6,8 +6,8 @@ use mitase_spec_model::{
     LocalAnchorKind, SemanticDocument, SpecAnchor, SpecId, TargetClaim,
 };
 use mitase_validation::{
-    VerificationAssessment, VerificationAssessmentReason, VerificationAssessmentStatus,
-    assess_verification_claim,
+    ProofAssessment, VerificationAssessment, VerificationAssessmentReason,
+    VerificationAssessmentStatus,
 };
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
@@ -207,6 +207,7 @@ pub fn list(
     category: Option<&str>,
     include_unverified_criteria: bool,
 ) -> ListResult {
+    let proof_assessment = ProofAssessment::evaluate(index);
     let records = item_records(workspace, index);
     let items = records
         .iter()
@@ -232,7 +233,7 @@ pub fn list(
             .filter(|item| namespace.is_none_or(|expected| expected == item.namespace))
             .filter(|item| category.is_none_or(|expected| expected == item.category))
             .filter(|item| item.status == Some(ItemStatus::Implemented))
-            .flat_map(|item| criterion_views(index, item))
+            .flat_map(|item| criterion_views(&proof_assessment, index, item))
             .filter(|criterion| criterion.verification == CriterionVerification::Unverified)
             .collect()
     } else {
@@ -245,6 +246,7 @@ pub fn list(
 }
 
 pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<ShowResult> {
+    let proof_assessment = ProofAssessment::evaluate(index);
     let records = item_records(workspace, index);
     let matches = records
         .iter()
@@ -261,7 +263,7 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
         .get(&item.id)
         .cloned()
         .unwrap_or_default();
-    let criteria = criterion_views(index, item);
+    let criteria = criterion_views(&proof_assessment, index, item);
     let mut authored_relations = Vec::new();
     let mut derived_relations = Vec::new();
     for anchor in &anchors {
@@ -276,7 +278,7 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
         .iter()
         .map(|(anchor, binding)| binding_view(index, anchor, binding))
         .collect();
-    let verification_claims = verification_claims_for(index, &item.id);
+    let verification_claims = verification_claims_for(&proof_assessment, index, &item.id);
 
     Ok(ShowResult {
         id: item.id.clone(),
@@ -851,7 +853,11 @@ fn item_record(
     }
 }
 
-fn criterion_views(index: &SpecIndex, item: &ItemRecord) -> Vec<CriterionView> {
+fn criterion_views(
+    proof_assessment: &ProofAssessment,
+    index: &SpecIndex,
+    item: &ItemRecord,
+) -> Vec<CriterionView> {
     let mut criteria = Vec::new();
     for anchor in index
         .item_anchors
@@ -873,17 +879,10 @@ fn criterion_views(index: &SpecIndex, item: &ItemRecord) -> Vec<CriterionView> {
             .get(anchor)
             .cloned()
             .unwrap_or_default();
-        let declared = !implementation_targets.is_empty()
-            && implementation_targets.iter().all(|implementation| {
-                index
-                    .verification_by_target
-                    .get(implementation)
-                    .into_iter()
-                    .flatten()
-                    .any(|verification| {
-                        assess_verification_claim(index, verification, anchor).status
-                            == VerificationAssessmentStatus::Valid
-                    })
+        let declared = proof_assessment
+            .obligation(anchor)
+            .is_some_and(|assessment| {
+                assessment.has_implementation() && assessment.has_one_owner()
             });
         criteria.push(CriterionView {
             id: anchor.clone(),
@@ -1153,8 +1152,13 @@ fn claim_view(claim: &TargetClaim) -> ClaimView {
     }
 }
 
-fn verification_claims_for(index: &SpecIndex, item: &SpecId) -> Vec<VerificationView> {
+fn verification_claims_for(
+    proof_assessment: &ProofAssessment,
+    index: &SpecIndex,
+    item: &SpecId,
+) -> Vec<VerificationView> {
     let mut claims = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for (binding_anchor, binding) in &index.bindings {
         if binding.role != BindingRole::Verification {
             continue;
@@ -1171,11 +1175,20 @@ fn verification_claims_for(index: &SpecIndex, item: &SpecId) -> Vec<Verification
                 if criterion.item != *item && verification.binding.item != *item {
                     continue;
                 }
+                if !seen.insert((criterion.clone(), verification.clone())) {
+                    continue;
+                }
+                let Some(assessment) = proof_assessment
+                    .verification_claim(criterion, &verification)
+                    .cloned()
+                else {
+                    continue;
+                };
                 claims.push(VerificationView {
                     verification: verification.clone(),
                     criterion: criterion.clone(),
                     covers: covers.clone(),
-                    assessment: assess_verification_claim(index, &verification, criterion),
+                    assessment,
                 });
             }
         }

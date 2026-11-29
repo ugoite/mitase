@@ -80,7 +80,7 @@ description: "Generated reference for docs/mitase/features/capabilities/core.yam
             - **name**: ArtifactTargetLifecycle
           - **claims**:
             - **kind**: satisfies
-              - **criterion**: REQ-CAPABILITY-001#criterion.spec-model
+              - **criterion**: REQ-CAPABILITY-001#criterion.target-lifecycle
 - **id**: FEAT-PROJECT-CONFIG-001
   - **title**: Project configuration
   - **summary**: Load and validate mitase/config/v1 project configuration.
@@ -514,7 +514,7 @@ features:
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
             selector: { kind: symbol, name: ArtifactTargetLifecycle }
-            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.spec-model }]
+            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.target-lifecycle }]
 
   - id: FEAT-PROJECT-CONFIG-001
     title: Project configuration
