@@ -352,8 +352,7 @@ fn criterion_entries(
                     let covered = implementation_targets
                         .iter()
                         .filter(|implementation| {
-                            !valid_verifications_for(index, &criterion, implementation)
-                                .is_empty()
+                            !valid_verifications_for(index, &criterion, implementation).is_empty()
                         })
                         .count();
                     let status =
