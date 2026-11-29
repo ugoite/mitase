@@ -700,7 +700,7 @@ mod tests {
         }
         let rendered = render_markdown(&report);
         assert!(!rendered.contains("passed"));
-        assert!(rendered.contains("[declared]"));
+        assert!(rendered.contains(" / declared"));
     }
 
     #[test]

@@ -851,10 +851,7 @@ fn item_record(
     }
 }
 
-fn criterion_views(
-    index: &SpecIndex,
-    item: &ItemRecord,
-) -> Vec<CriterionView> {
+fn criterion_views(index: &SpecIndex, item: &ItemRecord) -> Vec<CriterionView> {
     let mut criteria = Vec::new();
     for anchor in index
         .item_anchors
@@ -1156,10 +1153,7 @@ fn claim_view(claim: &TargetClaim) -> ClaimView {
     }
 }
 
-fn verification_claims_for(
-    index: &SpecIndex,
-    item: &SpecId,
-) -> Vec<VerificationView> {
+fn verification_claims_for(index: &SpecIndex, item: &SpecId) -> Vec<VerificationView> {
     let mut claims = Vec::new();
     for (binding_anchor, binding) in &index.bindings {
         if binding.role != BindingRole::Verification {
@@ -1171,8 +1165,7 @@ fn verification_claims_for(
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies { criterion, covers } = claim
-                else {
+                let TargetClaim::Verifies { criterion, covers } = claim else {
                     continue;
                 };
                 if criterion.item != *item && verification.binding.item != *item {

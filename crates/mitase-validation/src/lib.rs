@@ -548,10 +548,9 @@ pub(crate) fn resolve_verification_claim<'a>(
         .target(&claim.target)
         .ok_or_else(|| anyhow::anyhow!("verification target {} is unresolved", claim.target))?;
     let mut matching = target.claims.iter().filter_map(|entry| match entry {
-        TargetClaim::Verifies {
-            criterion,
-            covers,
-        } if criterion == &claim.criterion => Some(covers.as_slice()),
+        TargetClaim::Verifies { criterion, covers } if criterion == &claim.criterion => {
+            Some(covers.as_slice())
+        }
         _ => None,
     });
     let Some(covers) = matching.next() else {
@@ -2954,8 +2953,7 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies { criterion, covers } = claim
-                else {
+                let TargetClaim::Verifies { criterion, covers } = claim else {
                     continue;
                 };
                 let claim_count = target
@@ -3034,7 +3032,6 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                         );
                     }
                 }
-
             }
         }
     }
@@ -3539,8 +3536,7 @@ features:
             .parse()
             .expect("criterion");
         assert_eq!(
-            assess_verification_claim(&planned_index, &proof, &criterion)
-                .status,
+            assess_verification_claim(&planned_index, &proof, &criterion).status,
             VerificationAssessmentStatus::CatalogOnly
         );
 
@@ -3564,8 +3560,7 @@ features:
                 .is_none_or(Vec::is_empty)
         );
         assert_eq!(
-            assess_verification_claim(&absent_index, &proof, &criterion)
-                .status,
+            assess_verification_claim(&absent_index, &proof, &criterion).status,
             VerificationAssessmentStatus::CatalogOnly
         );
     }
