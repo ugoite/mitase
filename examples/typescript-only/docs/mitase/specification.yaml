@@ -1,0 +1,33 @@
+philosophies:
+  PHIL-TYPESCRIPTONLY-001:
+    statement: TypeScript delivery stays traceable through exact implementation and verification bindings.
+    applies_to:
+    - code
+    - work
+policies:
+  POL-TYPESCRIPTONLY-001:
+    statement: TypeScript delivery stays traceable through exact implementation and verification bindings.
+    level: must
+    governed_by:
+    - PHIL-TYPESCRIPTONLY-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/app.ts#marker=export%20function%20typescriptFeature%28%29%3A%20string%20%7B
+requirements:
+  REQ-TYPESCRIPTONLY-001:
+    statement: The TypeScript sample keeps source and test ownership visible.
+    governed_by:
+    - POL-TYPESCRIPTONLY-001#rule.default
+    implements: spec:FEAT-TYPESCRIPTONLY-001#target.target-1
+    verifies: src/app.test.ts#test=typescriptRequirementTest
+features:
+  FEAT-TYPESCRIPTONLY-001:
+    targets:
+      target-1: src/app.ts#marker=export%20function%20typescriptFeature%28%29%3A%20string%20%7B
+    description: Keep a TypeScript-first example aligned with the semantic graph.
+    facets:
+      delivery:
+      - target-1

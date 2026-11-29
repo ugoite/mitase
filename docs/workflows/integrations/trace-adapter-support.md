@@ -1,21 +1,35 @@
 # Trace adapter support
 
-Active symbol-aware adapters:
+Adapters turn exact repository references into inventory identities and source
+spans. Authoring refers to those identities; it does not copy the adapter's
+inventory or execution configuration.
 
-- Rust
-- TypeScript
-- Python
-- Go
-- shell
+## Native symbol and test discovery
 
-Active file-level adapters:
+- Rust: file, symbol, and native test selectors.
+- JavaScript and TypeScript: file, symbol, and supported native test
+  selectors.
+- Python, Go, and shell: file and supported text-symbol selectors.
 
-- markdown
-- YAML
-- JSON
-- Java
-- Ruby
-- C#
-- JavaScript
+Native test support is limited to identities and active harness membership the
+inventory can establish. Test execution and assertion meaning remain external.
 
-For Java, Ruby, and C#, the active v1 examples use exact file ownership rather than symbol-level resolution.
+## Documents and structured artifacts
+
+- Markdown: file and heading selectors.
+- OpenAPI: file and operation selectors.
+- JSON and JSON Schema: file and JSON Pointer selectors.
+- YAML: file selectors.
+- HTML: file selectors and exact `data-*` attribute markers.
+- `declared`: explicitly referenced files without a language-specific
+  inventory adapter.
+
+An exact `#marker=` reference may select one literal text occurrence in any
+active inventory file. Duplicate occurrences are ambiguous. The marker creates
+an inventory entry only because the specification explicitly refers to it;
+Mitase does not scan every line or ask authors to catalog the file contents.
+
+Java, Ruby, and C# examples use `declared` file inventory and exact markers
+because no native symbol adapter currently parses those languages. Use a
+whole-file reference when the responsibility belongs to the file as a whole;
+use a marker when one exact source span is the intended boundary.

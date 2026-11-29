@@ -3,7 +3,6 @@ members = [
   ".",
   "crates/mitase-spec-model",
   "crates/mitase-authoring",
-  "crates/mitase-migration",
   "crates/mitase-project-model",
   "crates/mitase-diagnostics",
   "crates/mitase-workspace",
@@ -33,7 +32,7 @@ quote = "1.0.46"
 tempfile = "3.23.0"
 tree-sitter = "0.26.9"
 tree-sitter-javascript = "0.25.0"
-tree-sitter-typescript = "0.23.2"
+tree-sitter-typescript-next = "0.25.4"
 
 [package]
 name = "mitase"
@@ -57,7 +56,6 @@ uuid.workspace = true
 url = "2.5.7"
 mitase-diagnostics = { path = "crates/mitase-diagnostics" }
 mitase-authoring = { path = "crates/mitase-authoring" }
-mitase-migration = { path = "crates/mitase-migration" }
 mitase-inventory = { path = "crates/mitase-inventory" }
 mitase-code-intel = { path = "crates/mitase-code-intel" }
 mitase-project-model = { path = "crates/mitase-project-model" }

@@ -1,29 +1,21 @@
 # Troubleshooting
 
-## `missing field \`kind\`` when validating a spec document
+## Authoring source rejected
 
-Legacy v1 documents are not workspace input. Migrate one explicitly and keep
-the emitted v0.2 source under the configured `spec_roots`:
+Active specification documents use typed root collections such as `requirements`, `features`, `policies`, and `philosophies`. The workspace selects `mitase/authoring/v3`; individual documents do not carry schema, kind, namespace, or category fields. A v0.2 source is rejected with an authoring diagnostic. Rewrite only the independent intent and relationships that remain necessary under the [sparse authoring v3 guide](./authoring-v3.md).
 
-```bash
-mitase migrate docs/mitase/legacy.yaml --stdout > docs/mitase/migrated.yaml
-```
+## Exact reference does not resolve
 
-A v2 document must declare `schema: mitase/authoring/v2` and a `kind` such
-as `philosophies`, `policies`, `requirements`, `features`, or the short
-`requirement` contract.
+Use a workspace-relative path and, where needed, an exact selector such as `#symbol=save_once` or `#test=tests::save_is_idempotent`. Confirm the artifact is active under the effective inventory configuration. Mitase does not infer identity from filenames, matching names, or directory layout.
 
-## `unknown adapter ...`
+## Current Requirement has no implementation
 
-Enable the adapter in `mitase.yaml` and use a supported adapter name.
+A current Criterion is an obligation even when no test is declared. Link an exact implementation reference with `implements`. In Standard this gap is a warning; Strict makes it an error.
 
-## `changed implementation has no Criterion`
+## Current Criterion has no Proof owner
 
-Every implementation binding must satisfy at least one requirement criterion.
+Every current Criterion derives one implicit proof obligation. Link one exact native test with `verifies`, or a trusted checker when it independently checks the obligation. Runner commands and test execution results belong to external repository tooling.
 
-## `required verification binding is missing`
+## Generated target is rejected
 
-Every implemented criterion needs an exact verification binding whose `covers`
-list names the implementation target.
-
-Historical `linked_*`, `tests`, and `implementations` troubleshooting does not apply to the active v1 model.
+A generated target must declare its exact source targets using the target detail form and `generated_from`. Each generated output needs its own source relation.

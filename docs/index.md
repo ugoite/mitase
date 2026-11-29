@@ -13,16 +13,15 @@ has while adopting and using that model, not around the names of the folders
 that happen to store the source files.
 
 The [Mitase Re-Foundation freeze](./project/mitase-re-foundation-freeze.md) is
-the source of truth for the product boundary. The former execution-oriented
-surfaces have been removed from the current checkout; the
-[historical migration notes](./workflows/repository/migration.md) remain only
-for old v0.1 to v0.2 workspaces.
+the source of truth for the product boundary. The active source format is
+[sparse authoring v3](./workflows/repository/authoring-v3.md); earlier release
+formats are not active workspace inputs.
 
 ## Pick a path
 
 - [Start here](./start-here/index.md) if this is your first time with `mitase`.
-- [Understand the model](./understand/index.md) if you want the specification graph and
-  the v1 design before writing a workspace.
+- [Understand the model](./understand/index.md) if you want the current
+  semantic graph and exact relationship model before writing a workspace.
 - [Run a workflow](./workflows/index.md) if you are configuring a repository,
   inspecting validation results, or connecting an editor.
 - [Browse the reference](./reference/index.md) if you already know what you are

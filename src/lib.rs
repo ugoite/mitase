@@ -11,8 +11,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mitase_authoring::{AuthoringDocument, NormalizationContract};
 use mitase_diagnostics::{Diagnostic, ValidationPhase, ValidationResult};
-use mitase_migration::migrate_v1_to_v2;
-use mitase_project_model::{ChangeBaseline, EffectiveProjectConfig, GitRef};
+use mitase_project_model::{
+    ChangeBaseline, EffectiveProjectConfig, GitRef, is_legacy_config_source,
+};
 use mitase_spec_model::RepoPath;
 use mitase_validation::{ChangeStatus, ChangedFile, ChangedRange, ValidationContext, validate};
 use mitase_workspace::{
@@ -21,6 +22,7 @@ use mitase_workspace::{
 use output::OutputFormat as Format;
 use render::{CompactRenderer, HumanRenderer};
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -36,22 +38,62 @@ struct ValidationInputs {
 
 const JSON_SCHEMA_VERSION: &str = "mitase/cli/v2";
 
-#[derive(Serialize)]
-struct JsonResponse<'a, T: Serialize> {
-    schema_version: &'static str,
-    #[serde(flatten)]
-    value: &'a T,
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AssessmentStatus {
+    Complete,
+    Partial,
+    Unavailable,
 }
 
-fn print_json<T: Serialize>(value: &T) -> Result<()> {
+#[derive(Serialize)]
+struct JsonResponse {
+    schema_version: &'static str,
+    operation: String,
+    status: AssessmentStatus,
+    data: Value,
+    diagnostics: Value,
+}
+
+fn print_json<T: Serialize>(operation: &str, status: AssessmentStatus, value: &T) -> Result<()> {
+    let mut data = serde_json::to_value(value)?;
+    let diagnostics = data
+        .as_object_mut()
+        .and_then(|object| object.remove("diagnostics"))
+        .unwrap_or_else(|| json!([]));
     println!(
         "{}",
         serde_json::to_string_pretty(&JsonResponse {
             schema_version: JSON_SCHEMA_VERSION,
-            value,
+            operation: operation.to_owned(),
+            status,
+            data,
+            diagnostics,
         })?
     );
     Ok(())
+}
+
+fn print_cli_diagnostic(operation: &str, code: &str, message: &str) -> Result<()> {
+    #[derive(Serialize)]
+    struct Failure {
+        diagnostics: Vec<Diagnostic>,
+    }
+    print_json(
+        operation,
+        AssessmentStatus::Unavailable,
+        &Failure {
+            diagnostics: vec![Diagnostic::error(code, message, "workspace")],
+        },
+    )
+}
+
+fn assessment_status(index: &mitase_workspace::SpecIndex) -> AssessmentStatus {
+    if index.assessment_is_partial() {
+        AssessmentStatus::Partial
+    } else {
+        AssessmentStatus::Complete
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -64,10 +106,8 @@ struct Cli {
 enum CommandKind {
     Check(CheckArgs),
     Validate(ValidateArgs),
-    Readiness(ReadinessArgs),
     Config(ConfigArgs),
     Init(InitArgs),
-    Migrate(MigrateArgs),
     Normalize(NormalizeArgs),
     Query(QueryArgs),
     Show(ShowArgs),
@@ -113,27 +153,14 @@ struct InitArgs {
     format: Format,
 }
 #[derive(Debug, Args)]
-struct MigrateArgs {
-    /// A legacy v1 document to convert.
-    source: PathBuf,
-    /// Migration is deliberately read-only; output is written only to stdout.
-    #[arg(long)]
-    stdout: bool,
-}
-#[derive(Debug, Args)]
 struct NormalizeArgs {
-    /// An authoring/v2 document to normalize without writing it.
+    /// An authoring v3 document to inspect without writing it.
     source: PathBuf,
     /// Normalization is deliberately read-only; output is written only to stdout.
     #[arg(long)]
     stdout: bool,
     #[arg(long, value_enum, default_value = "yaml")]
     format: NormalizeFormat,
-}
-#[derive(Debug, Args)]
-struct ReadinessArgs {
-    #[command(subcommand)]
-    command: ReadinessCommand,
 }
 #[derive(Debug, Args)]
 struct QueryArgs {
@@ -178,6 +205,11 @@ struct ReportArgs {
 }
 #[derive(Debug, Subcommand)]
 enum ReportCommand {
+    /// Emit the resolved semantic graph for editor and machine clients.
+    Graph {
+        #[arg(default_value = ".")]
+        workspace: PathBuf,
+    },
     Pr {
         #[arg(long)]
         base: String,
@@ -201,15 +233,6 @@ enum ReportCommand {
 enum ReportFormat {
     Json,
     Markdown,
-}
-#[derive(Debug, Subcommand)]
-enum ReadinessCommand {
-    Report {
-        #[arg(default_value = ".")]
-        workspace: PathBuf,
-        #[arg(long, value_enum, default_value = "text")]
-        format: Format,
-    },
 }
 #[derive(Debug, Args)]
 struct ValidateArgs {
@@ -249,10 +272,8 @@ pub fn run() -> Result<i32> {
     match Cli::parse().command {
         CommandKind::Check(args) => run_check(args),
         CommandKind::Validate(args) => run_validate(args),
-        CommandKind::Readiness(args) => run_readiness(args),
         CommandKind::Config(args) => run_config(args),
         CommandKind::Init(args) => run_init(args),
-        CommandKind::Migrate(args) => run_migrate(args),
         CommandKind::Normalize(args) => run_normalize(args),
         CommandKind::Query(args) => run_query(args),
         CommandKind::Show(args) => run_show(args),
@@ -271,16 +292,19 @@ fn run_config(args: ConfigArgs) -> Result<i32> {
     let source = fs::read_to_string(&config_path)
         .with_context(|| format!("read {}", config_path.display()))?;
     let effective = EffectiveProjectConfig::from_source(&root, &source)
-        .map_err(|error| anyhow::anyhow!("parse mitase/config/v1: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("parse mitase/config/v2: {error}"))?;
     match args.format {
         ConfigFormat::Yaml => print!("{}", serde_yaml::to_string(&effective)?),
-        ConfigFormat::Json => println!("{}", serde_json::to_string_pretty(&effective)?),
+        ConfigFormat::Json => {
+            print_json("config effective", AssessmentStatus::Complete, &effective)?
+        }
     }
     Ok(0)
 }
 
 fn run_report(args: ReportArgs) -> Result<i32> {
     match args.command {
+        ReportCommand::Graph { workspace } => run_report_graph(&workspace),
         ReportCommand::Pr {
             base,
             head,
@@ -295,18 +319,41 @@ fn run_report(args: ReportArgs) -> Result<i32> {
     }
 }
 
+fn run_report_graph(workspace: &Path) -> Result<i32> {
+    let Some(workspace) = load_workspace_or_report(workspace, Format::Json, "report graph")? else {
+        return Ok(1);
+    };
+    let index = workspace.index()?;
+    let snapshot_id = revision(&workspace.root)?;
+    let report = query::graph(&workspace, &index, &snapshot_id);
+    print_json("report graph", assessment_status(&index), &report)?;
+    Ok(0)
+}
+
 fn run_report_facets(source: &str, workspace: &Path, format: ReportFormat) -> Result<i32> {
     let loader_format = match format {
         ReportFormat::Json => Format::Json,
         ReportFormat::Markdown => Format::Text,
     };
-    let Some(workspace) = load_workspace_or_report(workspace, loader_format)? else {
+    let Some(workspace) = load_workspace_or_report(workspace, loader_format, "report facets")?
+    else {
         return Ok(1);
     };
     let index = workspace.index()?;
-    let report = facet_projection::build_facet_projection(&workspace, &index, source)?;
+    let report = match facet_projection::build_facet_projection(&workspace, &index, source) {
+        Ok(report) => report,
+        Err(error) if matches!(format, ReportFormat::Json) => {
+            let message = error.to_string();
+            if message.starts_with("facet projection source ") {
+                print_cli_diagnostic("report facets", "MITASE-CLI-001", &message)?;
+                return Ok(1);
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     match format {
-        ReportFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+        ReportFormat::Json => print_json("report facets", assessment_status(&index), &report)?,
         ReportFormat::Markdown => print!("{}", facet_projection::render_markdown(&report)),
     }
     Ok(0)
@@ -319,19 +366,36 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
     let head_sha = resolve_commit(&repo, head)?;
     let base_snapshot = snapshot_commit(&repo, &base_sha)?;
     let head_snapshot = snapshot_commit(&repo, &head_sha)?;
-    let base_workspace = SpecWorkspace::load(base_snapshot.path())?;
+    let base_config_root = config_root(base_snapshot.path())?;
+    let base_config = fs::read_to_string(base_config_root.join("mitase.yaml"))?;
+    let base_legacy = is_legacy_config_source(&base_config);
+    let base_workspace = if base_legacy {
+        None
+    } else {
+        Some(SpecWorkspace::load(base_snapshot.path())?)
+    };
     let head_workspace = SpecWorkspace::load(head_snapshot.path())?;
-    let base_index = base_workspace.index()?;
     let head_index = head_workspace.index()?;
+    let base_index = base_workspace
+        .as_ref()
+        .map(SpecWorkspace::index)
+        .transpose()?;
     let changes = pr_context::changed_paths(&repo, &base_sha, &head_sha)?;
-    let semantic_changes =
-        mitase_inventory::semantic_diff(&base_index.artifact_units, &head_index.artifact_units);
+    let semantic_changes = base_index.as_ref().map_or_else(Vec::new, |base_index| {
+        mitase_inventory::semantic_diff(&base_index.artifact_units, &head_index.artifact_units)
+    });
     let report = mitase_validation::pr_context::build_pr_context_report(
-        mitase_validation::pr_context::PrContextSide {
-            revision: &base_sha,
-            workspace: &base_workspace,
-            index: &base_index,
-        },
+        base_workspace
+            .as_ref()
+            .zip(base_index.as_ref())
+            .map(
+                |(workspace, index)| mitase_validation::pr_context::PrContextSide {
+                    revision: &base_sha,
+                    workspace,
+                    index,
+                },
+            ),
+        &base_sha,
         mitase_validation::pr_context::PrContextSide {
             revision: &head_sha,
             workspace: &head_workspace,
@@ -339,9 +403,20 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
         },
         &changes,
         &semantic_changes,
+        base_legacy.then_some(
+            "base uses a pre-v1 Mitase config; semantic changes from that snapshot are unavailable",
+        ),
     );
     match format {
-        ReportFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+        ReportFormat::Json => print_json(
+            "report pr",
+            if base_legacy {
+                AssessmentStatus::Partial
+            } else {
+                assessment_status(&head_index)
+            },
+            &report,
+        )?,
         ReportFormat::Markdown => print!("{}", pr_context::render_markdown(&report)),
     }
     Ok(0)
@@ -411,7 +486,7 @@ fn run_init(args: InitArgs) -> Result<i32> {
     }
     let report = plan.report();
     match args.format {
-        Format::Json => print_json(&report)?,
+        Format::Json => print_json("init", AssessmentStatus::Complete, &report)?,
         Format::Compact => println!(
             "init | status={} | created={}",
             report.status,
@@ -471,19 +546,6 @@ fn render_init_text(report: &init::InitReport) -> String {
     out
 }
 
-fn run_migrate(args: MigrateArgs) -> Result<i32> {
-    if !args.stdout {
-        bail!("migration is read-only; pass --stdout to write the v0.2 document to stdout");
-    }
-    let source = fs::read_to_string(&args.source)
-        .with_context(|| format!("read migration source {}", args.source.display()))?;
-    let document = migrate_v1_to_v2(&source).map_err(|error| {
-        anyhow::anyhow!("migration failed for {}: {error}", args.source.display())
-    })?;
-    print!("{}", serde_yaml::to_string(&document)?);
-    Ok(0)
-}
-
 fn run_normalize(args: NormalizeArgs) -> Result<i32> {
     if !args.stdout {
         bail!("normalization is read-only; pass --stdout to write the result to stdout");
@@ -505,7 +567,7 @@ fn run_normalize(args: NormalizeArgs) -> Result<i32> {
     let contract = NormalizationContract::from(normalized);
     match args.format {
         NormalizeFormat::Yaml => print!("{}", serde_yaml::to_string(&contract)?),
-        NormalizeFormat::Json => println!("{}", serde_json::to_string_pretty(&contract)?),
+        NormalizeFormat::Json => print_json("normalize", AssessmentStatus::Complete, &contract)?,
     }
     Ok(0)
 }
@@ -529,33 +591,55 @@ fn config_root(start: &Path) -> Result<PathBuf> {
     }
 }
 fn run_query(args: QueryArgs) -> Result<i32> {
-    let Some(workspace) = load_workspace_or_report(args.workspace, args.format)? else {
+    let Some(workspace) = load_workspace_or_report(args.workspace, args.format, "query")? else {
         return Ok(1);
     };
     let index = workspace.index()?;
-    let result = query::query(&workspace, &index, &args.source, args.relation.as_deref())?;
+    let result = match query::query(&workspace, &index, &args.source, args.relation.as_deref()) {
+        Ok(result) => result,
+        Err(error) if matches!(args.format, Format::Json) => {
+            let message = error.to_string();
+            if message.starts_with("query source ") {
+                print_cli_diagnostic("query", "MITASE-CLI-001", &message)?;
+                return Ok(1);
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     match args.format {
-        Format::Json => print_json(&result)?,
+        Format::Json => print_json("query", assessment_status(&index), &result)?,
         Format::Compact => print!("{}", query::render_query_compact_text(&result)),
         Format::Text => print!("{}", query::render_query_text(&result)),
     }
     Ok(0)
 }
 fn run_show(args: ShowArgs) -> Result<i32> {
-    let Some(workspace) = load_workspace_or_report(args.workspace, args.format)? else {
+    let Some(workspace) = load_workspace_or_report(args.workspace, args.format, "show")? else {
         return Ok(1);
     };
     let index = workspace.index()?;
-    let result = query::show(&workspace, &index, &args.id)?;
+    let result = match query::show(&workspace, &index, &args.id) {
+        Ok(result) => result,
+        Err(error) if matches!(args.format, Format::Json) => {
+            let message = error.to_string();
+            if message.starts_with("specification ") && message.ends_with(" was not found") {
+                print_cli_diagnostic("show", "MITASE-CLI-001", &message)?;
+                return Ok(1);
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     match args.format {
-        Format::Json => print_json(&result)?,
+        Format::Json => print_json("show", assessment_status(&index), &result)?,
         Format::Compact => print!("{}", query::render_show_compact_text(&result)),
         Format::Text => print!("{}", query::render_show_text(&result)),
     }
     Ok(0)
 }
 fn run_list(args: ListArgs) -> Result<i32> {
-    let Some(workspace) = load_workspace_or_report(args.workspace, args.format)? else {
+    let Some(workspace) = load_workspace_or_report(args.workspace, args.format, "list")? else {
         return Ok(1);
     };
     let index = workspace.index()?;
@@ -569,7 +653,7 @@ fn run_list(args: ListArgs) -> Result<i32> {
         args.unverified_criteria,
     );
     match args.format {
-        Format::Json => print_json(&result)?,
+        Format::Json => print_json("list", assessment_status(&index), &result)?,
         Format::Compact => print!("{}", query::render_list_compact_text(&result)),
         Format::Text => print!("{}", query::render_list_text(&result)),
     }
@@ -577,7 +661,7 @@ fn run_list(args: ListArgs) -> Result<i32> {
 }
 fn run_check(args: CheckArgs) -> Result<i32> {
     let started = std::time::Instant::now();
-    let Some(workspace) = load_workspace_or_report(args.workspace, args.format)? else {
+    let Some(workspace) = load_workspace_or_report(args.workspace, args.format, "check")? else {
         return Ok(1);
     };
     let index = workspace.index()?;
@@ -588,11 +672,11 @@ fn run_check(args: CheckArgs) -> Result<i32> {
         index: &index,
         changed_files: None,
         reported_changed_files: None,
-        preset: workspace.config.validation.preset,
         revision: Some(&revision),
         change_base_revision: None,
+        baseline: None,
     };
-    let mut result = mitase_validation::validate_workspace(&context);
+    let mut result = validate(&context);
     result.diagnostics.splice(
         0..0,
         workspace
@@ -600,46 +684,26 @@ fn run_check(args: CheckArgs) -> Result<i32> {
             .iter()
             .map(canonical_frontend_diagnostic),
     );
-    render_validation_result(&result, args.format, "check", started.elapsed(), None)?;
+    render_validation_result(
+        &result,
+        args.format,
+        "check",
+        started.elapsed(),
+        None,
+        assessment_status(&index),
+    )?;
     Ok(if result.is_valid() { 0 } else { 1 })
-}
-fn run_readiness(args: ReadinessArgs) -> Result<i32> {
-    let ReadinessCommand::Report { workspace, format } = args.command;
-    let Some(workspace) = load_workspace_or_report(workspace, format)? else {
-        return Ok(1);
-    };
-    let index = workspace.index()?;
-    let report = mitase_validation::evaluate_readiness(&workspace, &index);
-    match format {
-        Format::Json => print_json(&report)?,
-        Format::Compact => println!(
-            "readiness | target={} | inventory={}/{} | verification={}/{}",
-            report.target,
-            report.inventory.ready,
-            report.inventory.required,
-            report.verification.ready,
-            report.verification.required
-        ),
-        Format::Text => println!(
-            "Readiness target: {}\nInventory: {}/{}\nVerification: {}/{}",
-            report.target,
-            report.inventory.ready,
-            report.inventory.required,
-            report.verification.ready,
-            report.verification.required
-        ),
-    }
-    Ok(if report.meets_configured(&workspace.config) {
-        0
-    } else {
-        1
-    })
 }
 fn run_validate(args: ValidateArgs) -> Result<i32> {
     let started = std::time::Instant::now();
-    let (is_change, enforce_readiness, args) = match args.command {
-        ValidateCommand::Workspace(args) => (false, true, args),
-        ValidateCommand::Change(args) => (true, false, args),
+    let (is_change, args) = match args.command {
+        ValidateCommand::Workspace(args) => (false, args),
+        ValidateCommand::Change(args) => (true, args),
+    };
+    let operation = if is_change {
+        "validate change"
+    } else {
+        "validate workspace"
     };
     if args.staged {
         if !is_change {
@@ -657,7 +721,7 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
         .as_ref()
         .map(|(_, path)| path)
         .unwrap_or(&args.workspace);
-    let Some(workspace) = load_workspace_or_report(workspace_path, args.format)? else {
+    let Some(workspace) = load_workspace_or_report(workspace_path, args.format, operation)? else {
         return Ok(1);
     };
     let index = workspace.index()?;
@@ -666,21 +730,30 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
     // untracked changes below.
     let revision = Some(revision(&workspace.root)?);
     let validation_inputs = validation_inputs_for_cli(&workspace, &args)?;
+    let baseline_revision = validation_inputs
+        .change_base_revision
+        .as_deref()
+        .or(revision.as_deref());
+    let baseline = if is_change {
+        baseline_revision
+            .map(|revision| {
+                mitase_validation::load_workspace_at_revision(&workspace.root, revision)
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let context = ValidationContext {
         config: &workspace.config,
         workspace: &workspace,
         index: &index,
         changed_files: validation_inputs.changed_files.as_deref(),
         reported_changed_files: validation_inputs.reported_changed_files.as_deref(),
-        preset: workspace.config.validation.preset,
         revision: revision.as_deref(),
         change_base_revision: validation_inputs.change_base_revision.as_deref(),
+        baseline: baseline.as_ref(),
     };
-    let result = if enforce_readiness {
-        mitase_validation::validate_workspace(&context)
-    } else {
-        validate(&context)
-    };
+    let result = validate(&context);
     let mut result = result;
     result.diagnostics.splice(
         0..0,
@@ -689,11 +762,6 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
             .iter()
             .map(canonical_frontend_diagnostic),
     );
-    let operation = if is_change {
-        "validate change"
-    } else {
-        "validate"
-    };
     render_validation_result(
         &result,
         args.format,
@@ -704,6 +772,7 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
         } else {
             None
         },
+        assessment_status(&index),
     )?;
     Ok(if result.is_valid() { 0 } else { 1 })
 }
@@ -714,9 +783,10 @@ fn render_validation_result(
     operation: &str,
     elapsed: std::time::Duration,
     scope: Option<&str>,
+    status: AssessmentStatus,
 ) -> Result<()> {
     match format {
-        Format::Json => print_json(result)?,
+        Format::Json => print_json(operation, status, result)?,
         Format::Compact => print!(
             "{}",
             CompactRenderer::render_validation_result(result, operation, elapsed, scope)
@@ -736,6 +806,7 @@ fn render_validation_result(
 fn load_workspace_or_report(
     path: impl AsRef<Path>,
     format: Format,
+    operation: &str,
 ) -> Result<Option<SpecWorkspace>> {
     match SpecWorkspace::load(path) {
         Ok(workspace) => Ok(Some(workspace)),
@@ -745,10 +816,9 @@ fn load_workspace_or_report(
             };
             let result = ValidationResult {
                 diagnostics: vec![canonical_frontend_diagnostic(&frontend.diagnostic)],
-                readiness: None,
             };
             match format {
-                Format::Json => print_json(&result)?,
+                Format::Json => print_json(operation, AssessmentStatus::Unavailable, &result)?,
                 Format::Compact => eprint!(
                     "{}",
                     CompactRenderer::render_validation_result(

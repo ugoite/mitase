@@ -1,6 +1,6 @@
 # Docs-first example
 
-This example is maintained against the active `mitase` v1 model.
+This example uses sparse authoring v3 and the current Mitase compiler.
 
 It demonstrates one requirement and one feature connected through explicit bindings.
 

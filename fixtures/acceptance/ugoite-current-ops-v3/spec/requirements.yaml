@@ -1,0 +1,7 @@
+requirements:
+  REQ-OPS-006:
+    description: Root local and CI gates retain the configured Rust quality-gate composition.
+    statement: CLI configuration helpers retain the current local-run surface.
+    governed_by: [POL-002#rule.default]
+    implements: spec:FEAT-OPS-001#target.config
+    verifies: crates/ugoite-cli/tests/test_cli_req_ops_006_config_helpers.rs#test=test_cli_req_ops_006_config_path_precedence_and_home_fallback

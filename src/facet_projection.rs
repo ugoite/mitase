@@ -17,7 +17,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v3";
-const CLI_SCHEMA_VERSION: &str = "mitase/cli/v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,7 +92,6 @@ pub struct NonSemanticTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FacetProjectionReport {
-    pub schema_version: String,
     pub contract_version: String,
     pub source: String,
     pub source_kind: FacetSourceKind,
@@ -308,7 +306,8 @@ fn criterion_entries(
                     let obligation = proof_assessment.obligation(&criterion);
                     let mut verification_targets = obligation
                         .into_iter()
-                        .flat_map(|obligation| obligation.owners.iter())
+                        .flat_map(|obligation| obligation.proofs.iter())
+                        .flat_map(|proof| proof.owners.iter())
                         .flat_map(|owner| owner.targets.iter().cloned())
                         .collect::<Vec<_>>();
                     verification_targets.sort();
@@ -381,7 +380,6 @@ fn build_feature_report(
     }
     non_semantic_targets.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(FacetProjectionReport {
-        schema_version: CLI_SCHEMA_VERSION.into(),
         contract_version: FACET_PROJECTION_CONTRACT_VERSION.into(),
         source: source.into(),
         source_kind: FacetSourceKind::Feature,
@@ -415,7 +413,6 @@ fn build_criterion_report(
         .filter_map(|anchor| binding_entry(index, anchor))
         .collect::<Vec<_>>();
     Ok(FacetProjectionReport {
-        schema_version: CLI_SCHEMA_VERSION.into(),
         contract_version: FACET_PROJECTION_CONTRACT_VERSION.into(),
         source: source.into(),
         source_kind: FacetSourceKind::Criterion,
@@ -552,7 +549,7 @@ mod tests {
 
     fn facet_fixture() -> (SpecWorkspace, SpecIndex) {
         let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/acceptance/facet-oriented-v2");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/acceptance/facet-oriented-v3");
         let workspace = SpecWorkspace::load(&root).expect("facet fixture workspace");
         let index = workspace.index().expect("facet fixture index");
         (workspace, index)
@@ -571,7 +568,6 @@ mod tests {
         let (workspace, index) = facet_fixture();
         let report = build_facet_projection(&workspace, &index, "FEAT-FACET-001")
             .expect("feature projection");
-        assert_eq!(report.schema_version, "mitase/cli/v2");
         assert_eq!(report.contract_version, FACET_PROJECTION_CONTRACT_VERSION);
         assert_eq!(report.source_kind, FacetSourceKind::Feature);
         assert_eq!(report.feature_status, ItemStatus::Implemented);
@@ -605,7 +601,7 @@ mod tests {
         let (workspace, index) = facet_fixture();
         let report = build_facet_projection(&workspace, &index, "FEAT-FACET-001")
             .expect("feature projection");
-        assert_eq!(report.bindings.len(), 7);
+        assert_eq!(report.bindings.len(), 5);
         let entry = creation(&report);
         let weird = entry
             .facets
@@ -615,7 +611,7 @@ mod tests {
         assert_eq!(
             weird.implementation_targets,
             vec![
-                "FEAT-FACET-001#binding.weird/target.batch-tool"
+                "FEAT-FACET-001#binding.facet-weird-project-specific-name/target.batch-tool"
                     .parse()
                     .unwrap()
             ]
@@ -626,21 +622,29 @@ mod tests {
             .flat_map(|entry| entry.facets.iter())
             .flat_map(|row| row.implementation_targets.iter().cloned())
             .collect();
+        let router = report
+            .non_semantic_targets
+            .iter()
+            .find(|target| {
+                target
+                    .path
+                    .to_string_lossy()
+                    .ends_with("facet-ops/src/lib.rs")
+            })
+            .expect("unlinked route target remains visible");
         assert!(
-            !semantic.contains(&"FEAT-FACET-001#binding.ops/target.router".parse().unwrap()),
-            "operation targets must not join the semantic matrix"
+            !semantic.contains(&router.id),
+            "unlinked targets must not join the semantic matrix"
         );
         let legacy = report
             .non_semantic_targets
             .iter()
-            .find(|target| {
-                target.id.to_string() == "FEAT-FACET-001#binding.legacy/target.legacy-entry"
-            })
+            .find(|target| !target.exposes.is_empty())
             .expect("exposes-only target stays visible");
         assert_eq!(
             legacy.exposes,
             vec![
-                "FEAT-FACET-001#binding.core/target.create-entry"
+                "FEAT-FACET-001#binding.facet-core/target.create-entry"
                     .parse()
                     .unwrap()
             ]
@@ -679,7 +683,7 @@ mod tests {
             assert!(
                 row.binding
                     .to_string()
-                    .starts_with("FEAT-FACET-001#binding.")
+                    .starts_with("FEAT-FACET-001#binding.facet-")
             );
         }
     }
@@ -717,6 +721,6 @@ mod tests {
         assert!(first.contains("Missing facets are not validation failures."));
         assert!(first.contains("weird-project-specific-name"));
         assert!(first.contains("## Non-semantic targets"));
-        assert!(first.contains("exposes FEAT-FACET-001#binding.core/target.create-entry"));
+        assert!(first.contains("exposes FEAT-FACET-001#binding.facet-core/target.create-entry"));
     }
 }

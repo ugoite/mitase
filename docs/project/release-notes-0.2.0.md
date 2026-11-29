@@ -23,7 +23,7 @@ read-only verification surfaces remain the product authority.
 
 ## Upgrade guidance
 
-Review the [migration guide](../workflows/repository/migration.md) and convert
+Review the [v0.2.5 migration guide](https://github.com/ugoite/mitase/blob/v0.2.5/docs/workflows/repository/migration.md) and convert
 v1 documents explicitly before adopting the v0.2.0 source line. The migration
 is a source-authoring conversion, not a compatibility alias or an automatic
 workspace rewrite.

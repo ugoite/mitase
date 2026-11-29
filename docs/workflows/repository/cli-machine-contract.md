@@ -1,121 +1,56 @@
 # CLI machine contract
 
-This is the v0.3 machine-readable contract for the normal specification
-commands. It fixes the current behavior for integrations and CI; it does not
-add a compatibility parser or a second semantic implementation.
-
-## JSON success shapes
-
-Pass `--format json` to `check`, `validate workspace`, `validate change`,
-`query`, `show`, `list`, or `readiness report`. A successful command writes
-exactly one JSON value to stdout and does not write diagnostics to stderr.
-
-Every JSON result includes `schema_version: "mitase/cli/v2"`. The version is
-part of the top-level object; the command-specific fields below remain at that
-same level so consumers can select the contract before reading a payload.
-
-| Command | Top-level JSON shape |
-| --- | --- |
-| `check`, `validate ...` | `{ schema_version, diagnostics, readiness? }` |
-| `query` | `{ schema_version, source, relations }` |
-| `show` | `{ schema_version, id, kind, title, summary, description, status, source, anchors, criteria, authored_relations, derived_relations, bindings, verification_claims }` |
-| `list` | `{ schema_version, items, unverified_criteria }` |
-| `readiness report` | `{ schema_version, target, inventory, verification }` |
-| `report facets` | `{ schema_version, contract_version, source, source_kind, feature_status, bindings, criteria, non_semantic_targets }` |
-
-`mitase report pr --base <commit> --head <commit>` accepts two commits already
-present in the same repository and defaults to JSON. Its JSON object includes
-the normal `schema_version: "mitase/cli/v2"` envelope field and the independent
-`contract_version: "mitase/pr-context-report/v3"`. The command reads archived
-commit snapshots, does not fetch missing commits, and ignores uncommitted
-working-tree changes. It reports declared verification state and exact target
-references; it does not include test commands or execution results.
-
-The read models use the canonical specification identifiers and exact relation
-references. Their arrays are deterministic for the same workspace and command
-arguments.
-
-## Facet projection report (v3 contract)
-
-`mitase report facets <source> <workspace> --format json|markdown` is a
-read-only projection over the unchanged graph.
-
-Accepted sources are limited to a `Feature` ID (`FEAT-*`) or a `Requirement`
-criterion anchor (`REQ-*#criterion.*`). Any other source is a top-level error
-(exit `2`) with no JSON error envelope, matching the existing CLI policy.
-
-JSON keeps the normal `schema_version: "mitase/cli/v2"` envelope and adds the
-independent `contract_version: "mitase/facet-projection-report/v3"`. The
-payload groups current `role: implementation` exact targets with direct
-`satisfies` claims by criterion and opaque facet, and reports each criterion's
-shared proof-owner assessment as `declared` or `unverified`. It lists every
-other current target under `non_semantic_targets` without calling it a gap.
-Facet names are passed through untouched. Missing facets are never validation
-failures. `declared_verification` describes one exact native test identity and
-never means a test ran or passed. `show`, `query`, `list`,
-PR context, and facet reports use the `mitase/cli/v2` envelope and omit runner
-commands.
-
-## Compact output
-
-Pass `--format compact` when a stable one-line-per-record stream is preferred
-for CI logs or annotations. Validation records use the form
-`path:line:column: severity[rule]: message` followed by relation and next-read
-metadata when available. The first line is a one-line outcome summary. Compact
-output never emits ANSI control sequences, regardless of terminal state.
-
-## Diagnostic JSON
-
-Every item in a `diagnostics` array is the shared `mitase-diagnostics` value:
+Mitase's only machine-readable CLI contract is `mitase/cli/v2`. Every JSON
+operation emits the same top-level envelope:
 
 ```json
 {
-  "code": "MITASE-TARGET-002",
-  "phase": "targets",
-  "severity": "error",
-  "reason": "target resolution is ambiguous",
-  "primary": {
-    "path": "spec/feature.yaml",
-    "line": 12,
-    "column": 5,
-    "end_line": 12,
-    "end_column": 19,
-    "label": null
-  },
-  "related_spans": [],
-  "subject": null,
-  "reference": null,
-  "candidates": [],
-  "evidence": [],
-  "suggested_action": null,
-  "fix": null
+  "schema_version": "mitase/cli/v2",
+  "operation": "report graph",
+  "status": "complete",
+  "data": {},
+  "diagnostics": []
 }
 ```
 
-`primary` and the other optional structured fields remain present in the
-serialized contract with `null` or empty-array values where the model defines
-defaults. `fix` is descriptive only; Mitase never applies it.
+`operation` names the invoked command. `status` describes assessment
+completeness (`complete`, `partial`, or `unavailable`); it is independent of
+validation outcome and exit code. Validation failures remain in the shared
+`diagnostics` array and use exit code 1. Operational failures use exit code 2.
+Non-JSON text and YAML output keep their human-oriented forms.
 
-## Exit codes
+## Operation data
 
-| Code | Meaning | Machine-readable output |
-| --- | --- | --- |
-| `0` | The command completed and its result is valid or successfully inspected. | Result on stdout. |
-| `1` | The workspace loaded, but validation/readiness failed, or loading produced a structured frontend diagnostic. | `ValidationResult` on stdout for JSON; text diagnostics follow the command's text rendering. |
-| `2` | A top-level error occurred: invalid arguments, an unreadable workspace, an unknown query/show source, or another command failure. | No JSON error envelope; `error: ...` is written to stderr. |
+| Operation | `data` |
+| --- | --- |
+| `check`, `validate workspace`, `validate change` | Diagnostics are at the envelope level; all current obligations are evaluated. |
+| `config effective` | Effective configuration and convention provenance. |
+| `init` | Bounded initialization plan/result. |
+| `normalize` | Derived schema-less semantic graph and authoring provenance. |
+| `query`, `show`, `list` | Deterministic read models over the resolved graph. |
+| `report graph` | The canonical exchange projection described below. |
+| `report pr` | Git change paths, semantic impact, and base/head evidence. |
+| `report facets` | Optional human-authored facet projection. |
 
-Integrations must use the exit code rather than infer failure from diagnostic
-severity alone. Informational and warning diagnostics can be present in a
-successful `ValidationResult`.
+`report graph` is the one shared exchange projection for editors, docs, and
+coverage tooling. Its data includes the snapshot ID, active inventory profile
+assessment status and inventory completeness, canonical specification items and relations, exact
+inventory identities with repository-relative paths and UTF-8 byte spans, and
+the proof obligations and exact owner assessments. `artifacts[].adapter` is
+the resolved provider identity. Inventory can be complete while assessment is
+partial when an ownership scope exceeds its expansion limit. Proof assessment
+statuses distinguish eligible, invalid, catalog-only, and unknown conditional
+evidence; reasons describe static resolution and never mean a test ran or
+passed. Consumer tools join this projection with their own execution or
+coverage data and do not parse authoring YAML.
 
-## stdout and stderr
+Proof ownership is part of `report graph`; there is no independent
+`report proofs` output with a second evaluation. `report pr` identifies
+`semantic_base.status: unavailable` and a reason when a known legacy base
+cannot be loaded. It still reports the Git changes and head-side facts, and
+does not claim semantic additions, removals, or ownership transfers from that
+base. Unknown or malformed current schemas remain errors rather than being
+reclassified as legacy.
 
-- JSON results and structured diagnostics belong to stdout.
-- Human-readable validation output belongs to stdout when validation runs and
-  produces a result.
-- Top-level errors belong to stderr and leave stdout empty.
-- The CLI does not execute tests or repository tools, modify files, or emit a machine-readable
-  error envelope for exit code `2`.
-
-This contract defines the current v0.3 machine-readable source, output, and
-exit-code responsibilities.
+The read models use canonical specification identifiers and exact relation
+references. Arrays are deterministic for the same snapshot and arguments.

@@ -13,7 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Keep this table aligned with the production-crate responsibility table in
-# docs/understand/model/v1-architecture.md. These are architectural edges,
+# docs/understand/model/architecture.md. These are architectural edges,
 # not a list of incidental imports from individual source files.
 ALLOWED_INTERNAL_DEPENDENCIES = {
     "mitase": {
@@ -21,7 +21,6 @@ ALLOWED_INTERNAL_DEPENDENCIES = {
         "mitase-code-intel",
         "mitase-diagnostics",
         "mitase-inventory",
-        "mitase-migration",
         "mitase-project-model",
         "mitase-spec-model",
         "mitase-validation",
@@ -29,7 +28,6 @@ ALLOWED_INTERNAL_DEPENDENCIES = {
     },
     "mitase-code-intel": {"mitase-spec-model"},
     "mitase-authoring": {"mitase-spec-model"},
-    "mitase-migration": {"mitase-authoring", "mitase-spec-model"},
     "mitase-diagnostics": {"mitase-spec-model"},
     "mitase-inventory": {"mitase-project-model", "mitase-spec-model"},
     "mitase-project-model": {"mitase-spec-model"},
@@ -76,22 +74,11 @@ def relative(path: str | Path) -> str:
     return Path(path).resolve().relative_to(REPO_ROOT).as_posix()
 
 
-# The removed v1 canonical model must never re-enter normal Rust code.
-# Only the migration crate may name it; every other production surface and
-# test must use the semantic representation or the legacy-only migration AST.
+# A second canonical authoring model or a compatibility source parser must
+# never re-enter the active production path.
 LEGACY_FORBIDDEN_IDENTIFIERS = ("SPEC_SCHEMA", "SpecSourcePolicy", "SpecDocument")
 
-LEGACY_SCHEMA_LITERAL = "mitase/spec/v1"
-
-# Production files allowed to name the legacy schema, with the only permitted
-# line shapes. The workspace loader recognizes the legacy schema solely to
-# route MITASE-SOURCE-001 migration guidance; it never parses that shape.
-LEGACY_LITERAL_ALLOWLIST = {
-    "crates/mitase-workspace/src/lib.rs": (
-        "LEGACY_SOURCE_SCHEMA",
-        "legacy mitase/spec/v1 source is not accepted",
-    ),
-}
+RETIRED_AUTHORING_LITERAL = "mitase/authoring/v2"
 
 
 def production_lines(path: Path) -> list[str]:
@@ -118,8 +105,6 @@ def check_legacy_leakage(errors: list[str]) -> None:
         + rust_sources(REPO_ROOT / "crates")
         + rust_sources(REPO_ROOT / "tests")
     ):
-        if "mitase-migration" in source.parts:
-            continue
         relative_path = relative(source)
         if relative_path.startswith("tests/"):
             lines = source.read_text(encoding="utf-8").splitlines()
@@ -134,12 +119,10 @@ def check_legacy_leakage(errors: list[str]) -> None:
                 errors.append(
                     f"{relative_path}:{number} reintroduces the removed canonical model"
                 )
-            if LEGACY_SCHEMA_LITERAL in line:
-                allowed = LEGACY_LITERAL_ALLOWLIST.get(relative_path, ())
-                if not any(shape in line for shape in allowed):
-                    errors.append(
-                        f"{relative_path}:{number} names the legacy schema outside the allowlist"
-                    )
+            if RETIRED_AUTHORING_LITERAL in line:
+                errors.append(
+                    f"{relative_path}:{number} names the retired authoring grammar in production"
+                )
 
 
 def check() -> None:

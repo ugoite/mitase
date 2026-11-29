@@ -1,0 +1,32 @@
+philosophies:
+  PHIL-GENERIC-001:
+    statement: Even the smallest example uses explicit implementation and verification bindings.
+    applies_to:
+    - code
+    - work
+policies:
+  POL-GENERIC-001:
+    statement: Even the smallest example uses explicit implementation and verification bindings.
+    level: must
+    governed_by:
+    - PHIL-GENERIC-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - scripts/bootstrap-generic.sh#marker=%23%21/usr/bin/env%20bash
+requirements:
+  REQ-GENERIC-001:
+    statement: Bootstrap guidance stays connected to one implementation script and one review artifact.
+    governed_by:
+    - POL-GENERIC-001#rule.default
+    implements: spec:FEAT-GENERIC-001#target.target-1
+features:
+  FEAT-GENERIC-001:
+    targets:
+      target-1: scripts/bootstrap-generic.sh#marker=%23%21/usr/bin/env%20bash
+    description: Keep the smallest starter workspace compatible with the semantic graph.
+    facets:
+      delivery:
+      - target-1

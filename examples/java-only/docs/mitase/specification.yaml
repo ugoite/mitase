@@ -1,0 +1,32 @@
+philosophies:
+  PHIL-JAVAONLY-001:
+    statement: Java example files must still have explicit implementation and verification bindings.
+    applies_to:
+    - code
+    - work
+policies:
+  POL-JAVAONLY-001:
+    statement: Java example files must still have explicit implementation and verification bindings.
+    level: must
+    governed_by:
+    - PHIL-JAVAONLY-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/main/java/example/app/OrderSummary.java#marker=public%20final%20class%20OrderSummary%20%7B
+requirements:
+  REQ-JAVAONLY-001:
+    statement: The Java sample keeps source and test ownership visible in review.
+    governed_by:
+    - POL-JAVAONLY-001#rule.default
+    implements: spec:FEAT-JAVAONLY-001#target.target-1
+features:
+  FEAT-JAVAONLY-001:
+    targets:
+      target-1: src/main/java/example/app/OrderSummary.java#marker=public%20final%20class%20OrderSummary%20%7B
+    description: Keep a Java-first example represented in the semantic graph with file-level ownership.
+    facets:
+      delivery:
+      - target-1

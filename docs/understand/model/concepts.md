@@ -10,11 +10,12 @@ Core ideas:
 - Criteria make each Requirement independently verifiable.
 - Features are implementation responsibilities, not execution jobs.
 - Bindings connect Features to exact Artifact targets.
-- Verification Claims connect Criteria to the evidence that proves them.
+- Proof obligations are derived from current Criteria and have one exact
+  verification owner.
 - Reverse relationships are derived by `SpecIndex` rather than persisted twice.
 
 See the [domain glossary](./domain-glossary.md) for the complete vocabulary and
-the [architecture](./v1-architecture.md) for validation and dependency rules.
+the [architecture](./architecture.md) for resolution and validation rules.
 
 ## Philosophy
 
@@ -30,8 +31,9 @@ The observable behavior or contract that must be satisfied.
 
 ## Criterion
 
-One concrete acceptance condition used to determine whether a Requirement is
-satisfied.
+One independently refutable guarantee. A single-statement Requirement gets
+one default Criterion automatically; authors split multiple guarantees
+explicitly.
 
 ## Features
 

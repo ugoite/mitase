@@ -248,6 +248,13 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
+    fn source_line(source: &str, marker: &str) -> u64 {
+        source
+            .lines()
+            .position(|line| line.contains(marker))
+            .unwrap_or_else(|| panic!("source marker {marker:?} is present")) as u64
+    }
+
     fn message_bytes(value: serde_json::Value) -> Vec<u8> {
         let json = serde_json::to_string(&value).expect("serialize message");
         format!("Content-Length: {}\r\n\r\n{}", json.len(), json).into_bytes()
@@ -397,7 +404,7 @@ mod tests {
     fn handle_request_serializes_hover_results() {
         let tempdir = tempdir().expect("tempdir");
         let hover_file = tempdir.path().join("hover.txt");
-        fs::write(&hover_file, "REQ-CAPABILITY-001\n").expect("hover file");
+        fs::write(&hover_file, "REQ-LSP-001\n").expect("hover file");
 
         let mut server = LspServer::new();
         server
@@ -433,9 +440,9 @@ mod tests {
     #[test]
     fn handle_request_serializes_definition_results() {
         let workspace = fixture_path("valid-web-app");
-        let source_path = workspace.join("docs/mitase/requirements/capability-contracts.yaml");
+        let source_path = workspace.join("docs/mitase/specification.yaml");
         let source = fs::read_to_string(&source_path).expect("read requirement");
-        let reference = "FEAT-LSP-001#binding.implementation/target.lsp-server";
+        let reference = "spec:FEAT-LSP-001#target.lsp-server";
         let (line, text) = source
             .lines()
             .enumerate()
@@ -473,12 +480,13 @@ mod tests {
             result["uri"],
             format!(
                 "file://{}",
-                workspace
-                    .join("docs/mitase/features/capabilities/surfaces.yaml")
-                    .display()
+                workspace.join("docs/mitase/specification.yaml").display()
             )
         );
-        assert_eq!(result["range"]["start"]["line"], 74);
+        assert_eq!(
+            result["range"]["start"]["line"],
+            source_line(&source, "lsp-server:")
+        );
     }
 
     #[test]
@@ -544,7 +552,7 @@ mod tests {
     #[test]
     fn handle_edit_notifications_refresh_diagnostics() {
         let workspace = fixture_path("valid-web-app");
-        let source_path = workspace.join("docs/mitase/requirements/capability-contracts.yaml");
+        let source_path = workspace.join("docs/mitase/specification.yaml");
         let source = fs::read_to_string(&source_path).expect("read source");
         let source_uri = format!("file://{}", source_path.display());
         let mut server = LspServer::new();

@@ -96,8 +96,8 @@ The server does not yet provide completion, document symbols, or workspace
 symbols. Go-to-definition is intentionally limited to exact references already
 represented by the shared canonical workspace index:
 
-- `REQ-CAPABILITY-001`
-- `REQ-CAPABILITY-001#criterion.lsp-navigation`
+- `REQ-LSP-001`
+- `REQ-LSP-001#criterion.lsp-navigation`
 - `FEAT-LSP-001#binding.implementation/target.lsp-server`
 
 The result points to the owning specification source declaration. A reference

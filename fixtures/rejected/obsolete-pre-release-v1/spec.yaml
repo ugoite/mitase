@@ -5,7 +5,7 @@ category: Obsolete pre-release fixture
 requirements:
   - id: REQ-OBSOLETE-001
     title: Obsolete shape
-    description: This fixture must be rejected rather than migrated.
+    description: This fixture must be rejected as unsupported input.
     priority: high
     status: implemented
     criteria: []

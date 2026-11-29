@@ -1,6 +1,6 @@
 # TypeScript example
 
-This example is maintained against the active `mitase` v1 model.
+This example uses sparse authoring v3 and the current Mitase compiler.
 
 It demonstrates one requirement and one feature connected through explicit bindings.
 
@@ -14,4 +14,4 @@ Primary implementation targets:
 Primary native test proof owner:
 - `src/app.test.ts::typescriptRequirementTest`
 
-The example is written for the active v1 CLI and spec model.
+The example uses authoring v3 and the current CLI projections.

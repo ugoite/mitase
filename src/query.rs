@@ -6,7 +6,7 @@ use mitase_spec_model::{
     LocalAnchorKind, SemanticDocument, SpecAnchor, SpecId, TargetClaim,
 };
 use mitase_validation::{
-    ProofAssessment, VerificationAssessment, VerificationAssessmentReason,
+    ProofAssessment, ProofReport, VerificationAssessment, VerificationAssessmentReason,
     VerificationAssessmentStatus,
 };
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
@@ -92,6 +92,20 @@ pub struct ShowResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct GraphResult {
+    pub snapshot_id: String,
+    pub inventory_profile: String,
+    pub assessment_status: String,
+    pub inventory_completeness: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory_error: Option<String>,
+    pub items: Vec<ShowResult>,
+    pub artifacts: Vec<mitase_inventory::ArtifactUnit>,
+    pub proofs: ProofReport,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CriterionView {
     pub id: SpecAnchor,
     pub kind: mitase_spec_model::CriterionKind,
@@ -151,36 +165,20 @@ pub struct TargetView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ClaimView {
-    Satisfies {
-        criterion: SpecAnchor,
-    },
-    Verifies {
-        criterion: SpecAnchor,
-        covers: Vec<BoundTargetRef>,
-    },
-    Documents {
-        anchor: SpecAnchor,
-    },
-    Enforces {
-        rule: SpecAnchor,
-    },
-    GeneratedFrom {
-        targets: Vec<BoundTargetRef>,
-    },
-    Exposes {
-        target: BoundTargetRef,
-    },
-    Evidences {
-        anchor: SpecAnchor,
-    },
+    Satisfies { criterion: SpecAnchor },
+    Verifies { proof: mitase_spec_model::ProofRef },
+    Documents { anchor: SpecAnchor },
+    Enforces { rule: SpecAnchor },
+    GeneratedFrom { targets: Vec<BoundTargetRef> },
+    Exposes { target: BoundTargetRef },
+    Evidences { anchor: SpecAnchor },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationView {
     pub verification: BoundTargetRef,
-    pub criterion: SpecAnchor,
-    pub covers: Vec<BoundTargetRef>,
+    pub proof: mitase_spec_model::ProofRef,
     pub assessment: VerificationAssessment,
 }
 
@@ -258,12 +256,54 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
         _ => bail!("specification {id} is ambiguous"),
     };
 
+    Ok(show_record(&proof_assessment, index, item))
+}
+
+/// Project every canonical specification item from one resolved workspace
+/// snapshot. Editor and machine clients consume this projection instead of
+/// parsing authoring documents or rebuilding relationships.
+pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) -> GraphResult {
+    let proof_assessment = ProofAssessment::evaluate(index);
+    let mut items = item_records(workspace, index)
+        .iter()
+        .map(|item| show_record(&proof_assessment, index, item))
+        .collect::<Vec<_>>();
+    items.sort_by(|left, right| left.id.cmp(&right.id));
+    GraphResult {
+        snapshot_id: snapshot_id.to_owned(),
+        inventory_profile: workspace.config.inventory.active_profile.clone(),
+        assessment_status: if index.assessment_is_partial() {
+            "partial".into()
+        } else {
+            "complete".into()
+        },
+        inventory_completeness: if index.inventory_error.is_some() {
+            "partial".into()
+        } else {
+            "complete".into()
+        },
+        inventory_error: index.inventory_error.clone(),
+        items,
+        artifacts: index.artifact_units.clone(),
+        proofs: mitase_validation::build_proof_report_from_assessment(
+            workspace,
+            index,
+            &proof_assessment,
+        ),
+    }
+}
+
+fn show_record(
+    proof_assessment: &ProofAssessment,
+    index: &SpecIndex,
+    item: &ItemRecord,
+) -> ShowResult {
     let anchors = index
         .item_anchors
         .get(&item.id)
         .cloned()
         .unwrap_or_default();
-    let criteria = criterion_views(&proof_assessment, index, item);
+    let criteria = criterion_views(proof_assessment, index, item);
     let mut authored_relations = Vec::new();
     let mut derived_relations = Vec::new();
     for anchor in &anchors {
@@ -278,9 +318,9 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
         .iter()
         .map(|(anchor, binding)| binding_view(index, anchor, binding))
         .collect();
-    let verification_claims = verification_claims_for(&proof_assessment, index, &item.id);
+    let verification_claims = verification_claims_for(proof_assessment, index, &item.id);
 
-    Ok(ShowResult {
+    ShowResult {
         id: item.id.clone(),
         kind: item.kind,
         title: item.title.clone(),
@@ -294,7 +334,7 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
         derived_relations,
         bindings,
         verification_claims,
-    })
+    }
 }
 
 /// Query explicit authored and derived relations for one canonical graph source.
@@ -609,8 +649,8 @@ pub fn render_show_text(result: &ShowResult) -> String {
                 .unwrap_or_default();
             let _ = writeln!(
                 output,
-                "  {} verifies {} [{}]{}",
-                claim.verification, claim.criterion, assessment, reason
+                "  {} owns {} [{}]{}",
+                claim.verification, claim.proof, assessment, reason
             );
         }
     }
@@ -674,7 +714,7 @@ fn verification_targets_for_trace(
         result
             .verification_claims
             .iter()
-            .filter(|claim| claim.criterion == criterion.id)
+            .filter(|claim| claim.proof.criterion == criterion.id)
             .map(|claim| claim.verification.clone()),
     );
     targets.sort();
@@ -690,7 +730,7 @@ fn verification_status_for(
     let mut claims = result
         .verification_claims
         .iter()
-        .filter(|claim| claim.criterion == *criterion && claim.verification == *target);
+        .filter(|claim| claim.proof.criterion == *criterion && claim.verification == *target);
     if claims
         .clone()
         .any(|claim| claim.assessment.status == VerificationAssessmentStatus::Valid)
@@ -701,6 +741,11 @@ fn verification_status_for(
         .any(|claim| claim.assessment.status == VerificationAssessmentStatus::Invalid)
     {
         "invalid"
+    } else if claims
+        .clone()
+        .any(|claim| claim.assessment.status == VerificationAssessmentStatus::Unknown)
+    {
+        "unknown"
     } else if claims
         .any(|claim| claim.assessment.status == VerificationAssessmentStatus::CatalogOnly)
     {
@@ -941,16 +986,8 @@ fn add_authored_relations(index: &SpecIndex, anchor: &SpecAnchor, output: &mut V
                         TargetClaim::Satisfies { criterion } => {
                             add_relation(output, "satisfies", &target_ref, [criterion.to_string()])
                         }
-                        TargetClaim::Verifies {
-                            criterion, covers, ..
-                        } => {
-                            add_relation(output, "verifies", &target_ref, [criterion.to_string()]);
-                            add_relation(
-                                output,
-                                "covers",
-                                &target_ref,
-                                covers.iter().map(ToString::to_string),
-                            );
+                        TargetClaim::Verifies { proof } => {
+                            add_relation(output, "verifies", &target_ref, [proof.to_string()]);
                         }
                         TargetClaim::Documents { anchor } => {
                             add_relation(output, "documents", &target_ref, [anchor.to_string()]);
@@ -1132,9 +1169,8 @@ fn claim_view(claim: &TargetClaim) -> ClaimView {
         TargetClaim::Satisfies { criterion } => ClaimView::Satisfies {
             criterion: criterion.clone(),
         },
-        TargetClaim::Verifies { criterion, covers } => ClaimView::Verifies {
-            criterion: criterion.clone(),
-            covers: covers.clone(),
+        TargetClaim::Verifies { proof } => ClaimView::Verifies {
+            proof: proof.clone(),
         },
         TargetClaim::Documents { anchor } => ClaimView::Documents {
             anchor: anchor.clone(),
@@ -1169,33 +1205,32 @@ fn verification_claims_for(
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies { criterion, covers } = claim else {
+                let TargetClaim::Verifies { proof } = claim else {
                     continue;
                 };
-                if criterion.item != *item && verification.binding.item != *item {
+                if proof.criterion.item != *item && verification.binding.item != *item {
                     continue;
                 }
-                if !seen.insert((criterion.clone(), verification.clone())) {
+                if !seen.insert((proof.clone(), verification.clone())) {
                     continue;
                 }
                 let Some(assessment) = proof_assessment
-                    .verification_claim(criterion, &verification)
+                    .verification_claim(proof, &verification)
                     .cloned()
                 else {
                     continue;
                 };
                 claims.push(VerificationView {
                     verification: verification.clone(),
-                    criterion: criterion.clone(),
-                    covers: covers.clone(),
+                    proof: proof.clone(),
                     assessment,
                 });
             }
         }
     }
     claims.sort_by(|left, right| {
-        left.criterion
-            .cmp(&right.criterion)
+        left.proof
+            .cmp(&right.proof)
             .then_with(|| left.verification.cmp(&right.verification))
     });
     claims
@@ -1290,6 +1325,10 @@ mod tests {
         let verification: BoundTargetRef = "FEAT-SEARCH-001#binding.verification/target.contract"
             .parse()
             .unwrap();
+        let proof = mitase_spec_model::ProofRef {
+            criterion: criterion.clone(),
+            id: mitase_spec_model::LocalId("default".into()),
+        };
         let result = ShowResult {
             id: SpecId::from("REQ-SEARCH-004"),
             kind: SpecKind::Requirement,
@@ -1312,13 +1351,11 @@ mod tests {
             bindings: Vec::new(),
             verification_claims: vec![VerificationView {
                 verification: verification.clone(),
-                criterion: criterion.clone(),
-                covers: vec![implementation],
+                proof: proof.clone(),
                 assessment: VerificationAssessment {
                     status: VerificationAssessmentStatus::Valid,
                     verification,
-                    criterion,
-                    covers: Vec::new(),
+                    proof,
                     reason: None,
                 },
             }],
@@ -1382,6 +1419,10 @@ mod tests {
         let verification: BoundTargetRef = "FEAT-SEARCH-001#binding.verification/target.contract"
             .parse()
             .unwrap();
+        let proof = mitase_spec_model::ProofRef {
+            criterion: criterion.clone(),
+            id: mitase_spec_model::LocalId("default".into()),
+        };
         let result = ShowResult {
             id: SpecId::from("REQ-SEARCH-004"),
             kind: SpecKind::Requirement,
@@ -1404,13 +1445,11 @@ mod tests {
             bindings: Vec::new(),
             verification_claims: vec![VerificationView {
                 verification: verification.clone(),
-                criterion: criterion.clone(),
-                covers: Vec::new(),
+                proof: proof.clone(),
                 assessment: VerificationAssessment {
                     status: VerificationAssessmentStatus::CatalogOnly,
                     verification,
-                    criterion,
-                    covers: Vec::new(),
+                    proof,
                     reason: Some(VerificationAssessmentReason::CatalogPlanned),
                 },
             }],

@@ -6,9 +6,11 @@ sidebar_position: 6
 
 # ADR 0005: Sparse authoring and proof ownership
 
-**Status:** proposed  
+**Status:** Accepted
 **Date:** 2026-11-29  
-**Amends:** ADR 0004 for the next pre-v1 source line. Its current v2-only rule remains in force through v0.2.5.
+**Amends:** ADR 0004 for the v0.3 authoring source line. Published v0.2.x
+tags retain their historical v2 behavior; current source uses the accepted v3
+contract.
 
 ## Context
 
@@ -30,7 +32,7 @@ ADR 0004 establishes authoring as the only source authority and forbids the deri
 
 ## Consequences
 
-The migration changes source syntax, configuration schema, diagnostic contracts, and CLI JSON contracts. Public Rust APIs may change. v0.2.x tags and artifacts remain immutable historical releases. A breaking cutover may retire obsolete parsers, migration crates, duplicate validators, compatibility outputs, and snapshots without aliases.
+The cutover changes source syntax, configuration schema, diagnostic contracts, and CLI JSON contracts. Public Rust APIs may change. v0.2.x tags and artifacts remain immutable historical releases. A breaking cutover may retire obsolete parsers, conversion crates, duplicate validators, compatibility outputs, and snapshots without aliases.
 
 Change validation needs an explicit rule for a v0.2 base during the first v0.3 transition. It must not silently treat an unreadable base as empty or claim old-to-new semantic ownership coverage. After the cutover commit, normal v0.3 base/head comparisons use the same loader and snapshot model.
 
@@ -38,4 +40,4 @@ Native test support is bounded by the identities and harness membership the inve
 
 ## Implementation contract
 
-The complete authoring, identity, lifecycle, proof, diagnostic, projection, migration, acceptance, and release requirements are specified in [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md). That document is the reviewable implementation contract for this ADR. A requirement that conflicts with the product boundary in the Re-Foundation freeze or ADRs 0002–0004 must be revised before its implementation PR is merged.
+The complete authoring, identity, lifecycle, proof, diagnostic, projection, cutover, acceptance, and release requirements are specified in [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md). That document is the reviewable implementation contract for this ADR. A requirement that conflicts with the product boundary in the Re-Foundation freeze or ADRs 0002–0004 must be revised before its implementation PR is merged.

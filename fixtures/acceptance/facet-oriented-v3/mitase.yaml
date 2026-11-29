@@ -1,0 +1,5 @@
+schema: mitase/config/v2
+workspace:
+  spec_roots: [spec]
+validation:
+  preset: strict

@@ -20,8 +20,7 @@ mitase validate workspace . --format json
 Each item in `diagnostics` contains these fields:
 
 - `code`: stable validation rule code.
-- `phase`: validation phase (`config`, `graph`, `targets`, `scope`, or
-  `readiness`).
+- `phase`: validation phase (`config`, `graph`, `targets`, or `scope`).
 - `severity`: `error`, `warning`, or `info`.
 - `reason`: the human-readable explanation.
 - `primary`: the primary repository span. `path`, `line`, `column`,
@@ -46,13 +45,23 @@ Authoring documents also have configurable per-file safety ceilings:
 - `MITASE-AUTHORING-005` reports a document whose nonblank source line count
   exceeds `validation.authoring.limits.max_nonblank_lines` (default `1000`).
   Blank lines are ignored; comments count.
-- `MITASE-AUTHORING-006` reports a document whose normalized top-level
-  Philosophy, Policy, Requirement, or Feature count exceeds
-  `validation.authoring.limits.max_top_level_items` (default `12`).
+The line ceiling is a fixed error in Standard and Strict presets, runs in the
+Graph phase, and includes `actual` and `configured-limit` evidence. Split a
+large document or raise the positive limit in `mitase.yaml`.
 
-Both are fixed errors in Standard and Strict presets, run in the Graph phase,
-and include `actual` and `configured-limit` evidence. Split the document or
-raise the corresponding positive limit in `mitase.yaml`.
+`MITASE-INVENTORY-001` is a fixed error when an enabled source inventory
+provider cannot complete discovery. Target and proof resolution diagnostics
+are withheld for that snapshot because an incomplete inventory cannot establish
+that a reference is absent; fix the reported source/provider failure and rerun
+validation.
+
+`MITASE-SCOPE-001` reports active production code with no applicable current
+Criterion. Empty repositories, support-only workspaces, and planned-only
+workspaces remain valid. `MITASE-SCOPE-002` reports an ownership scope whose
+expansion exceeds its configured limit; the affected assessment is partial,
+and the preset controls its severity. `MITASE-PROOF-005` reports proof
+evidence whose applicability is unknown, such as a conditionally reachable
+native test. Unknown evidence is not counted as an owner.
 
 ## Specification quality diagnostics
 

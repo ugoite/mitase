@@ -1,35 +1,43 @@
 #!/usr/bin/env python3
-"""Generate Docusaurus-friendly markdown pages from the configured spec root."""
+"""Generate specification reference pages from Mitase's canonical graph."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
-
-import yaml
+from typing import Any
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SPEC_ROOT = Path("docs/mitase")
 OUTPUT_ROOT = REPO_ROOT / "docs" / "reference" / "specification"
 
 CATEGORY_METADATA = {
     "foundations": {
         "label": "Foundations and rules",
         "position": 1,
-        "description": "The principles, policies, and requirements that make the repository's intent explicit.",
+        "description": "The philosophy, policies, and requirements that shape repository intent.",
     },
     "capabilities": {
         "label": "Capabilities",
         "position": 2,
-        "description": "The functional units that turn requirements into implemented repository behavior.",
+        "description": "The features that connect intent to repository artifacts.",
     },
     "contracts": {
-        "label": "Public contracts",
+        "label": "Contracts",
         "position": 3,
-        "description": "The public entrypoints and typed contracts exposed by the self-hosted system.",
+        "description": "The exact contracts and operations exposed by the semantic graph.",
     },
+}
+
+KIND_CATEGORIES = {
+    "philosophy": "foundations",
+    "policy": "foundations",
+    "requirement": "foundations",
+    "feature": "capabilities",
+    "contract": "contracts",
+    "operation": "contracts",
 }
 
 
@@ -37,15 +45,23 @@ def display_name(value: str) -> str:
     return value.replace("_", " ").replace("-", " ").title()
 
 
-def frontmatter(title: str, source_path: Path) -> list[str]:
-    source_display = display_source_path(source_path)
-    return [
-        "---",
-        f'title: "{title}"',
-        f'description: "Generated reference for {source_display}"',
-        "---",
-        "",
-    ]
+def load_graph() -> dict[str, Any]:
+    result = subprocess.run(
+        ["cargo", "run", "--locked", "--quiet", "--", "report", "graph", "."],
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"mitase report graph failed:\n{result.stderr}")
+    envelope = json.loads(result.stdout)
+    if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
+        raise SystemExit("mitase report graph did not emit the expected v2 envelope")
+    graph = envelope.get("data", {})
+    if not isinstance(graph.get("items"), list):
+        raise SystemExit("mitase report graph omitted its items")
+    return graph
 
 
 def format_scalar(value: object, indent: int) -> list[str]:
@@ -94,7 +110,8 @@ def render_value(value: object, indent: int = 0) -> list[str]:
                 nested_lines = render_value(item, indent + 1)
                 if nested_lines:
                     first, *rest = nested_lines
-                    lines[-1] = f"{prefix}- {first.strip()[2:]}" if first.strip().startswith("- ") else lines[-1]
+                    if first.strip().startswith("- "):
+                        lines[-1] = f"{prefix}- {first.strip()[2:]}"
                     lines.extend(rest)
             else:
                 lines.extend(format_scalar(item, indent))
@@ -103,116 +120,45 @@ def render_value(value: object, indent: int = 0) -> list[str]:
     return format_scalar(value, indent)
 
 
-def page_title(relative_path: Path, document: dict) -> str:
-    category = document.get("category")
-    if category:
-        return f"{category} / {display_name(relative_path.stem)}"
-    return display_name(relative_path.stem)
-
-
-def output_relative_path(relative_path: Path) -> Path:
-    """Map source taxonomy to the reader-facing reference taxonomy."""
-
-    parts = relative_path.parts
-    if parts[0] in {"philosophies", "policies", "requirements"}:
-        output_parts = ("foundations", *parts[1:])
-    elif parts[0] == "features" and len(parts) > 1:
-        section = {
-            "capabilities": "capabilities",
-            "public-entrypoints": "contracts",
-        }.get(parts[1])
-        output_parts = (section, *parts[2:]) if section else ("capabilities", *parts[1:])
-    else:
-        raise ValueError(f"unsupported specification path: {relative_path}")
-
-    return Path(*output_parts).with_suffix(".md")
-
-
-def resolve_spec_root() -> Path:
-    config_path = REPO_ROOT / "mitase.yaml"
-    default_root = REPO_ROOT / DEFAULT_SPEC_ROOT
-    if not config_path.is_file():
-        return default_root
-
-    document = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    if not isinstance(document, dict):
-        return default_root
-
-    workspace_config = document.get("workspace")
-    if isinstance(workspace_config, dict):
-        spec_roots = workspace_config.get("spec_roots")
-        if isinstance(spec_roots, list):
-            for raw_root in spec_roots:
-                if isinstance(raw_root, str) and raw_root.strip():
-                    candidate = Path(raw_root.strip())
-                    if candidate.is_absolute():
-                        return candidate
-                    return REPO_ROOT / candidate
-
-    spec_config = document.get("spec")
-    if not isinstance(spec_config, dict):
-        return default_root
-
-    raw_root = spec_config.get("root")
-    if not isinstance(raw_root, str) or not raw_root.strip():
-        return default_root
-
-    candidate = Path(raw_root.strip())
-    if candidate.is_absolute():
-        return candidate
-    return REPO_ROOT / candidate
-
-
-def relative_source_root(spec_root: Path) -> str:
-    try:
-        return spec_root.relative_to(REPO_ROOT).as_posix()
-    except ValueError:
-        return spec_root.as_posix()
-
-
-def display_source_path(source_path: Path) -> str:
-    try:
-        return source_path.relative_to(REPO_ROOT).as_posix()
-    except ValueError:
-        return source_path.as_posix()
-
-
-def write_markdown(source_path: Path, spec_root: Path) -> tuple[str, str]:
-    relative_path = source_path.relative_to(spec_root)
-    output_relative = output_relative_path(relative_path)
+def write_item(item: dict[str, Any], category: str) -> tuple[str, str]:
+    item_id = item["id"]
+    output_relative = Path(category, f"{item_id}.md")
     output_path = OUTPUT_ROOT / output_relative
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    raw = source_path.read_text(encoding="utf-8")
-    document = yaml.safe_load(raw) or {}
-    if not isinstance(document, dict):
-        document = {"content": document}
+    summary = item.get("summary") or item.get("description") or ""
+    source = item.get("source", "")
+    description = summary or f"{display_name(item['kind'])} from the canonical semantic graph."
+    lines = [
+        "---",
+        f'title: "{item_id}"',
+        f'description: "{description.replace(chr(34), chr(39))[:180]}"',
+        "---",
+        "",
+        f"# {item_id}",
+        "",
+        f"> {display_name(item['kind'])} · `{source}`",
+        "",
+    ]
+    if summary:
+        lines.extend([summary, ""])
 
-    title = page_title(relative_path, document)
-    source_display = display_source_path(source_path)
-    lines = frontmatter(title, source_path)
-    lines.extend(
-        [
-            f"> Generated from `{source_display}`.",
-            "",
-            "## Parsed content",
-            "",
-        ]
-    )
-
-    for key, value in document.items():
-        lines.append(f"### {display_name(key)}")
-        lines.append("")
+    projected = {
+        key: value
+        for key, value in item.items()
+        if key not in {"id", "kind", "title", "summary", "description", "source"}
+        and value not in (None, "", [], {})
+    }
+    for key, value in projected.items():
+        lines.extend([f"## {display_name(key)}", ""])
         lines.extend(render_value(value))
         lines.append("")
 
-    lines.extend(["## Source YAML", "", "```yaml", raw.rstrip(), "```", ""])
     output_path.write_text("\n".join(lines), encoding="utf-8")
+    return item_id, output_relative.with_suffix("").as_posix()
 
-    return title, output_relative.with_suffix("").as_posix()
 
-
-def write_category_metadata(category: str, metadata: dict) -> None:
+def write_category_metadata(category: str, metadata: dict[str, Any]) -> None:
     category_path = OUTPUT_ROOT / category
     category_path.mkdir(parents=True, exist_ok=True)
     category_path.joinpath("_category_.json").write_text(
@@ -231,7 +177,7 @@ def write_category_metadata(category: str, metadata: dict) -> None:
     )
 
 
-def write_category_index(category: str, entries: list[tuple[str, str]]) -> None:
+def write_category_index(category: str, items: list[dict[str, Any]]) -> None:
     metadata = CATEGORY_METADATA[category]
     lines = [
         "---",
@@ -244,55 +190,36 @@ def write_category_index(category: str, entries: list[tuple[str, str]]) -> None:
         "",
         metadata["description"],
         "",
-        "These pages are generated from the canonical YAML under `docs/mitase/`.",
-        "",
     ]
-    for title, doc_link in entries:
-        lines.append(f"- [{title}](./{Path(doc_link).name}.md)")
+    for item in items:
+        lines.append(f"- [{item['id']}](./{item['id']}.md)")
     lines.append("")
-    (OUTPUT_ROOT / category / "index.md").write_text("\n".join(lines), encoding="utf-8")
+    category_path = OUTPUT_ROOT / category
+    category_path.joinpath("index.md").write_text("\n".join(lines), encoding="utf-8")
+    write_category_metadata(category, metadata)
 
 
-def write_index(entries: list[tuple[str, str]], spec_root: Path) -> None:
-    index_path = OUTPUT_ROOT / "index.md"
-    source_root = relative_source_root(spec_root)
+def write_index(categories: dict[str, list[dict[str, Any]]], sources: list[str]) -> None:
     lines = [
         "---",
         'title: "Specification Reference"',
-        f'description: "Generated site pages for {source_root} YAML definitions."',
+        'description: "Generated pages from Mitase’s canonical semantic graph."',
         "---",
         "",
-        f"This section is generated from the YAML source under `{source_root}/`.",
+        "# Specification Reference",
+        "",
+        "These pages project `mitase report graph` output. The generator does not parse or restate authoring YAML.",
         "",
         "## Browse by purpose",
         "",
     ]
-
-    grouped: dict[str, list[tuple[str, str]]] = {category: [] for category in CATEGORY_METADATA}
-    for title, doc_link in entries:
-        grouped[Path(doc_link).parts[0]].append((title, doc_link))
-
-    active_categories = [
-        (category, metadata)
-        for category, metadata in CATEGORY_METADATA.items()
-        if grouped[category]
-    ]
-
-    for category, metadata in active_categories:
-        lines.append(f"- [{metadata['label']}]({category}/index.md) — {metadata['description']}")
-
-    lines.extend(["", "## Available documents", ""])
-    for category, _ in active_categories:
-        for title, doc_link in grouped[category]:
-            lines.append(f"- [{title}]({doc_link}.md)")
-
+    for category, items in categories.items():
+        if items:
+            lines.append(f"- [{CATEGORY_METADATA[category]['label']}]({category}/index.md)")
+    lines.extend(["", "## Canonical sources", ""])
+    lines.extend(f"- `{source}`" for source in sources)
     lines.append("")
-    index_path.write_text("\n".join(lines), encoding="utf-8")
-
-    for category, _ in active_categories:
-        category_entries = grouped[category]
-        write_category_metadata(category, CATEGORY_METADATA[category])
-        write_category_index(category, category_entries)
+    (OUTPUT_ROOT / "index.md").write_text("\n".join(lines), encoding="utf-8")
 
     (OUTPUT_ROOT / "_category_.json").write_text(
         json.dumps(
@@ -311,16 +238,33 @@ def write_index(entries: list[tuple[str, str]], spec_root: Path) -> None:
 
 
 def main() -> None:
-    spec_root = resolve_spec_root()
-    if not spec_root.is_dir():
-        raise SystemExit(f"configured spec root does not exist: {spec_root}")
+    graph = load_graph()
+    items = sorted(graph["items"], key=lambda item: (item["kind"], item["id"]))
+    categories: dict[str, list[dict[str, Any]]] = {
+        category: [] for category in CATEGORY_METADATA
+    }
+    source_paths: set[str] = set()
+
+    for item in items:
+        category = KIND_CATEGORIES.get(item.get("kind"))
+        if category is None:
+            raise SystemExit(f"no documentation category for graph kind {item.get('kind')!r}")
+        categories[category].append(item)
+        if item.get("source"):
+            source_paths.add(item["source"])
 
     if OUTPUT_ROOT.exists():
         shutil.rmtree(OUTPUT_ROOT)
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
-    entries = [write_markdown(path, spec_root) for path in sorted(spec_root.rglob("*.yaml"))]
-    write_index(entries, spec_root)
+    for category, category_items in categories.items():
+        if not category_items:
+            continue
+        for item in category_items:
+            write_item(item, category)
+        write_category_index(category, category_items)
+
+    write_index(categories, sorted(source_paths))
 
 
 if __name__ == "__main__":

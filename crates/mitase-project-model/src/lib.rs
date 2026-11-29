@@ -3,12 +3,32 @@ use mitase_spec_model::RepoPath;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
     ops::{Deref, DerefMut},
     path::Path,
 };
 
-pub const CONFIG_SCHEMA: &str = "mitase/config/v1";
+pub const CONFIG_SCHEMA: &str = "mitase/config/v2";
+const LEGACY_CONFIG_SCHEMAS: &[&str] = &["mitase/config/v1"];
+
+/// Identifies config versions that the v0.3 compiler intentionally rejects.
+/// This is only a discriminator for diagnostics and snapshot reporting; it
+/// does not parse, normalize, or migrate a legacy config.
+pub fn is_legacy_config_source(source: &str) -> bool {
+    let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(source) else {
+        return false;
+    };
+    let Some(mapping) = value.as_mapping() else {
+        return false;
+    };
+    let key = |name: &str| serde_yaml::Value::String(name.to_owned());
+    mapping
+        .get(key("schema"))
+        .and_then(serde_yaml::Value::as_str)
+        .is_some_and(|schema| LEGACY_CONFIG_SCHEMAS.contains(&schema))
+        || ["version", "spec", "validate"]
+            .iter()
+            .any(|field| mapping.contains_key(key(field)))
+}
 pub const DEFAULT_SPEC_ROOT: &str = "docs/mitase";
 pub const STANDARD_EXCLUDES: &[&str] = &[
     ".git/**",
@@ -87,9 +107,11 @@ pub struct ValidationConfigInput {
     #[serde(default)]
     pub preset: Option<ValidationPreset>,
     #[serde(default)]
+    pub rules: BTreeMap<String, ValidationSeverity>,
+    #[serde(default)]
     pub authoring: Option<AuthoringValidationConfigInput>,
     #[serde(default)]
-    pub readiness: Option<ReadinessConfigInput>,
+    pub limits: Option<ValidationLimitsInput>,
     #[serde(default)]
     pub changed: Option<ChangedConfigInput>,
 }
@@ -106,22 +128,11 @@ pub struct AuthoringValidationConfigInput {
 pub struct AuthoringLimitsInput {
     #[serde(default)]
     pub max_nonblank_lines: Option<usize>,
-    #[serde(default)]
-    pub max_top_level_items: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadinessConfigInput {
-    #[serde(default)]
-    pub target: Option<ReadinessLevel>,
-    #[serde(default)]
-    pub limits: Option<ReadinessLimitsInput>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessLimitsInput {
+pub struct ValidationLimitsInput {
     #[serde(default)]
     pub max_ownership_scope_units: Option<usize>,
 }
@@ -373,9 +384,24 @@ fn merge_provider_exceptions(
                         ));
                     };
                     for root in explicit_roots {
-                        if !existing_roots.contains(root) {
-                            existing_roots.push(root.clone());
+                        let Some(candidate) = root.as_str().map(Path::new) else {
+                            return Err(format!(
+                                "inventory provider {adapter}.roots entries must be paths"
+                            ));
+                        };
+                        if existing_roots.iter().any(|existing| {
+                            existing
+                                .as_str()
+                                .is_some_and(|path| candidate.starts_with(Path::new(path)))
+                        }) {
+                            continue;
                         }
+                        existing_roots.retain(|existing| {
+                            !existing
+                                .as_str()
+                                .is_some_and(|path| Path::new(path).starts_with(candidate))
+                        });
+                        existing_roots.push(root.clone());
                     }
                 } else {
                     existing_mapping.insert(key.clone(), value.clone());
@@ -396,20 +422,17 @@ fn resolve_validation(
         applied_conventions.push("validation.preset=standard".into());
         ValidationPreset::Standard
     });
-    let readiness_input = input.readiness.unwrap_or_default();
-    let readiness_target = readiness_input.target.unwrap_or_else(|| {
-        applied_conventions.push("validation.readiness.target=off".into());
-        ReadinessLevel::Off
-    });
-    let readiness_limits = readiness_input.limits.unwrap_or_default();
-    let max_ownership_scope_units =
-        readiness_limits
-            .max_ownership_scope_units
-            .unwrap_or_else(|| {
-                applied_conventions
-                    .push("validation.readiness.limits.max_ownership_scope_units=64".into());
-                64
-            });
+    let max_ownership_scope_units = input
+        .limits
+        .unwrap_or_default()
+        .max_ownership_scope_units
+        .unwrap_or_else(|| {
+            applied_conventions.push("validation.limits.max_ownership_scope_units=64".into());
+            64
+        });
+    if max_ownership_scope_units == 0 {
+        return Err("validation.limits.max_ownership_scope_units must be greater than 0".into());
+    }
     let changed_input = input.changed.unwrap_or_default();
     let require_owned_changes = changed_input.require_owned_changes.unwrap_or_else(|| {
         applied_conventions.push("validation.changed.require_owned_changes=false".into());
@@ -424,31 +447,17 @@ fn resolve_validation(
         applied_conventions.push("validation.authoring.limits.max_nonblank_lines=1000".into());
         1000
     });
-    let max_top_level_items = authoring_limits.max_top_level_items.unwrap_or_else(|| {
-        applied_conventions.push("validation.authoring.limits.max_top_level_items=12".into());
-        12
-    });
     if max_nonblank_lines == 0 {
         return Err("validation.authoring.limits.max_nonblank_lines must be greater than 0".into());
     }
-    if max_top_level_items == 0 {
-        return Err(
-            "validation.authoring.limits.max_top_level_items must be greater than 0".into(),
-        );
-    }
     Ok(ValidationConfig {
         preset,
+        rules: input.rules,
         authoring: AuthoringValidationConfig {
-            limits: AuthoringLimits {
-                max_nonblank_lines,
-                max_top_level_items,
-            },
+            limits: AuthoringLimits { max_nonblank_lines },
         },
-        readiness: ReadinessConfig {
-            target: readiness_target,
-            limits: ReadinessLimits {
-                max_ownership_scope_units,
-            },
+        limits: ValidationLimits {
+            max_ownership_scope_units,
         },
         changed: ChangedConfig {
             baseline: changed_input.baseline,
@@ -484,17 +493,25 @@ fn discover_inventory_providers(
             serde_yaml::Value::Mapping(Default::default()),
         );
     }
-    let markdown_roots = spec_roots
-        .iter()
-        .filter(|path| root.join(path.as_path()).is_dir())
-        .map(|path| serde_yaml::Value::String(path.to_string_lossy().into_owned()))
-        .collect::<Vec<_>>();
+    let markdown_roots = if root.join("docs").is_dir() {
+        vec![serde_yaml::Value::String("docs".into())]
+    } else {
+        spec_roots
+            .iter()
+            .filter(|path| root.join(path.as_path()).is_dir())
+            .map(|path| serde_yaml::Value::String(path.to_string_lossy().into_owned()))
+            .collect::<Vec<_>>()
+    };
     if !markdown_roots.is_empty() {
         providers.insert(
             "markdown".into(),
             mapping_value([("roots", serde_yaml::Value::Sequence(markdown_roots))]),
         );
     }
+    providers.insert(
+        "declared".into(),
+        serde_yaml::Value::Mapping(Default::default()),
+    );
     providers
 }
 
@@ -554,12 +571,23 @@ pub enum ValidationPreset {
     Standard,
     Strict,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValidationSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationConfig {
     pub preset: ValidationPreset,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, ValidationSeverity>,
     pub authoring: AuthoringValidationConfig,
-    pub readiness: ReadinessConfig,
+    pub limits: ValidationLimits,
     pub changed: ChangedConfig,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,37 +599,10 @@ pub struct AuthoringValidationConfig {
 #[serde(deny_unknown_fields)]
 pub struct AuthoringLimits {
     pub max_nonblank_lines: usize,
-    pub max_top_level_items: usize,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ReadinessLevel {
-    Off,
-    Traceable,
-    Seedable,
-    Verifiable,
-}
-
-impl fmt::Display for ReadinessLevel {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let label = match self {
-            Self::Off => "off",
-            Self::Traceable => "traceable",
-            Self::Seedable => "seedable",
-            Self::Verifiable => "verifiable",
-        };
-        formatter.write_str(label)
-    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadinessConfig {
-    pub target: ReadinessLevel,
-    pub limits: ReadinessLimits,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessLimits {
+pub struct ValidationLimits {
     pub max_ownership_scope_units: usize,
 }
 /// Additional specification items to include in review reports when any
@@ -645,9 +646,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_config_preserves_readiness_configuration() {
+    fn project_config_preserves_scope_limits_and_rejects_retired_readiness() {
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace: { spec_roots: [docs/mitase], excludes: [] }
 inventory:
   active_profile: default
@@ -655,20 +656,14 @@ inventory:
 validation:
   preset: strict
   authoring:
-    limits: { max_nonblank_lines: 1000, max_top_level_items: 12 }
-  readiness:
-    target: traceable
-    limits: { max_ownership_scope_units: 64 }
+    limits: { max_nonblank_lines: 1000 }
+  limits: { max_ownership_scope_units: 64 }
   changed: { require_owned_changes: true }
 "#;
         let config: ProjectConfig = serde_yaml::from_str(source).expect("project config");
         assert_eq!(
-            config.validation.readiness.target,
-            ReadinessLevel::Traceable
-        );
-        assert_eq!(
-            config.validation.readiness.limits,
-            ReadinessLimits {
+            config.validation.limits,
+            ValidationLimits {
                 max_ownership_scope_units: 64,
             }
         );
@@ -684,8 +679,8 @@ validation:
         )
         .expect("root effective project config");
         assert_eq!(
-            root_config.validation.readiness.limits,
-            ReadinessLimits {
+            root_config.validation.limits,
+            ValidationLimits {
                 max_ownership_scope_units: 64,
             }
         );
@@ -695,20 +690,12 @@ validation:
         let runner_config = format!("{source}verification: {{ runners: {{}} }}\n");
         assert!(serde_yaml::from_str::<ProjectConfig>(&runner_config).is_err());
         assert!(serde_yaml::from_str::<ProjectConfigInput>(&runner_config).is_err());
-        let scoped_readiness = source.replace(
-            "    target: traceable\n",
-            "    target: traceable\n    probes: { public_entrypoints: all }\n",
+        let retired_readiness = source.replace(
+            "  limits: { max_ownership_scope_units: 64 }",
+            "  readiness: { target: traceable }\n  limits: { max_ownership_scope_units: 64 }",
         );
-        assert!(serde_yaml::from_str::<ProjectConfig>(&scoped_readiness).is_err());
-        assert!(serde_yaml::from_str::<ProjectConfigInput>(&scoped_readiness).is_err());
-        for retired_level in ["work-ready", "closed-loop"] {
-            let retired_source =
-                source.replace("target: traceable", &format!("target: {retired_level}"));
-            assert!(
-                serde_yaml::from_str::<ProjectConfig>(&retired_source).is_err(),
-                "retired readiness level must not remain a compatibility alias: {retired_level}"
-            );
-        }
+        assert!(serde_yaml::from_str::<ProjectConfig>(&retired_readiness).is_err());
+        assert!(serde_yaml::from_str::<ProjectConfigInput>(&retired_readiness).is_err());
         let agent_ready_source = source.replace("preset: strict", "preset: agent-ready");
         assert!(
             serde_yaml::from_str::<ProjectConfig>(&agent_ready_source).is_err(),
@@ -719,7 +706,7 @@ validation:
     #[test]
     fn minimal_input_resolves_repository_conventions() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let effective = EffectiveProjectConfig::from_source(&root, "schema: mitase/config/v1\n")
+        let effective = EffectiveProjectConfig::from_source(&root, "schema: mitase/config/v2\n")
             .expect("minimal config");
         assert_eq!(
             effective.workspace.spec_roots,
@@ -730,22 +717,20 @@ validation:
             effective.validation.authoring.limits,
             AuthoringLimits {
                 max_nonblank_lines: 1000,
-                max_top_level_items: 12,
             }
         );
-        assert_eq!(effective.validation.readiness.target, ReadinessLevel::Off);
+        assert_eq!(
+            effective.validation.limits,
+            ValidationLimits {
+                max_ownership_scope_units: 64,
+            }
+        );
         assert!(!effective.validation.changed.require_owned_changes);
         assert_eq!(effective.inventory.active_profile, "default");
         assert!(
             effective.inventory.profiles[0]
                 .providers
                 .contains_key("rust")
-        );
-        assert!(
-            effective
-                .applied_conventions
-                .iter()
-                .all(|convention| !convention.starts_with("verification.runners"))
         );
         assert!(
             effective
@@ -762,19 +747,14 @@ validation:
                 .applied_conventions
                 .contains(&"validation.authoring.limits.max_nonblank_lines=1000".to_string())
         );
-        assert!(
-            effective
-                .applied_conventions
-                .contains(&"validation.authoring.limits.max_top_level_items=12".to_string())
-        );
     }
 
     #[test]
     fn authoring_limits_accept_positive_overrides_and_reject_zero_or_unknown_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (lines, items) in [(500, 8), (1600, 20)] {
+        for lines in [500, 1600] {
             let source = format!(
-                "schema: mitase/config/v1\nvalidation:\n  authoring:\n    limits: {{ max_nonblank_lines: {lines}, max_top_level_items: {items} }}\n"
+                "schema: mitase/config/v2\nvalidation:\n  authoring:\n    limits: {{ max_nonblank_lines: {lines} }}\n"
             );
             let effective = EffectiveProjectConfig::from_source(&root, &source)
                 .expect("positive authoring limit overrides");
@@ -782,7 +762,6 @@ validation:
                 effective.validation.authoring.limits,
                 AuthoringLimits {
                     max_nonblank_lines: lines,
-                    max_top_level_items: items,
                 }
             );
             assert!(
@@ -792,20 +771,16 @@ validation:
                     .all(|convention| { !convention.starts_with("validation.authoring.limits.") })
             );
         }
-        for (field, value) in [("max_nonblank_lines", 0), ("max_top_level_items", 0)] {
-            let source = format!(
-                "schema: mitase/config/v1\nvalidation:\n  authoring:\n    limits: {{ {field}: {value} }}\n"
-            );
-            assert!(
-                EffectiveProjectConfig::from_source(&root, &source)
-                    .unwrap_err()
-                    .contains(&format!("{field} must be greater than 0"))
-            );
-        }
+        let source = "schema: mitase/config/v2\nvalidation:\n  authoring:\n    limits: { max_nonblank_lines: 0 }\n";
+        assert!(
+            EffectiveProjectConfig::from_source(&root, source)
+                .unwrap_err()
+                .contains("max_nonblank_lines must be greater than 0")
+        );
         assert!(
             EffectiveProjectConfig::from_source(
                 &root,
-                "schema: mitase/config/v1\nvalidation: { authoring: { unknown: true } }\n"
+                "schema: mitase/config/v2\nvalidation: { authoring: { unknown: true } }\n"
             )
             .is_err()
         );
@@ -815,7 +790,7 @@ validation:
     fn review_rules_are_optional_strict_and_validate_path_patterns() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 review:
   always:
     - id: frontend
@@ -828,7 +803,7 @@ review:
         assert!(
             EffectiveProjectConfig::from_source(
                 &root,
-                "schema: mitase/config/v1\nreview: { unknown: true }\n"
+                "schema: mitase/config/v2\nreview: { unknown: true }\n"
             )
             .is_err()
         );
@@ -844,11 +819,11 @@ review:
     fn discovery_merges_explicit_provider_exceptions() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   discovery: true
   providers:
-    markdown: { roots: [docs/understand] }
+    markdown: { roots: [docs/understand, examples] }
     declared: { roots: [README.md] }
 "#;
         let effective = EffectiveProjectConfig::from_source(&root, source)
@@ -859,7 +834,7 @@ inventory:
         assert!(providers.contains_key("markdown"));
         assert_eq!(
             providers["markdown"]["roots"],
-            serde_yaml::from_str::<serde_yaml::Value>("[docs/mitase, docs/understand]").unwrap()
+            serde_yaml::from_str::<serde_yaml::Value>("[docs, examples]").unwrap()
         );
         assert_eq!(
             providers["declared"]["roots"],
@@ -875,7 +850,7 @@ inventory:
     #[test]
     fn explicit_input_preserves_the_effective_canonical_config() {
         let source = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 workspace:
   spec_roots: [spec]
   excludes: [target/**]
@@ -887,10 +862,8 @@ inventory:
 validation:
   preset: strict
   authoring:
-    limits: { max_nonblank_lines: 800, max_top_level_items: 10 }
-  readiness:
-    target: traceable
-    limits: { max_ownership_scope_units: 12 }
+    limits: { max_nonblank_lines: 800 }
+  limits: { max_ownership_scope_units: 12 }
   changed: { require_owned_changes: true }
 "#;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -904,7 +877,7 @@ validation:
     fn input_rejects_ambiguous_profiles_and_unknown_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let ambiguous = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   profiles:
     - providers: { rust: {} }
@@ -918,12 +891,12 @@ inventory:
         assert!(
             EffectiveProjectConfig::from_source(
                 root.as_path(),
-                "schema: mitase/config/v1\nextra: true\n"
+                "schema: mitase/config/v2\nextra: true\n"
             )
             .is_err()
         );
         let duplicate_ids = r#"
-schema: mitase/config/v1
+schema: mitase/config/v2
 inventory:
   active_profile: default
   profiles:

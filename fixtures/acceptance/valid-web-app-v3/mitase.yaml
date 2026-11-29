@@ -1,0 +1,16 @@
+schema: mitase/config/v2
+workspace:
+  spec_roots: [spec]
+  excludes: []
+inventory:
+  active_profile: default
+  profiles: [{ id: default, providers: { rust: { mode: test, include_tests: true }, typescript: {}, openapi: { roots: [openapi.yaml] } } }]
+validation:
+  preset: strict
+  limits:
+    max_ownership_scope_units: 64
+  changed:
+    baseline:
+      strategy: merge-base
+      against: origin/main
+    require_owned_changes: true

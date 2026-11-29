@@ -1,0 +1,7 @@
+features:
+  FEAT-OPS-001:
+    description: Connect the current operations requirement to an exact Rust CLI artifact.
+    targets:
+      config: crates/ugoite-cli/src/config.rs#symbol=config_path
+    facets:
+      cli: [config]

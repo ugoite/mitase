@@ -7,4 +7,5 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_yaml.workspace = true
+sha2.workspace = true
 mitase-spec-model = { path = "../mitase-spec-model" }

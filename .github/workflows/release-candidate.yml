@@ -238,11 +238,8 @@ jobs:
         run: |
           archive="target/package-input/mitase-${{ needs.preflight.outputs.version }}-${{ matrix.target }}.tar.gz"
           case "${{ needs.preflight.outputs.version }}" in
-            v0.1.*)
-              fixture="fixtures/acceptance/ugoite-foundation-policy-v1"
-              ;;
-            v0.2.*)
-              fixture="fixtures/acceptance/ugoite-current-ops-v2"
+            v0.3.*)
+              fixture="fixtures/acceptance/ugoite-current-ops-v3"
               ;;
             *)
               echo "unsupported release line for package smoke: ${{ needs.preflight.outputs.version }}" >&2

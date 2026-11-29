@@ -18,11 +18,10 @@ pub enum Severity {
 #[serde(rename_all = "kebab-case")]
 pub enum ValidationPhase {
     Config,
+    #[default]
     Graph,
     Targets,
     Scope,
-    #[default]
-    Readiness,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,8 +254,6 @@ impl Error for DiagnosticError {}
 #[serde(deny_unknown_fields)]
 pub struct ValidationResult {
     pub diagnostics: Vec<Diagnostic>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub readiness: Option<serde_json::Value>,
 }
 impl ValidationResult {
     pub fn is_valid(&self) -> bool {

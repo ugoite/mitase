@@ -7,7 +7,7 @@ selector contract. The result has exactly one of four states:
 - `unresolved`: no active semantic unit matches;
 - `ambiguous`: more than one active semantic unit matches;
 - `unsupported`: the adapter and selector combination is not part of the
-  current v1 contract.
+  current adapter contract.
 
 Only `resolved` targets provide authoritative evidence. The other states are
 diagnostics and cannot become Binding ownership, verification coverage, or a
@@ -19,16 +19,20 @@ an exact Artifact identity.
 
 | Adapter | Supported exact selectors |
 | --- | --- |
-| Rust, TypeScript, JavaScript, Python, Go, Shell | `file`, `symbol` |
-| Markdown | `file`, `heading` |
-| OpenAPI | `file`, `operation` |
-| JSON, JSON Schema | `file`, `json-pointer` |
+| Rust, TypeScript, JavaScript | `file`, `symbol`, `test`, `marker` |
+| Python, Go, Shell | `file`, `symbol`, `marker` |
+| Markdown | `file`, `heading`, `marker` |
+| OpenAPI | `file`, `operation`, `marker` |
+| JSON, JSON Schema | `file`, `json-pointer`, `marker` |
+| YAML | `file`, `marker` |
 | HTML | `file`, `marker` |
-| Declared | `file` |
+| Declared | `file`, `marker` |
 
-The matrix is implemented by `mitase-workspace` and is the single compatibility
-contract used by indexing and validation. YAML remains an inventory format for
-discovery, but does not claim source-location-aware JSON Pointer resolution.
+The matrix is implemented by `mitase-workspace` and is the selector contract
+used by indexing and validation. Text markers resolve one exact literal
+occurrence in an active inventory file; HTML markers select `data-*`
+attributes. YAML remains an inventory format for discovery, but does not
+claim source-location-aware JSON Pointer resolution.
 
 ## Symbol identity grammar
 

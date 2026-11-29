@@ -1,0 +1,32 @@
+philosophies:
+  PHIL-PYTHONONLY-001:
+    statement: Python delivery uses explicit implementation and verification targets.
+    applies_to:
+    - code
+    - work
+policies:
+  POL-PYTHONONLY-001:
+    statement: Python delivery uses explicit implementation and verification targets.
+    level: must
+    governed_by:
+    - PHIL-PYTHONONLY-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - python/app.py#marker=def%20python_feature_impl%28%29%3A
+requirements:
+  REQ-PYTHONONLY-001:
+    statement: The Python sample keeps application and test ownership visible.
+    governed_by:
+    - POL-PYTHONONLY-001#rule.default
+    implements: spec:FEAT-PYTHONONLY-001#target.target-1
+features:
+  FEAT-PYTHONONLY-001:
+    targets:
+      target-1: python/app.py#marker=def%20python_feature_impl%28%29%3A
+    description: Keep a Python-first example aligned with the active semantic graph.
+    facets:
+      delivery:
+      - target-1

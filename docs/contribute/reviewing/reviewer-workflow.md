@@ -1,6 +1,6 @@
 # Reviewer workflow
 
-For the active v1 surface, review starts with validation and exact work scope.
+For the current specification compiler, review starts with validation and exact artifact relations.
 
 Suggested sequence:
 

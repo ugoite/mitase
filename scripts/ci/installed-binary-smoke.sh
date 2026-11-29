@@ -55,14 +55,14 @@ setup_workspace() {
   git -C "$workspace" update-ref refs/remotes/origin/main HEAD
 }
 
-assert_v1_rejected() {
+assert_authoring_v2_rejected() {
   local command_name="$1"
   local output_path="$2"
   local error_path="$3"
   shift 3
 
   if "$installed_binary" "$@" >"$output_path" 2>"$error_path"; then
-    echo "$command_name unexpectedly accepted a v1 source" >&2
+    echo "$command_name unexpectedly accepted authoring v2" >&2
     return 1
   fi
 
@@ -73,22 +73,17 @@ from pathlib import Path
 
 payload = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
 diagnostics = payload.get("diagnostics", [])
-matching = [item for item in diagnostics if item.get("code") == "MITASE-SOURCE-001"]
+matching = [item for item in diagnostics if item.get("code") == "MITASE-AUTHORING-001"]
 if len(matching) != 1:
-    raise SystemExit(
-        f"{os.environ['COMMAND_NAME']} did not report exactly one MITASE-SOURCE-001"
-    )
-diagnostic = matching[0]
-if not diagnostic.get("suggested_action") or "migrate" not in diagnostic["suggested_action"]:
-    raise SystemExit(f"{os.environ['COMMAND_NAME']} rejection has no migration action")
-if not diagnostic.get("primary", {}).get("path"):
+    raise SystemExit(f"{os.environ['COMMAND_NAME']} did not reject authoring v2 exactly once")
+if not matching[0].get("primary", {}).get("path"):
     raise SystemExit(f"{os.environ['COMMAND_NAME']} rejection has no source path")
 PY
 }
 
 main() {
   local install_root binary_name installed_binary expected_version actual_version workspace fixture
-  local v1_fixture v1_workspace validation_report
+  local v2_workspace validation_report
 
   trap cleanup EXIT
   cd "$repo_root"
@@ -100,12 +95,8 @@ main() {
   expected_version="$(resolve_package_version)"
   workspace="${temp_root}/workspace"
   case "$expected_version" in
-    0.1.*)
-      fixture="${repo_root}/fixtures/v1/valid-web-app"
-      ;;
-    0.2.*)
-      fixture="${repo_root}/fixtures/acceptance/ugoite-current-ops-v2"
-      v1_fixture="${repo_root}/fixtures/v1/valid-web-app"
+    0.3.*)
+      fixture="${repo_root}/fixtures/acceptance/ugoite-current-ops-v3"
       ;;
     *)
       echo "unsupported release line for installed-binary smoke: $expected_version" >&2
@@ -130,23 +121,21 @@ main() {
     exit 1
   fi
 
-  if [[ "$expected_version" == 0.2.* ]]; then
+  if [[ "$expected_version" == 0.3.* ]]; then
     "${installed_binary}" check "$workspace" >/dev/null
-    v1_workspace="${temp_root}/v1-workspace"
-    setup_workspace "$v1_fixture" "$v1_workspace"
-    assert_v1_rejected \
+    "${installed_binary}" report graph "$workspace" >/dev/null
+    v2_workspace="${temp_root}/v2-workspace"
+    setup_workspace "${repo_root}/fixtures/rejected/authoring-v2" "$v2_workspace"
+    assert_authoring_v2_rejected \
       check \
-      "${temp_root}/v1-check.json" \
-      "${temp_root}/v1-check.stderr" \
-      check "$v1_workspace" --format json
-    assert_v1_rejected \
+      "${temp_root}/v2-check.json" \
+      "${temp_root}/v2-check.stderr" \
+      check "$v2_workspace" --format json
+    assert_authoring_v2_rejected \
       validate \
-      "${temp_root}/v1-validate.json" \
-      "${temp_root}/v1-validate.stderr" \
-      validate workspace "$v1_workspace" --format json
-    "${installed_binary}" migrate "$v1_workspace/spec/feature.yaml" --stdout \
-      >"${temp_root}/migrated.yaml"
-    grep -F "schema: mitase/authoring/v2" "${temp_root}/migrated.yaml" >/dev/null
+      "${temp_root}/v2-validate.json" \
+      "${temp_root}/v2-validate.stderr" \
+      validate workspace "$v2_workspace" --format json
     "${installed_binary}" normalize "${repo_root}/fixtures/first-run-short/docs/mitase/requirement.yaml" --stdout --format json \
       >"${temp_root}/normalized.json"
     CONTRACT_PATH="${temp_root}/normalized.json" python3 - <<'PY'
@@ -155,14 +144,12 @@ import os
 from pathlib import Path
 
 payload = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
-if payload.get("contract_version") != "mitase/normalization-result/v1":
-    raise SystemExit("installed smoke normalize output lacks the contract version")
-if not isinstance(payload.get("semantic"), dict) or "kind" not in payload["semantic"]:
-    raise SystemExit("installed smoke normalize output has no semantic payload")
-if "schema" in payload["semantic"] or "target_schema" in payload.get("provenance", {}):
-    raise SystemExit("installed smoke normalize output retains the legacy schema")
-if "mitase/spec/v1" in Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"):
-    raise SystemExit("installed smoke normalize output contains the legacy schema")
+if payload.get("contract_version") != "mitase/normalization-result/v2":
+    raise SystemExit("installed smoke normalize output lacks the authoring v3 contract")
+if payload.get("provenance", {}).get("source_schema") != "mitase/authoring/v3":
+    raise SystemExit("installed smoke normalize output has unexpected source provenance")
+if not isinstance(payload.get("semantic"), list) or not payload["semantic"]:
+    raise SystemExit("installed smoke normalize output has no derived graph")
 PY
   fi
 }

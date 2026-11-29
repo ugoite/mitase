@@ -11,9 +11,9 @@ incidental branch or tag. A candidate records the exact source revision and
 the exact bytes selected for publication.
 
 The repository's public version authority is the `version` in the Cargo
-workspace package section of [Cargo.toml](../../Cargo.toml). The stable v0.2.0
-release is the first release on the v2-only source line; the earlier 0.1.x
-dogfood line remains historical. Public release tags use plain
+workspace package section of [Cargo.toml](../../Cargo.toml). The v0.3 release
+is the first release on the accepted sparse authoring v3 line; earlier release
+tags remain immutable history. Public release tags use plain
 `v<major>.<minor>.<patch>` SemVer only. Historical alpha and beta tags are not
 active channels. The candidate workflow reads the version from the exact
 source revision it checks out.
@@ -26,14 +26,14 @@ The candidate manifest uses the `mitase/release-candidate/v1` schema:
 {
   "artifacts": [
     {
-      "name": "mitase-v0.2.0-x86_64-unknown-linux-gnu.tar.gz",
+      "name": "mitase-v0.3.0-x86_64-unknown-linux-gnu.tar.gz",
       "sha256": "sha256:<64 lowercase hexadecimal characters>"
     }
   ],
   "candidate_id": "sha256:<64 lowercase hexadecimal characters>",
   "schema": "mitase/release-candidate/v1",
   "source_sha": "<40 lowercase hexadecimal Git commit characters>",
-  "version": "v0.2.0"
+  "version": "v0.3.0"
 }
 ```
 
@@ -68,10 +68,9 @@ bundle, verifies the manifest checksum, candidate identity, source revision,
 and every artifact byte, then publishes those same files to the GitHub release
 and package registry. It does not rebuild from `main` or from a tag.
 
-The release-line behavior and the v0.2 cutover acceptance are fixed in the
-[release train acceptance](./release-acceptance.md) contract. The candidate
-workflow runs that repository-only gate after the standard `mise run ci`
-quality gate.
+The v0.3 release acceptance is fixed in the [release train
+acceptance](./release-acceptance.md) contract. The candidate workflow runs
+that repository-only gate after the standard `mise run ci` quality gate.
 
 ## Standalone CLI package
 
@@ -88,11 +87,11 @@ mitase-v<version>-aarch64-apple-darwin.tar.gz
 An archive contains exactly one file, the executable `mitase`. The candidate
 workflow smoke-tests the exact packaged archive on a native runner by checking
 `mitase --version` and selecting the acceptance fixture for the release line.
-The v0.2.0 smoke path checks
-`fixtures/acceptance/ugoite-current-ops-v2`, rejects the v1 fixture with
-`MITASE-SOURCE-001`, and verifies the explicit read-only migration output. The
-published `SHA256SUMS` and `release-manifest.json` describe and verify those
-same archive bytes; downstream repositories may pin those immutable version
-and digest values without importing Mitase crates or source.
+The v0.3 smoke path checks
+`fixtures/acceptance/ugoite-current-ops-v3`, rejects authoring v2 with
+`MITASE-AUTHORING-001`, and verifies the canonical graph and proof reports.
+The published `SHA256SUMS` and `release-manifest.json` describe and verify
+those same archive bytes; downstream repositories may pin those immutable
+version and digest values without importing Mitase crates or source.
 The installer supports these four Unix targets only and reports unsupported
 operating systems before attempting a download.

@@ -1,0 +1,40 @@
+philosophies:
+  PHIL-AUTH-001:
+    description: Authentication failures reveal no credential details.
+    statement: Authentication failures must remain generic.
+    applies_to: [product]
+policies:
+  POL-AUTH-001:
+    description: Login failures use one public shape.
+    statement: Login failures expose one generic response.
+    governed_by: [PHIL-AUTH-001#principle.default]
+    applies_to: [implementation]
+    enforced_by: [api/login.rs#symbol=login]
+requirements:
+  REQ-AUTH-001:
+    description: Invalid credentials do not create a session.
+    kind: security
+    statement: Invalid credentials return a generic error and create no session.
+    governed_by: [POL-AUTH-001#rule.default]
+    implements:
+      - spec:FEAT-AUTH-001#target.submit
+      - spec:FEAT-AUTH-001#target.handler
+    verifies: tests/login.rs#test=invalid_credentials
+    contract: spec:FEAT-AUTH-001#contract.login-http
+features:
+  FEAT-AUTH-001:
+    description: Login spans UI and backend through HTTP.
+    targets:
+      submit: web/login.ts#symbol=submitLogin
+      handler: api/login.rs#symbol=login
+      operation: openapi.yaml#operation=POST%20/sessions
+    facets:
+      ui: [submit]
+      backend: [handler]
+    contracts:
+      login-http:
+        source: spec:FEAT-AUTH-001#target.operation
+        kind: http
+        participants:
+          provider: spec:FEAT-AUTH-001#target.handler
+          consumer: spec:FEAT-AUTH-001#target.submit

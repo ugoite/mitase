@@ -17,7 +17,7 @@ mitase check .
 `mitase init` creates the mechanical workspace files so the first thing you
 think about is your Requirement, not configuration:
 
-- `mitase.yaml` with one line: `schema: mitase/config/v1`. Repository
+- `mitase.yaml` with one line: `schema: mitase/config/v2`. Repository
   conventions resolve the standard spec root, excludes, inventory discovery,
   and validation defaults; run `mitase config effective .` to see exactly
   what was resolved.
@@ -25,19 +25,19 @@ think about is your Requirement, not configuration:
   clone.
 
 `init` never authors specification meaning or implementation files. No
-Requirement, Criterion, source file, or test is generated. The normal v1 CLI
-surface stays specification-only apart from this bootstrap step:
+Requirement, Criterion, source file, or test is generated. The CLI stays
+specification-only apart from this bootstrap step:
 
 - `init`
 - `validate`
 - `check`
-- `readiness report`
 - `config effective`
 - `normalize`
 - `query`
 - `show`
 - `list`
 - `report pr`
+- `report graph`
 - `report facets`
 
 Execution and delivery tooling is external to the Mitase CLI. See the

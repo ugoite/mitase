@@ -1,0 +1,43 @@
+requirements:
+  REQ-FACET-001:
+    description: One surface-independent capability reached through several opaque facets.
+    criteria:
+      creation:
+        statement: Creating an entry appends a new revision without replacing history.
+        implements:
+          - spec:FEAT-FACET-001#target.create-entry
+          - spec:FEAT-FACET-001#target.entry-api
+          - spec:FEAT-FACET-001#target.save
+          - spec:FEAT-FACET-001#target.batch-tool
+        verifies: crates/facet-tests/tests/test_facet.rs#test=test_all_facets_creation
+        contract: spec:FEAT-FACET-001#contract.facet-coherence
+      recovery:
+        statement: Deleting an entry keeps a recoverable record.
+        implements: spec:FEAT-FACET-001#target.delete-entry
+        verifies: crates/facet-tests/tests/test_facet.rs#test=test_core_recovery
+features:
+  FEAT-FACET-001:
+    description: Reach one capability through core, frontend, mcp, and project-specific facets.
+    targets:
+      create-entry: crates/facet-core/src/lib.rs#symbol=create_entry_core
+      delete-entry: crates/facet-core/src/lib.rs#symbol=delete_entry_core
+      entry-api: crates/facet-frontend/src/lib.rs#symbol=entry_api_frontend
+      save: crates/facet-mcp/src/lib.rs#symbol=save_entry_mcp
+      batch-tool: crates/facet-batch/src/lib.rs#symbol=batch_tool
+      router: crates/facet-ops/src/lib.rs#symbol=route_entry
+    facets:
+      core: [create-entry, delete-entry]
+      frontend: [entry-api, router]
+      mcp: [save]
+      weird-project-specific-name: [batch-tool]
+    exposes:
+      crates/facet-legacy/src/lib.rs#symbol=legacy_entry: create-entry
+    contracts:
+      facet-coherence:
+        kind: custom
+        source: spec/api-contract.md
+        participants:
+          core: spec:FEAT-FACET-001#target.create-entry
+          frontend: spec:FEAT-FACET-001#target.entry-api
+          mcp: spec:FEAT-FACET-001#target.save
+          batch: spec:FEAT-FACET-001#target.batch-tool

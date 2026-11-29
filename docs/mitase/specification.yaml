@@ -1,0 +1,483 @@
+philosophies:
+  PHIL-003:
+    description: Encode product behavior as durable, reusable rules that can be continuously re-verified.
+    principles:
+      durable-rules:
+        statement: Product behavior should be encoded as durable, reusable rules rather than manual one-off artifacts.
+          Specifications, implementation, and validation are coupled so behavior can be continuously re-verified.
+        applies_to:
+        - product
+        - specification
+        - implementation
+        - verification
+        documents:
+        - docs/understand/model/architecture.md#heading=Semantic%20graph
+      reusable-validation:
+        statement: Tie behavior changes to specs and tests in the same change set. Prefer reusable helpers, schemas,
+          and automation over manual procedural steps, and avoid introducing logic that cannot be continuously validated
+          in CI.
+        applies_to:
+        - implementation
+        - verification
+        documents:
+        - docs/understand/model/architecture.md#heading=Semantic%20graph
+  PHIL-005:
+    description: Mitase interprets and validates repository-owned meaning without owning repository workflow.
+    statement: Mitase may be authoritative about the meaning of repository-owned specifications, their exact
+      relationships, and whether declared repository evidence is structurally satisfied without becoming authoritative
+      over how work is planned, implemented, executed, tested, reviewed, retried, or delivered.
+    applies_to:
+    - specification
+    - interpretation
+    - indexing
+    - resolution
+    - validation
+    documents:
+    - docs/understand/model/architecture.md#heading=Product%20boundary
+  PHIL-006:
+    description: Treat declared relationships as authoritative only when their exact repository evidence resolves.
+    statement: A declared implementation or verification relationship becomes authoritative only after its exact
+      repository targets resolve; unresolved declarations are diagnostics, not evidence.
+    applies_to:
+    - specification
+    - resolution
+    - validation
+    documents:
+    - docs/understand/model/architecture.md#heading=Exact%20artifacts%20and%20proof%20ownership
+policies:
+  POL-AUTHORITY-001:
+    description: Mitase may report whether repository-owned declarations and evidence agree, but it does not become
+      the authority for repository work.
+    rules:
+      repository-meaning:
+        statement: The repository-owned specification is authoritative for declared meaning; Mitase interprets,
+          indexes, resolves, validates, and reports that meaning without owning repository work.
+        level: must
+        governed_by:
+        - PHIL-005#principle.default
+        applies_to:
+        - configuration
+        - documentation
+        - verification
+        enforced_by:
+        - crates/mitase-validation/src/lib.rs#symbol=validate
+      bootstrap-metadata:
+        statement: Mitase may create its own missing bootstrap metadata, but must not author normative repository
+          meaning or implementation evidence.
+        level: must
+        governed_by:
+        - PHIL-005#principle.default
+        applies_to:
+        - configuration
+        - documentation
+        enforced_by:
+        - src/init.rs#symbol=plan_init
+  POL-RESOLUTION-001:
+    description: Criteria, implementation relationships, and verification claims remain declarations until their
+      typed targets resolve in the current repository.
+    statement: A declared implementation or verification relationship becomes authoritative only after its exact
+      repository targets resolve; unresolved declarations are diagnostics, not evidence.
+    level: must
+    governed_by:
+    - PHIL-005#principle.default
+    - PHIL-006#principle.default
+    applies_to:
+    - implementation
+    - verification
+    enforced_by:
+        - crates/mitase-workspace/src/lib.rs#symbol=resolve_target_against_inventory
+  POL-EVIDENCE-001:
+    description: Implemented and verified status must remain explainable from the repository evidence that the configured
+      specification targets resolve to.
+    statement: Implemented or verified status is derived from resolvable repository evidence; a human declaration
+      that disagrees with that evidence is a diagnostic.
+    level: must
+    governed_by:
+    - PHIL-005#principle.default
+    - PHIL-006#principle.default
+    applies_to:
+    - implementation
+    - verification
+    enforced_by:
+    - crates/mitase-validation/src/lib.rs#symbol=validate
+  POL-RELATION-001:
+    description: Every current Criterion creates a proof obligation whose implementation and owner resolve from exact
+      repository references.
+    statement: Each current Criterion creates one default proof obligation; independent proof boundaries are
+      explicit, and every obligation has one exact eligible owner.
+    level: must
+    governed_by:
+    - PHIL-003#principle.durable-rules
+    - PHIL-005#principle.default
+    applies_to:
+    - implementation
+    - verification
+    enforced_by:
+    - crates/mitase-validation/src/lib.rs#symbol=validate_document_shapes
+  POL-GRAPH-001:
+    description: The specification has one canonical semantic graph; reverse relations are indexed from authored-forward
+      relationships rather than stored as competing authority.
+    statement: Persist forward specification relations once and derive reverse relations from one canonical
+      semantic graph.
+    level: must
+    governed_by:
+    - PHIL-003#principle.durable-rules
+    applies_to:
+    - configuration
+    - documentation
+    - implementation
+    - verification
+    enforced_by:
+    - crates/mitase-workspace/src/lib.rs#symbol=SpecIndex
+  POL-013:
+    statement: This policy requires product evolution to move through explicit specs and shared documentation
+      before implementation fragments into local decisions. It keeps iteration aligned with reusable rules so
+      behavior changes remain reviewable, explainable, and continuously validated.
+    level: must
+    governed_by:
+    - PHIL-003#principle.durable-rules
+    applies_to:
+    - configuration
+    - documentation
+    - implementation
+    documents:
+    - docs/understand/model/architecture.md#heading=Semantic%20graph
+  POL-009:
+    statement: This policy enforces pre-integration quality gates so regressions are caught before they become
+      shared product behavior. It operationalizes rule-based development and trusted constraints by making type
+      checks, lint rules, and regression suites mandatory for change integration.
+    level: must
+    governed_by:
+    - PHIL-003#principle.reusable-validation
+    applies_to:
+    - configuration
+    - verification
+    evidenced_by:
+    - .github/workflows/ci.yml
+requirements:
+  REQ-SPEC-MODEL-001:
+    criteria:
+      spec-model:
+        statement: Semantic specification documents serialize their typed domain graph without authoring schema metadata.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+        implements: spec:FEAT-SPEC-MODEL-001#target.spec-document
+        verifies: crates/mitase-spec-model/src/lib.rs#test=tests::semantic_documents_serialize_without_a_schema_field
+      target-lifecycle:
+        statement: Artifact target lifecycle defaults to present and supports explicit absence.
+        governed_by: [POL-GRAPH-001#rule.default]
+        implements: spec:FEAT-SPEC-MODEL-001#target.target-lifecycle
+        verifies: crates/mitase-spec-model/src/lib.rs#test=tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent
+      digest-format:
+        statement: Canonical digests use the sha256 prefix and lowercase hexadecimal representation.
+        governed_by: [POL-GRAPH-001#rule.default]
+        implements: spec:FEAT-SPEC-MODEL-001#target.digest-format
+        verifies: crates/mitase-spec-model/src/lib.rs#test=tests::sha256_digests_use_the_canonical_lowercase_representation
+  REQ-AUTHORING-001:
+    statement: Normative authoring values must contain meaningful statement text before entering the semantic graph.
+    governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+    implements: spec:FEAT-AUTHORING-001#target.authoring-normalize
+    verifies: crates/mitase-authoring/src/lib.rs#test=tests::normative_statements_must_contain_non_whitespace_text
+  REQ-PROJECT-CONFIG-001:
+    statement: Project configuration preserves explicit inventory, ownership limits, and severity settings while rejecting unknown fields.
+    governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+    implements: spec:FEAT-PROJECT-CONFIG-001#target.project-config
+    verifies: crates/mitase-project-model/src/lib.rs#test=tests::project_config_preserves_scope_limits_and_rejects_retired_readiness
+  REQ-INVENTORY-001:
+    criteria:
+      inventory-discovery:
+        statement: The active inventory profile discovers and unions configured providers with stable public and support exposure.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements: spec:FEAT-INVENTORY-001#target.inventory-registry
+        verifies: crates/mitase-inventory/src/lib.rs#test=tests::active_profile_unions_rust_and_javascript_providers
+      language-aware-inventory:
+        statement: Rust, JavaScript, TypeScript, OpenAPI, Markdown, JSON, YAML, and JSON Schema providers expose language-aware semantic identities from the active inventory profile.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements: spec:FEAT-INVENTORY-001#target.inventory-registry
+        verifies: crates/mitase-inventory/src/lib.rs#test=tests::language_aware_profile_discovers_each_supported_semantic_boundary
+      stable-identity:
+        statement: Semantic identity is independent of source line numbers and remains stable across line movement and formatting.
+        governed_by: [POL-GRAPH-001#rule.default]
+        implements: spec:FEAT-INVENTORY-001#target.semantic-diff
+        verifies: crates/mitase-inventory/src/lib.rs#test=tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames
+      semantic-diff:
+        statement: Semantic inventory comparison distinguishes public additions and removals, private helper modifications, reachability changes, renames, and deletions.
+        governed_by: [POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-INVENTORY-001#target.semantic-diff
+        verifies: crates/mitase-inventory/src/lib.rs#test=tests::semantic_diff_distinguishes_public_private_rename_and_deletion
+  REQ-RESOLUTION-001:
+    criteria:
+      exact-identity:
+        statement: An exact heading selector resolves one inventory identity and reports ambiguity when titles collide.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements: spec:FEAT-IDENTITY-001#target.target-resolver
+        verifies: crates/mitase-workspace/src/lib.rs#test=tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous
+      ownership-resolution:
+        statement: Current ownership excludes planned Features and resolves each active governed artifact to one exact owner.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.ownership-ref
+        verifies: crates/mitase-workspace/src/lib.rs#test=tests::planned_features_do_not_own_active_artifacts
+      ownership-conflicts:
+        statement: Distinct Features cannot claim canonical ownership of one active artifact through exact and scoped relations.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+        implements:
+        - spec:FEAT-OWNERSHIP-001#target.ownership-conflicts
+        - spec:FEAT-OWNERSHIP-001#target.ownership-conflict-diagnostic
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::cross_feature_ownership_conflicts_are_fixed_graph_errors
+      ownership-scope-limit:
+        statement: An ownership scope above its expansion limit contributes no partial owners and marks the assessment partial.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.scope-completeness
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe
+      zero-obligation-scope:
+        statement: Active production code without an applicable current Criterion is reported while empty and planned-only workspaces remain valid.
+        governed_by: [POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.scope-completeness
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid
+      conditional-proof:
+        statement: A conditionally reachable native test remains unknown evidence rather than an invalid or eligible proof owner.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference
+      active-conditional-variants:
+        statement: A unique active test selector remains the current proof owner when a conditional catalog alternative also matches.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-workspace/src/lib.rs#test=tests::conditional_alternative_does_not_hide_a_unique_active_test_owner
+  REQ-GRAPH-INDEX-001:
+    statement: The workspace index loads configured specification roots and derives exact graph and target relations.
+    governed_by: [POL-GRAPH-001#rule.default]
+    implements: spec:FEAT-INDEX-001#target.spec-index
+    verifies: crates/mitase-workspace/src/lib.rs#test=tests::nested_spec_directories_load_from_noncanonical_workspace_roots
+  REQ-CHANGE-VALIDATION-001:
+    statement: Changed semantic artifacts are rejected when ownership, lifecycle, or semantic impact is incomplete.
+    kind: security
+    governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
+    implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
+    verifies: crates/mitase-validation/src/lib.rs#test=tests::validate_reports_deleted_criterion_without_artifact_update
+  REQ-CONTRACT-001:
+    statement: Contract sources, participants, and guarantees retain exact typed references.
+    governed_by: [POL-RELATION-001#rule.default]
+    implements: spec:FEAT-CONTRACT-001#target.contract-model
+    verifies: crates/mitase-spec-model/src/lib.rs#test=tests::binding_level_relations_and_non_target_contract_refs_are_rejected
+  REQ-CLI-001:
+    governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+    criteria:
+      cli-contract:
+        statement: The CLI exposes canonical workspace validation and deterministic read-only specification discovery through stable commands.
+        implements: spec:FEAT-CLI-001#target.cli-run
+        verifies: tests/cli.rs#test=current_workspace_check_uses_the_cli_v2_envelope
+      graph-assessment-status:
+        statement: The graph report separates complete inventory discovery from partial ownership assessment and reports the same aggregate status in its CLI envelope.
+        implements:
+        - spec:FEAT-CLI-001#target.graph-assessment
+        - spec:FEAT-CLI-001#target.assessment-status
+        verifies: tests/cli.rs#test=report_graph_reports_partial_ownership_status
+  REQ-LSP-001:
+    governed_by: [POL-GRAPH-001#rule.default]
+    criteria:
+      lsp-navigation:
+        statement: Language-server hover resolves and renders each canonical specification layer.
+        implements: spec:FEAT-LSP-001#target.lsp-server
+        verifies: src/lsp/handlers.rs#test=tests::handle_hover_renders_each_spec_layer
+      lsp-diagnostics:
+        statement: Language-server notifications publish deterministic diagnostics for known canonical workspace documents.
+        implements: spec:FEAT-LSP-001#target.lsp-server
+        verifies: src/lsp/handlers.rs#test=tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
+  REQ-DOCS-001:
+    statement: Every canonical specification source has a current generated reference page and index entry.
+    kind: documentation
+    governed_by: [POL-013#rule.default]
+    implements: spec:FEAT-DOCS-001#target.generated-index
+    verifies: tests/cli.rs#test=generated_spec_reference_projects_every_canonical_graph_item
+  REQ-FACET-PROJECTION-001:
+    governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+    criteria:
+      facet-projection:
+        statement: Read-only inspection groups current implementation targets by their explicit Binding facets without inferring required facets.
+        implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
+        verifies: src/facet_projection.rs#test=tests::projects_multiple_facets_for_one_criterion
+      facet-projection-opaque:
+        statement: Facet projection preserves opaque project-defined labels and lists resolved non-semantic targets.
+        implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
+        verifies: src/facet_projection.rs#test=tests::keeps_opaque_facets_and_lists_non_semantic_targets
+      facet-projection-declaration:
+        statement: Verification projection reports declared relationships without implying test execution or success.
+        implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
+        verifies: src/facet_projection.rs#test=tests::verification_projection_reports_declaration_without_execution_result
+      facet-projection-cli:
+        statement: The CLI facet report projects the canonical explicit facet and verification relationships.
+        implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
+        verifies: tests/cli.rs#test=report_facets_projects_explicit_facets_with_declared_verification
+  REQ-INIT-001:
+    governed_by: [POL-AUTHORITY-001#rule.bootstrap-metadata]
+    criteria:
+      workspace-bootstrap-plan:
+        statement: Bootstrap planning proposes only the minimal Mitase configuration and specification-root marker.
+        implements: spec:FEAT-INIT-001#target.init-plan
+        verifies: src/init.rs#test=tests::default_plan_creates_minimal_config_and_marker
+      workspace-bootstrap-cli:
+        statement: The CLI applies bounded bootstrap metadata and the initialized workspace passes check.
+        implements: spec:FEAT-INIT-001#target.init-plan
+        verifies: tests/cli.rs#test=initialized_workspace_passes_check_after_commit
+features:
+  FEAT-AUTHORING-001:
+    targets:
+      authoring-normalize: crates/mitase-authoring/src/lib.rs#symbol=AuthoringDocument
+    facets:
+      authoring:
+      - authoring-normalize
+    description: Parse sparse authoring and derive the semantic graph without admitting empty normative statements.
+  FEAT-SPEC-MODEL-001:
+    targets:
+      spec-document: crates/mitase-spec-model/src/lib.rs#symbol=SemanticDocument
+      digest-format: crates/mitase-spec-model/src/lib.rs#symbol=format_sha256
+      target-lifecycle: crates/mitase-spec-model/src/lib.rs#symbol=ArtifactTargetLifecycle
+    facets:
+      model:
+      - spec-document
+      - digest-format
+      - target-lifecycle
+    owns:
+    - crates/mitase-spec-model/src/lib.rs#module=lib::ArtifactTarget
+    - crates/mitase-spec-model/src/lib.rs#module=lib::is_present_target_lifecycle
+    - crates/mitase-spec-model/src/lib.rs#module=lib::tests[cfg%28test%29]
+    description: Provide the typed semantic specification model, including explicit present and absent target lifecycle
+      declarations.
+  FEAT-PROJECT-CONFIG-001:
+    targets:
+      project-config: crates/mitase-project-model/src/lib.rs#symbol=ProjectConfig
+    facets:
+      configuration:
+      - project-config
+    owns:
+    - crates/mitase-project-model/src/lib.rs#module=lib::ChangeBaseline
+    - crates/mitase-project-model/src/lib.rs#module=lib::ChangedConfig
+    - crates/mitase-project-model/src/lib.rs#module=lib::ReadinessLimits
+    - crates/mitase-project-model/src/lib.rs#module=tests[cfg%28test%29]
+    description: Load and validate mitase/config/v2 project configuration.
+  FEAT-INVENTORY-001:
+    targets:
+      inventory-registry: crates/mitase-inventory/src/lib.rs#symbol=InventoryRegistry
+      semantic-diff: crates/mitase-inventory/src/lib.rs#symbol=semantic_diff
+    facets:
+      inventory:
+      - inventory-registry
+      - semantic-diff
+    owns:
+    - crates/mitase-inventory/src/lib.rs
+    - crates/mitase-inventory/Cargo.toml
+    description: Discover active artifact units through profile-selected providers.
+  FEAT-IDENTITY-001:
+    targets:
+      target-resolver: crates/mitase-workspace/src/lib.rs#symbol=resolve_target_against_inventory
+    facets:
+      identity:
+      - target-resolver
+    owns:
+    - crates/mitase-workspace/src/lib.rs#module=lib::SpecWorkspace
+    - crates/mitase-workspace/src/lib.rs#module=lib::WorkspaceMatcher
+    - crates/mitase-workspace/src/lib.rs#module=lib::collect_yaml
+    - crates/mitase-workspace/src/lib.rs#module=lib::find_root
+    - crates/mitase-workspace/src/lib.rs#module=lib::impl%28WorkspaceMatcher%29::build
+    - crates/mitase-workspace/src/lib.rs#module=lib::is_obsolete_pre_release_config
+    - crates/mitase-workspace/src/lib.rs#module=lib::is_obsolete_pre_release_spec
+    - crates/mitase-workspace/src/lib.rs#module=lib::resolve_target_from_content
+    - crates/mitase-workspace/src/lib.rs#module=lib::resolve_artifact_unit
+    - crates/mitase-workspace/src/lib.rs#module=lib::tests::target
+    - crates/mitase-workspace/src/lib.rs#module=lib::tests[cfg%28test%29]
+    description: Resolve one exact editable or observable artifact target per identity.
+  FEAT-INDEX-001:
+    targets:
+      spec-index: crates/mitase-workspace/src/lib.rs#symbol=SpecIndex
+    facets:
+      index:
+      - spec-index
+    description: Index specifications, targets, claims, and contracts into one graph.
+  FEAT-OWNERSHIP-001:
+    targets:
+      ownership-ref: crates/mitase-workspace/src/lib.rs#symbol=OwnershipRef
+      ownership-conflicts: crates/mitase-workspace/src/lib.rs#symbol=OwnershipConflict
+      ownership-conflict-diagnostic: crates/mitase-validation/src/lib.rs#symbol=validate_ownership_conflicts
+      scope-completeness: crates/mitase-validation/src/lib.rs#symbol=validate_scope_completeness
+      proof-assessment: crates/mitase-validation/src/lib.rs#symbol=ProofAssessment
+    facets:
+      ownership:
+      - ownership-ref
+      - ownership-conflicts
+      - ownership-conflict-diagnostic
+      - scope-completeness
+      - proof-assessment
+    description: Resolve unique canonical owners, surface incomplete scope, and assess proof applicability without path-only inference.
+  FEAT-CHANGE-VALIDATION-001:
+    targets:
+      change-validate: crates/mitase-validation/src/lib.rs#symbol=validate
+    facets:
+      validation:
+      - change-validate
+    owns:
+    - crates/mitase-validation/src/lib.rs
+    description: Validate changed artifacts against the canonical workspace and ownership.
+  FEAT-CONTRACT-001:
+    targets:
+      contract-model: crates/mitase-spec-model/src/lib.rs#symbol=Contract
+    facets:
+      contract:
+      - contract-model
+    description: Close contract participants and guarantees over exact targets.
+  FEAT-CLI-001:
+    targets:
+      cli-run: src/lib.rs#symbol=run
+      graph-assessment: src/query.rs#symbol=GraphResult
+      assessment-status: src/lib.rs#symbol=assessment_status
+    facets:
+      cli:
+      - cli-run
+      - graph-assessment
+      - assessment-status
+    owns:
+    - src/lib.rs#module=lib::Cli
+    - src/lib.rs#module=lib::ValidationInputs
+    - src/lib.rs#module=lib::run_validate
+    - src/lib.rs#module=lib::parse_cli_baseline
+    - src/lib.rs#module=lib::validation_inputs_for_cli
+    description: Expose workspace validation and deterministic read-only specification discovery.
+  FEAT-LSP-001:
+    targets:
+      lsp-server: src/lsp/mod.rs#symbol=run_lsp_server
+    facets:
+      lsp:
+      - lsp-server
+    description: Serve canonical specification diagnostics, navigation, and hover information.
+  FEAT-FACET-PROJECTION-001:
+    targets:
+      facet-projection: src/facet_projection.rs#symbol=build_facet_projection
+    facets:
+      query:
+      - facet-projection
+    description: Project exact implementation claims by opaque Binding facet without creating a second specification
+      model.
+  FEAT-INIT-001:
+    targets:
+      init-plan: src/init.rs#symbol=plan_init
+    facets:
+      bootstrap:
+      - init-plan
+    description: Initialize missing Mitase configuration and specification-root metadata without authoring normative
+      meaning or implementation files.
+  FEAT-DOCS-001:
+    targets:
+      generated-index: scripts/generate-site-docs.py
+    facets:
+      documentation:
+      - generated-index
+    owns:
+    - docs/index.md
+    - scripts/generate-docs-site-extras.py
+    - scripts/ci/check-generated-docs-freshness.sh
+    - scripts/ci/coverage.sh
+    - website/docusaurus.config.js
+    - website/sidebars.js
+    - README.md
+    - editors/vscode/README.md
+    - website/src/pages/index.js#module=%2A
+    description: Generate a navigable documentation product from the canonical specification and its guides.

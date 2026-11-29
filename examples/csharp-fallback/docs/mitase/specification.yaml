@@ -1,0 +1,36 @@
+philosophies:
+  PHIL-CSHARPFALLBACK-001:
+    statement: Fallback ownership still needs explicit source, verification, and automation targets.
+    applies_to:
+    - code
+    - work
+policies:
+  POL-CSHARPFALLBACK-001:
+    statement: Fallback ownership still needs explicit source, verification, and automation targets.
+    level: must
+    governed_by:
+    - PHIL-CSHARPFALLBACK-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary
+requirements:
+  REQ-CSHARPFALLBACK-001:
+    statement: The C# sample remains reviewable through file-level bindings and a shell check.
+    governed_by:
+    - POL-CSHARPFALLBACK-001#rule.default
+    implements:
+    - spec:FEAT-CSHARPFALLBACK-001#target.target-1
+    - spec:FEAT-CSHARPFALLBACK-001#target.target-2
+features:
+  FEAT-CSHARPFALLBACK-001:
+    targets:
+      target-1: src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary
+      target-2: scripts/check-workspace.sh#marker=%23%21/usr/bin/env%20bash
+    description: Show exact source ownership for a language without a native symbol adapter.
+    facets:
+      delivery:
+      - target-1
+      - target-2

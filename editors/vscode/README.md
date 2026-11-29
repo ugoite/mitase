@@ -41,7 +41,7 @@ Run `mise run check:vscode` and `mise run test:vscode` before opening a PR.
 
 1. Open `editors/vscode/` in VS Code.
 2. Press `F5` to start an Extension Development Host.
-3. Open a repository that contains `mitase.yaml` or `docs/mitase/features/features.yaml`.
+3. Open a repository that contains `mitase.yaml` and authoring files under `docs/mitase/`.
 4. If the `mitase` binary is not on your `PATH`, set **mitase › Binary Path**.
 
 ## Commands

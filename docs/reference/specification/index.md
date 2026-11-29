@@ -1,19 +1,17 @@
 ---
 title: "Specification Reference"
-description: "Generated site pages for docs/mitase YAML definitions."
+description: "Generated pages from Mitase’s canonical semantic graph."
 ---
 
-This section is generated from the YAML source under `docs/mitase/`.
+# Specification Reference
+
+These pages project `mitase report graph` output. The generator does not parse or restate authoring YAML.
 
 ## Browse by purpose
 
-- [Foundations and rules](foundations/index.md) — The principles, policies, and requirements that make the repository's intent explicit.
-- [Capabilities](capabilities/index.md) — The functional units that turn requirements into implemented repository behavior.
+- [Foundations and rules](foundations/index.md)
+- [Capabilities](capabilities/index.md)
 
-## Available documents
+## Canonical sources
 
-- [Foundation / Foundation](foundations/foundation.md)
-- [Mitase specification governance / Delivery](foundations/delivery.md)
-- [Capability acceptance contracts / Capability Contracts](foundations/capability-contracts.md)
-- [Mitase functional units / Core](capabilities/core.md)
-- [Mitase functional units / Surfaces](capabilities/surfaces.md)
+- `docs/mitase/specification.yaml`

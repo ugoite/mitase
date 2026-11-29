@@ -1,0 +1,5 @@
+philosophies:
+  PHIL-000:
+    description: Durable Knowledge remains user-owned and tools do not become a second authority.
+    statement: Foundational ownership and authority remain stable across implementations.
+    applies_to: [product, specification, implementation, verification]
