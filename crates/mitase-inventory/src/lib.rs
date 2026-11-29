@@ -635,10 +635,7 @@ fn javascript_imported_test_functions(root: Node<'_>, source: &str) -> JavaScrip
         let Some(module) = statement.child_by_field_name("source") else {
             continue;
         };
-        if source[statement.start_byte()..module.start_byte()]
-            .trim_start()
-            .starts_with("import type ")
-        {
+        if javascript_import_is_type_only(statement, module.start_byte(), source) {
             continue;
         }
         let Ok(module) = javascript_string_value(&source[module.byte_range()]) else {
@@ -744,6 +741,63 @@ fn javascript_imported_test_functions(root: Node<'_>, source: &str) -> JavaScrip
         }
     }
     imports
+}
+
+fn javascript_import_is_type_only(statement: Node<'_>, source_end: usize, source: &str) -> bool {
+    fn next_token(source: &str, mut offset: usize, end: usize) -> Option<(&str, usize)> {
+        let bytes = source.as_bytes();
+        loop {
+            while offset < end && bytes[offset].is_ascii_whitespace() {
+                offset += 1;
+            }
+            if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'/' {
+                offset += 2;
+                while offset < end && bytes[offset] != b'\n' {
+                    offset += 1;
+                }
+                continue;
+            }
+            if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'*' {
+                let relative_end = source[offset + 2..end].find("*/")?;
+                offset += relative_end + 4;
+                continue;
+            }
+            break;
+        }
+        if offset >= end {
+            return None;
+        }
+        let start = offset;
+        if bytes[offset].is_ascii_alphabetic() || matches!(bytes[offset], b'_' | b'$') {
+            offset += 1;
+            while offset < end
+                && (bytes[offset].is_ascii_alphanumeric() || matches!(bytes[offset], b'_' | b'$'))
+            {
+                offset += 1;
+            }
+        } else {
+            offset += 1;
+        }
+        Some((&source[start..offset], offset))
+    }
+
+    let start = statement.start_byte();
+    let Some((keyword, after_keyword)) = next_token(source, start, source_end) else {
+        return false;
+    };
+    if keyword != "import" {
+        return false;
+    }
+    let Some((modifier, after_modifier)) = next_token(source, after_keyword, source_end) else {
+        return false;
+    };
+    if modifier != "type" {
+        return false;
+    }
+    let Some((next, _)) = next_token(source, after_modifier, source_end) else {
+        return false;
+    };
+    !matches!(next, "from" | ",")
 }
 
 fn insert_javascript_test_binding(
@@ -959,11 +1013,18 @@ fn javascript_object_boolean_property(
     object: Node<'_>,
     source: &str,
     name: &str,
+    strings_are_true: bool,
 ) -> Option<Option<bool>> {
     if object.kind() != "object" {
         return None;
     }
+    let mut found = None;
+    let mut has_spread = false;
     for property in object.named_children(&mut object.walk()) {
+        if matches!(property.kind(), "spread_element" | "spread_property") {
+            has_spread = true;
+            continue;
+        }
         let (key, value) = if property.kind() == "pair" {
             (
                 property
@@ -975,36 +1036,134 @@ fn javascript_object_boolean_property(
             )
         } else if property.kind() == "shorthand_property_identifier" {
             (Some(property), None)
+        } else if property.kind() == "method_definition" {
+            (property.child_by_field_name("name"), None)
         } else {
+            has_spread = true;
             continue;
         };
         let Some(key) = key else {
             continue;
         };
-        if &source[key.byte_range()] != name {
+        if key.kind() == "computed_property_name" {
+            has_spread = true;
             continue;
+        }
+        if javascript_static_property_name(key, source).as_deref() != Some(name) {
+            continue;
+        }
+        if found.is_some() {
+            return Some(None);
         }
         let value = value.and_then(|value| match &source[value.byte_range()] {
             "true" => Some(true),
             "false" => Some(false),
+            _ if strings_are_true && value.kind() == "string" => Some(true),
             _ => None,
         });
-        return Some(value);
+        found = Some(value);
     }
-    None
+    if has_spread { Some(None) } else { found }
 }
 
-fn deno_test_options(call: Node<'_>, source: &str) -> (bool, bool, bool) {
-    let options = call
+fn javascript_static_property_name(key: Node<'_>, source: &str) -> Option<String> {
+    match key.kind() {
+        "identifier" | "property_identifier" => Some(source[key.byte_range()].to_owned()),
+        "string" => javascript_string_value(&source[key.byte_range()]).ok(),
+        _ => None,
+    }
+}
+
+fn javascript_object_property_value<'tree>(
+    object: Node<'tree>,
+    source: &str,
+    name: &str,
+) -> Option<Node<'tree>> {
+    let mut value = None;
+    for property in object.named_children(&mut object.walk()) {
+        let (key, property_value) = match property.kind() {
+            "pair" => (
+                property
+                    .child_by_field_name("key")
+                    .or_else(|| property.named_child(0)),
+                property
+                    .child_by_field_name("value")
+                    .or_else(|| property.named_child(1)),
+            ),
+            "method_definition" => (property.child_by_field_name("name"), Some(property)),
+            _ => continue,
+        };
+        if key.is_some_and(|key| key.kind() == "computed_property_name") {
+            return None;
+        }
+        if key.is_some_and(|key| {
+            javascript_static_property_name(key, source).as_deref() == Some(name)
+        }) {
+            if value.is_some() {
+                return None;
+            }
+            value = property_value;
+        }
+    }
+    value
+}
+
+fn deno_test_definition<'tree>(
+    call: Node<'tree>,
+    source: &str,
+) -> Option<(Node<'tree>, bool, bool, bool)> {
+    let first_argument = call
         .child_by_field_name("arguments")
-        .and_then(|arguments| arguments.named_child(1))
-        .filter(|argument| argument.kind() == "object");
-    let Some(options) = options else {
+        .and_then(|arguments| arguments.named_child(0))?;
+    if first_argument.kind() == "string" {
+        return Some((first_argument, false, false, false));
+    }
+    if first_argument.kind() != "object" {
+        return None;
+    }
+    let name = javascript_object_property_value(first_argument, source, "name")?;
+    let body = javascript_object_property_value(first_argument, source, "fn")?;
+    if name.kind() != "string"
+        || !matches!(
+            body.kind(),
+            "arrow_function" | "function_expression" | "method_definition"
+        )
+    {
+        return None;
+    }
+    let ignore = javascript_object_boolean_property(first_argument, source, "ignore", false);
+    let only = javascript_object_boolean_property(first_argument, source, "only", false);
+    let ignored_or_unknown = matches!(ignore, Some(Some(true)) | Some(None));
+    let focused = only == Some(Some(true));
+    let focus_unknown = matches!(only, Some(None));
+    Some((name, ignored_or_unknown, focused, focus_unknown))
+}
+
+fn javascript_test_options(call: Node<'_>, source: &str) -> (bool, bool, bool) {
+    let option_argument = call
+        .child_by_field_name("arguments")
+        .and_then(|arguments| arguments.named_child(1));
+    let Some(option_argument) = option_argument else {
         return (false, false, false);
     };
-    let ignore = javascript_object_boolean_property(options, source, "ignore");
-    let focus = javascript_object_boolean_property(options, source, "only");
-    let ignored_or_unknown = matches!(ignore, Some(Some(true)) | Some(None));
+    if matches!(
+        option_argument.kind(),
+        "arrow_function" | "function_expression"
+    ) {
+        return (false, false, false);
+    }
+    if option_argument.kind() != "object" {
+        // node:test accepts options before the test body. If that object is
+        // not literal, its skip/todo/focus state is unknown.
+        return (true, false, true);
+    }
+    let options = option_argument;
+    let skip = javascript_object_boolean_property(options, source, "skip", true);
+    let todo = javascript_object_boolean_property(options, source, "todo", true);
+    let ignored_or_unknown = [skip, todo]
+        .into_iter()
+        .any(|value| matches!(value, Some(Some(true)) | Some(None)));
+    let focus = javascript_object_boolean_property(options, source, "only", false);
     let focused = focus == Some(Some(true));
     let focus_unknown = matches!(focus, Some(None));
     (ignored_or_unknown, focused, focus_unknown)
@@ -1140,20 +1299,32 @@ fn javascript_tests_in_tree(
                     .then(|| properties[0] == "only")
                 });
                 let deno_test = self.deno_eligible && is_deno_test_function(function, self.source);
-                let (deno_ignored, deno_focused, deno_focus_unknown) = if deno_test {
-                    deno_test_options(node, self.source)
-                } else {
-                    (false, false, false)
-                };
-                if registration_scope && (deno_focused || deno_focus_unknown) {
+                let framework = imported_call.as_ref().map(|(binding, _)| binding.framework);
+                let node_test = framework == Some(JavaScriptTestFramework::Node)
+                    && (direct_test || member_test.is_some());
+                let deno_definition = deno_test
+                    .then(|| deno_test_definition(node, self.source))
+                    .flatten();
+                let (option_skipped, option_focused, option_focus_unknown) =
+                    if let Some((_, skipped, focused, focus_unknown)) = deno_definition {
+                        (skipped, focused, focus_unknown)
+                    } else if node_test {
+                        javascript_test_options(node, self.source)
+                    } else {
+                        (false, false, false)
+                    };
+                if registration_scope && (option_focused || option_focus_unknown) {
                     self.focused_file = true;
                 }
                 if registration_scope
                     && (direct_test || member_test.is_some() || deno_test)
-                    && !deno_ignored
-                    && !deno_focus_unknown
-                    && let Some(arguments) = node.child_by_field_name("arguments")
-                    && let Some(title) = arguments.named_child(0)
+                    && !option_skipped
+                    && !option_focus_unknown
+                    && let Some(title) =
+                        deno_definition.map(|(title, _, _, _)| title).or_else(|| {
+                            node.child_by_field_name("arguments")
+                                .and_then(|arguments| arguments.named_child(0))
+                        })
                     && title.kind() == "string"
                 {
                     let name = javascript_string_value(&self.source[title.byte_range()])?;
@@ -1168,7 +1339,7 @@ fn javascript_tests_in_tree(
                             line_start: node.start_position().row + 1,
                             line_end: node.end_position().row + 1,
                         },
-                        is_focused: member_test.unwrap_or(false) || deno_focused,
+                        is_focused: member_test.unwrap_or(false) || option_focused,
                         in_focused_suite: focused_scope,
                     });
                 }
@@ -4356,21 +4527,28 @@ mod tests {
             "Vitest's default file pattern is required"
         );
 
-        let type_only = project.path().join("type-only.test.ts");
-        fs::write(
-            &type_only,
-            "import type { it } from 'vitest'; it('type-only import', () => {});\n",
-        )
-        .unwrap();
-        let tests = source_symbol_units(&context, type_only, "typescript")
-            .unwrap()
-            .into_iter()
-            .filter(|unit| unit.exposure == ArtifactExposure::Test)
-            .collect::<Vec<_>>();
-        assert!(
-            tests.is_empty(),
-            "type-only imports are not runtime harness bindings"
-        );
+        for (filename, source) in [
+            (
+                "type-only.test.ts",
+                "import type\t{ it } from 'vitest'; it('type-only import', () => {});\n",
+            ),
+            (
+                "type-only-comments.test.ts",
+                "import/* gap */type/* gap */{ it } from 'vitest'; it('type-only import', () => {});\n",
+            ),
+        ] {
+            let type_only = project.path().join(filename);
+            fs::write(&type_only, source).unwrap();
+            let tests = source_symbol_units(&context, type_only, "typescript")
+                .unwrap()
+                .into_iter()
+                .filter(|unit| unit.exposure == ArtifactExposure::Test)
+                .collect::<Vec<_>>();
+            assert!(
+                tests.is_empty(),
+                "type-only imports are not runtime harness bindings: {filename}"
+            );
+        }
 
         let unregistered = project.path().join("unregistered.test.ts");
         fs::write(
@@ -4464,7 +4642,12 @@ mod tests {
             concat!(
                 "import { describe as group, test as verify } from 'node:test';\n",
                 "group.skip('disabled suite', () => { verify('node-disabled', () => {}); });\n",
-                "verify('node-native', () => {});\n",
+                "verify('node-skipped-option', { skip: true }, () => {});\n",
+                "verify('node-quoted-skipped-option', { 'skip': true }, () => {});\n",
+                "verify('node-todo-option', { todo: 'TODO' }, () => {});\n",
+                "verify('node-unknown-skip', { skip: process.env.SKIP }, () => {});\n",
+                "verify('node-focused-option', { only: true }, () => {});\n",
+                "verify('node-unfocused-option', () => {});\n",
             ),
         )
         .unwrap();
@@ -4474,7 +4657,29 @@ mod tests {
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
         assert_eq!(tests.len(), 1);
-        assert!(tests[0].identity.contains("::test::node-native@0"));
+        assert!(tests[0].identity.contains("::test::node-focused-option@0"));
+
+        let node_variable_options = project.path().join("tests/node_options.test.ts");
+        fs::write(
+            &node_variable_options,
+            concat!(
+                "import { test } from 'node:test';\n",
+                "const skipped = { skip: true };\n",
+                "const focused = { only: true };\n",
+                "test('node-variable-skip', skipped, () => {});\n",
+                "test('node-variable-focus', focused, () => {});\n",
+            ),
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, node_variable_options, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(
+            tests.is_empty(),
+            "nonliteral node:test options cannot establish an active proof owner"
+        );
 
         fs::write(
             project.path().join("package.json"),
@@ -4508,8 +4713,12 @@ mod tests {
         fs::write(
             &deno_test,
             concat!(
-                "Deno.test('ignored', { ignore: true }, () => {});\n",
-                "Deno.test('deno-focused', { only: true }, () => {});\n",
+                "Deno.test({ 'name': 'ignored', 'fn': () => {}, 'ignore': true });\n",
+                "Deno.test({ name: 'deno-focused', fn: () => {}, only: true });\n",
+                "Deno.test({ name: 'spread-ignore', fn: () => {}, ...options });\n",
+                "Deno.test({ name: 'computed-ignore', fn: () => {}, [optionName]: true });\n",
+                "Deno.test({ name: 'duplicate-ignore', fn: () => {}, ignore: false, ignore: true });\n",
+                "Deno.test({ name: 'ambiguous-focus', fn: () => {}, only: false, only: true });\n",
                 "Deno.test('outside focus', () => {});\n",
             ),
         )
@@ -4521,6 +4730,61 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(tests.len(), 1);
         assert!(tests[0].identity.contains("::test::deno-focused@0"));
+
+        let deno_method_test = project.path().join("tests/deno_method_test.ts");
+        fs::write(
+            &deno_method_test,
+            "Deno.test({ name: 'method-form', fn() {} });\n",
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, deno_method_test, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert_eq!(tests.len(), 1);
+        assert!(tests[0].identity.contains("::test::method-form@0"));
+
+        let deno_variable_ignore = project.path().join("tests/deno_variable_ignore_test.ts");
+        fs::write(
+            &deno_variable_ignore,
+            concat!(
+                "const ignored = { name: 'variable-ignore', fn: () => {}, ignore: true };\n",
+                "Deno.test(ignored);\n",
+                "Deno.test('active', () => {});\n",
+            ),
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, deno_variable_ignore, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert_eq!(tests.len(), 1);
+        assert!(tests[0].identity.contains("::test::active@0"));
+
+        for (filename, source) in [
+            (
+                "deno_variable_focus_test.ts",
+                "Deno.test({ name: 'unknown-options', fn: () => {}, ...focused });\n",
+            ),
+            (
+                "deno_variable_dynamic_test.ts",
+                "declare const options: unknown;\nDeno.test(options);\n",
+            ),
+        ] {
+            let deno_unknown_options = project.path().join("tests").join(filename);
+            fs::write(&deno_unknown_options, source).unwrap();
+            let tests = source_symbol_units(&context, deno_unknown_options, "typescript")
+                .unwrap()
+                .into_iter()
+                .filter(|unit| unit.exposure == ArtifactExposure::Test)
+                .collect::<Vec<_>>();
+            assert!(
+                tests.is_empty(),
+                "nonliteral Deno.test options cannot establish an active proof owner"
+            );
+        }
 
         let shadowed_deno = project.path().join("tests/shadowed_test.ts");
         fs::write(
