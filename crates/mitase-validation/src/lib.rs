@@ -179,7 +179,6 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-CONTRACT-003"),
     metadata!("MITASE-CONTRACT-004"),
     fixed_metadata!("MITASE-CONTRACT-005"),
-    metadata!("MITASE-CONTRACT-006"),
     fixed_metadata!("MITASE-CONTRACT-007"),
     metadata!("MITASE-DOC-001"),
     metadata!("MITASE-DOC-002"),
@@ -605,9 +604,6 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
     validate_targets(ctx, &mut diagnostics);
-    set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
-    let start = diagnostics.len();
-    validate_contracts(ctx, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
@@ -3301,38 +3297,6 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
     }
 }
 
-fn validate_contracts(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
-    for (criterion, implementations) in &ctx.index.criteria_to_implementations {
-        if ctx.index.criterion_status.get(criterion) != Some(&ItemStatus::Implemented) {
-            continue;
-        }
-        let facets = implementations
-            .iter()
-            .filter_map(|anchor| ctx.index.bindings.get(anchor))
-            .map(|binding| binding.facet.as_str())
-            .collect::<BTreeSet<_>>();
-        if facets.len() > 1 {
-            let connected = ctx.index.contracts.values().any(|contract| {
-                implementations.iter().all(|implementation| {
-                    contract
-                        .participants
-                        .iter()
-                        .any(|participant| &participant.target.binding == implementation)
-                })
-            });
-            if !connected {
-                push(
-                    out,
-                    "MITASE-CONTRACT-006",
-                    "cross-facet implementations of a criterion are not connected by one contract",
-                    "workspace",
-                    Some(criterion.clone()),
-                );
-            }
-        }
-    }
-}
-
 fn changed_side_overlaps(changed_start: usize, changed_end: usize, target: (usize, usize)) -> bool {
     if changed_start == 0 && changed_end == 0 {
         return false;
@@ -4422,6 +4386,63 @@ requirements:
             }),
             "{:?}",
             report.ownership.blockers
+        );
+    }
+
+    #[test]
+    fn cross_facet_implementations_do_not_imply_a_contract() {
+        let (tempdir, _, _) = load_fixture_workspace();
+        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let source = fs::read_to_string(&feature_path).expect("feature source");
+        let (feature_source, _) = source
+            .split_once("    contracts:\n")
+            .expect("fixture contract section");
+        fs::write(&feature_path, feature_source).expect("remove explicit fixture contract");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.invalid-credentials"
+            .parse()
+            .expect("criterion anchor");
+        let implementations = index
+            .criteria_to_implementations
+            .get(&criterion)
+            .expect("cross-facet implementation relation");
+        let facets = implementations
+            .iter()
+            .filter_map(|anchor| index.bindings.get(anchor))
+            .map(|binding| binding.facet.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(facets.len() > 1, "fixture must retain multiple facets");
+        assert!(index.contracts.is_empty(), "fixture must have no contracts");
+
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-CONTRACT-006"),
+            "facet count must not create a contract obligation"
+        );
+
+        let malformed_contract = source.replace(
+            "FEAT-AUTH-001#binding.backend/target.handler, role: provider",
+            "FEAT-AUTH-001#binding.backend/target.missing, role: provider",
+        );
+        assert_ne!(
+            malformed_contract, source,
+            "fixture participant should match"
+        );
+        fs::write(&feature_path, malformed_contract).expect("malform explicit contract");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-CONTRACT-003"),
+            "an explicitly declared unresolved participant must remain invalid"
         );
     }
 
