@@ -73,7 +73,6 @@ requirements:
 ```yaml
 features:
   FEAT-SAVE-001:
-    responsibility: 保存要求の確定と再接続からの再開をまとめて扱う。
     targets:
       commit: crates/store/src/save.rs#symbol=save_once
       recover: frontend/src/save.ts#symbol=recoverSave
@@ -91,7 +90,7 @@ requirements:
         verifies: e2e/save.test.ts#test=recovers after a lost response
 ```
 
-- 明示 Feature の `responsibility` は独立した境界を示す。`targets` は alias → exact ref。`owns` は exact file または provider が一意に解決した named module の非空列。module scope は ref の `#module=…` を ownership の位置だけで使用。glob・無条件 path prefix を受け付けない。展開上限を ownership の規則に置き、現行の既定 64 units を初期値とする。上限超過は全展開が確定していない状態として扱い、途中結果で ownership を成立させない。任意の `facets` は分類名 → target alias 集合。未分類は report で分かる。
+- 明示 Feature は独立した責務境界が必要なときだけ記述する。`responsibility` は境界が既存の関係から読めない場合の任意の説明。`targets` は alias → exact ref。`owns` は exact file または provider が一意に解決した named module の非空列。module scope は ref の `#module=…` を ownership の位置だけで使用。glob・無条件 path prefix を受け付けない。展開上限を ownership の規則に置き、現行の既定 64 units を初期値とする。上限超過は全展開が確定していない状態として扱い、途中結果で ownership を成立させない。任意の `facets` は分類名 → target alias 集合。未分類は report で分かる。
 - 明示 Feature の target または scope に含まれる artifact への direct link は同じ Feature に結合。明示 owner がなければ direct implementation artifact 一件につき Feature/Binding を派生する。同じ artifact を複数 Criterion が実装辺に持てる。別 Feature が同じ identity を所有する exact/scope の競合はエラー。private helper は provider が証明できる lexical containment で扱う。re-export は一意な実体への言語上の関係を使う。隣接、import、dependency、来歴のみから所有を広げない。
 - `contracts` は Feature 配下の local ID mapping。各契約に形式契約の exact `source` と、参加者の役割名 → exact ref の `participants`（異なる identity 二件以上）。Criterion の `contract` が保証を一方向に結ぶ。契約から保証への一覧は派生。current の source・参加者・保証の閉包を検査し、境界に接続する実装関係を確認する。形式契約への適合は対応する native test が担う。facet 数や participant 数は Proof の数を増やす根拠にならない。
 - `generated_from` は output の target alias → source refs。関係を解決し、循環を拒む。公開面に独立した接続があるとき `exposes` は公開 exact ref → target alias。明示関係を owner と current Criterion まで追う。単なる public exposure は Inventory に残し、契約の未宣言を一律エラーにしない。公開されたライブラリ・CLI の独立した約束は自己仕様移行時に識別して残す。
@@ -106,7 +105,7 @@ requirements:
 評価対象は有効 profile に適用される全 current Criterion。動作 Criterion には一つ以上の有効な実装辺と、一件以上の Proof を要求する。実装辺・テスト参照が空でも義務は生成される。複数 artifact、言語、facet、テストケースを数えて義務を増やさない。
 
 - 通常は暗黙に `proof.default` が一件発生する。owner は Criterion の `verifies`。Proof の対象は Criterion の独立した保証であり、artifact ごとの実行状況は別のデータである。旧 `covers` が表した可能性のある独立観測は移行時に復元する。
-- 保証が別々に成立・反証されるなら Criterion を分ける。同じ Criterion に別観測が必要な場合だけ `proofs` に二件以上を記述し、default を置き換える。各 Proof は既存 target / contract participant への `scope`、または独立した観測境界の `observation` のいずれかを持つ。同じ scope を別名で複製する場合は構造診断。scope は Criterion の実装辺または結合先の契約に属すること。名前だけの分割も拒否する。owner の省略は解析でき、欠落として報告する。
+- 保証が別々に成立・反証されるなら Criterion を分ける。同じ Criterion に別観測が必要な場合だけ `proofs` に二件以上を記述し、default を置き換える。各 Proof の境界が Criterion と既存 Contract / Feature の関係から一意に読めるなら、scope や observation を再記述しない。区別を復元できない場合に限り、既存 target / contract participant への `scope` または短い独立 `observation` を記す。scope は Criterion の実装辺または結合先の契約に属すること。同じ scope を別名で複製した場合や、独立性を根拠で示せない分割を診断する。owner の省略は解析でき、欠落として報告する。
 - 同じ exact test が複数 Proof に現れることは有効。各反例がそのテストで検出できることはレビューと外部 CI が確かめる。名前や artifact の共有だけで二義務を統合しない。
 - 独立した構造的不在の保証は `absent: <exact artifact ref>`。この Criterion では `implements`、`verifies`、`proofs`、`contract` は排他。内部の構造検査が一件の証明を担当する。対象が残っていれば違反。未対応 selector・除外・読取不可・構文エラーは判定不能。inactive だけではソースからの不在は成立しない。
 
