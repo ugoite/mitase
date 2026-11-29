@@ -4403,7 +4403,7 @@ requirements:
     fn language_public_visibility_does_not_create_a_readiness_obligation() {
         let tempdir = tempdir().unwrap();
         copy_dir(&fixture_root(), tempdir.path());
-        let source_path = tempdir.path().join("src/example.rs");
+        let source_path = tempdir.path().join("api/login.rs");
         let mut source = fs::read_to_string(&source_path).unwrap();
         source.push_str("\npub fn ungoverned() {}\n");
         fs::write(
