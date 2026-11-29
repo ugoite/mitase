@@ -130,7 +130,7 @@ valid repository contract.
 
 Status is calculated from repository state whenever possible. A Feature with a
 Binding, a resolvable Artifact, and valid Verification Claims for its required
-Criteria can be reported as `verified`; missing or conflicting evidence is a
+Criteria can be reported as `declared`; missing or conflicting evidence is a
 diagnostic rather than a status that a user can hide with a declaration. A
 valid claim designates proof; it does not assert that an external verifier has
 run or passed.

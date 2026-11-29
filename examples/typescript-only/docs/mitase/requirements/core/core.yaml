@@ -31,5 +31,3 @@ requirements:
         criterion: REQ-TYPESCRIPTONLY-001#criterion.owned-delivery
         covers:
         - FEAT-TYPESCRIPTONLY-001#binding.implementation/target.target-1
-        runner:
-          runner: cargo-test

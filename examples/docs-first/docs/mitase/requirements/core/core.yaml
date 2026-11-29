@@ -31,8 +31,6 @@ requirements:
         criterion: REQ-DOCSFIRST-001#criterion.owned-delivery
         covers:
         - FEAT-DOCSFIRST-001#binding.implementation/target.target-1
-        runner:
-          runner: cargo-test
     - id: target-2
       adapter: shell
       path: config/navigation.yaml

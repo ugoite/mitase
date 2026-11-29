@@ -1,6 +1,6 @@
 # CLI machine contract
 
-This is the 0.1.x machine-readable contract for the normal specification
+This is the v0.3 machine-readable contract for the normal specification
 commands. It fixes the current behavior for integrations and CI; it does not
 add a compatibility parser or a second semantic implementation.
 
@@ -10,7 +10,7 @@ Pass `--format json` to `check`, `validate workspace`, `validate change`,
 `query`, `show`, `list`, or `readiness report`. A successful command writes
 exactly one JSON value to stdout and does not write diagnostics to stderr.
 
-Every JSON result includes `schema_version: "mitase/cli/v1"`. The version is
+Every JSON result includes `schema_version: "mitase/cli/v2"`. The version is
 part of the top-level object; the command-specific fields below remain at that
 same level so consumers can select the contract before reading a payload.
 
@@ -25,17 +25,17 @@ same level so consumers can select the contract before reading a payload.
 
 `mitase report pr --base <commit> --head <commit>` accepts two commits already
 present in the same repository and defaults to JSON. Its JSON object includes
-the normal `schema_version: "mitase/cli/v1"` envelope field and the independent
-`contract_version: "mitase/pr-context-report/v1"`. The command reads archived
+the normal `schema_version: "mitase/cli/v2"` envelope field and the independent
+`contract_version: "mitase/pr-context-report/v2"`. The command reads archived
 commit snapshots, does not fetch missing commits, and ignores uncommitted
-working-tree changes. It reports declared verification state; it never runs a
-test or configured verifier.
+working-tree changes. It reports declared verification state and exact target
+references; it does not include test commands or execution results.
 
 The read models use the canonical specification identifiers and exact relation
 references. Their arrays are deterministic for the same workspace and command
 arguments.
 
-## Facet projection report (v0.2.2 contract)
+## Facet projection report (v2 contract)
 
 `mitase report facets <source> <workspace> --format json|markdown` is a
 read-only projection over the unchanged graph.
@@ -44,15 +44,17 @@ Accepted sources are limited to a `Feature` ID (`FEAT-*`) or a `Requirement`
 criterion anchor (`REQ-*#criterion.*`). Any other source is a top-level error
 (exit `2`) with no JSON error envelope, matching the existing CLI policy.
 
-JSON keeps the normal `schema_version: "mitase/cli/v1"` envelope and adds the
-independent `contract_version: "mitase/facet-projection-report/v1"`. The
+JSON keeps the normal `schema_version: "mitase/cli/v2"` envelope and adds the
+independent `contract_version: "mitase/facet-projection-report/v2"`. The
 payload groups current `role: implementation` exact targets with direct
 `satisfies` claims by criterion and opaque facet, carries exact verification
-references as `declared_verification` (`verified` / `partial` / `unverified`),
+references as `declared_verification` (`declared` / `partial` / `unverified`),
 and lists every other current target under `non_semantic_targets` without
 calling it a gap. Facet names are passed through untouched. Missing facets
-are never validation failures, and `declared_verification` never claims a
-runner ran. Existing `show` / `query` / `list` JSON shapes are unchanged.
+are never validation failures. `declared_verification` describes exact
+relationships and never means a test ran or passed. `show`, `query`, `list`,
+PR context, and facet reports use the `mitase/cli/v2` envelope and omit runner
+commands.
 
 ## Compact output
 
@@ -112,9 +114,8 @@ successful `ValidationResult`.
 - Human-readable validation output belongs to stdout when validation runs and
   produces a result.
 - Top-level errors belong to stderr and leave stdout empty.
-- The CLI does not execute runners, modify files, or emit a machine-readable
+- The CLI does not execute tests or repository tools, modify files, or emit a machine-readable
   error envelope for exit code `2`.
 
-The contract applies to the current 0.1.x dual-source period. The 0.2.x
-authoring cutover changes accepted source policy, not these output and exit
-code responsibilities.
+This contract defines the current v0.3 machine-readable source, output, and
+exit-code responsibilities.

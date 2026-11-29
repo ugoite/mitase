@@ -128,11 +128,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.spec-model
               - **covers**:
                 - FEAT-SPEC-MODEL-001#binding.implementation/target.spec-document
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-spec-model
-                  - **test**: tests::semantic_documents_serialize_without_a_schema_field
         - **id**: target-lifecycle-test
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
@@ -144,11 +139,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.spec-model
               - **covers**:
                 - FEAT-SPEC-MODEL-001#binding.implementation/target.target-lifecycle
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-spec-model
-                  - **test**: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent
         - **id**: digest-format-test
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
@@ -160,11 +150,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.digest-format
               - **covers**:
                 - FEAT-SPEC-MODEL-001#binding.implementation/target.digest-format
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-spec-model
-                  - **test**: tests::sha256_digests_use_the_canonical_lowercase_representation
         - **id**: project-config-test
           - **adapter**: rust
           - **path**: crates/mitase-project-model/src/lib.rs
@@ -176,11 +161,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.project-config
               - **covers**:
                 - FEAT-PROJECT-CONFIG-001#binding.implementation/target.project-config
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-project-model
-                  - **test**: tests::project_config_preserves_readiness_configuration
         - **id**: inventory-test
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
@@ -192,11 +172,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.inventory-discovery
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.inventory-registry
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::active_profile_unions_rust_and_javascript_providers
         - **id**: identity-test
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
@@ -208,11 +183,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.exact-identity
               - **covers**:
                 - FEAT-IDENTITY-001#binding.implementation/target.target-resolver
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-workspace
-                  - **test**: tests::heading_selectors_reject_ambiguity
         - **id**: index-test
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
@@ -224,11 +194,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.graph-index
               - **covers**:
                 - FEAT-INDEX-001#binding.implementation/target.spec-index
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-workspace
-                  - **test**: tests::nested_spec_directories_load_from_noncanonical_workspace_roots
         - **id**: ownership-test
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
@@ -240,11 +205,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.ownership-resolution
               - **covers**:
                 - FEAT-OWNERSHIP-001#binding.implementation/target.ownership-ref
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-workspace
-                  - **test**: tests::planned_features_do_not_own_active_artifacts
         - **id**: readiness-test
           - **adapter**: rust
           - **path**: crates/mitase-validation/src/readiness.rs
@@ -256,11 +216,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.readiness-ladder
               - **covers**:
                 - FEAT-READINESS-001#binding.implementation/target.readiness-evaluate
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-validation
-                  - **test**: readiness::tests::readiness_levels_add_axes_monotonically
         - **id**: change-validation-test
           - **adapter**: rust
           - **path**: crates/mitase-validation/src/lib.rs
@@ -272,11 +227,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.change-validation
               - **covers**:
                 - FEAT-CHANGE-VALIDATION-001#binding.implementation/target.change-validate
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-validation
-                  - **test**: tests::validate_reports_deleted_criterion_without_artifact_update
         - **id**: contract-test
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
@@ -288,11 +238,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.contract-closure
               - **covers**:
                 - FEAT-CONTRACT-001#binding.implementation/target.contract-model
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-spec-model
-                  - **test**: tests::binding_level_relations_and_non_target_contract_refs_are_rejected
     - **id**: delivery-verification
       - **role**: verification
       - **facet**: capability-verification
@@ -309,12 +254,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.cli-entrypoints
               - **covers**:
                 - FEAT-CLI-001#binding.implementation/target.cli-run
-              - **runner**:
-                - **runner**: cargo-test-integration
-                - **arguments**:
-                  - **package**: mitase
-                  - **harness**: v1_cli
-                  - **test**: current_workspace_checks_and_reports_configured_readiness
         - **id**: lsp-test
           - **adapter**: rust
           - **path**: src/lsp/handlers.rs
@@ -326,11 +265,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.lsp-navigation
               - **covers**:
                 - FEAT-LSP-001#binding.implementation/target.lsp-server
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: lsp::handlers::tests::handle_hover_renders_each_spec_layer
         - **id**: lsp-diagnostics-test
           - **adapter**: rust
           - **path**: src/lsp/handlers.rs
@@ -342,11 +276,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.lsp-navigation
               - **covers**:
                 - FEAT-LSP-001#binding.implementation/target.lsp-server
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: lsp::handlers::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
         - **id**: docs-test
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
@@ -358,12 +287,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.docs-generation
               - **covers**:
                 - FEAT-DOCS-001#binding.implementation/target.generated-index
-              - **runner**:
-                - **runner**: cargo-test-integration
-                - **arguments**:
-                  - **package**: mitase
-                  - **harness**: v1_cli
-                  - **test**: generated_spec_reference_covers_every_source_document
         - **id**: docs-path-helper
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
@@ -375,12 +298,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.docs-generation
               - **covers**:
                 - FEAT-DOCS-001#binding.implementation/target.generated-index
-              - **runner**:
-                - **runner**: cargo-test-integration
-                - **arguments**:
-                  - **package**: mitase
-                  - **harness**: v1_cli
-                  - **test**: generated_spec_reference_covers_every_source_document
         - **id**: facet-projection-unit-test
           - **adapter**: rust
           - **path**: src/facet_projection.rs
@@ -392,11 +309,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection
               - **covers**:
                 - FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: facet_projection::tests::projects_multiple_facets_for_one_criterion
         - **id**: facet-projection-opaque-test
           - **adapter**: rust
           - **path**: src/facet_projection.rs
@@ -408,27 +320,17 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection
               - **covers**:
                 - FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: facet_projection::tests::keeps_opaque_facets_and_lists_non_semantic_targets
-        - **id**: facet-projection-invalid-runner-test
+        - **id**: facet-projection-declaration-test
           - **adapter**: rust
           - **path**: src/facet_projection.rs
           - **selector**:
             - **kind**: symbol
-            - **name**: tests::invalid_runner_metadata_aggregates_to_unverified_without_passed_language
+            - **name**: tests::verification_projection_reports_declaration_without_execution_result
           - **claims**:
             - **kind**: verifies
               - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection
               - **covers**:
                 - FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: facet_projection::tests::invalid_runner_metadata_aggregates_to_unverified_without_passed_language
         - **id**: facet-projection-cli-test
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
@@ -440,12 +342,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection
               - **covers**:
                 - FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection
-              - **runner**:
-                - **runner**: cargo-test-integration
-                - **arguments**:
-                  - **package**: mitase
-                  - **harness**: v1_cli
-                  - **test**: report_facets_projects_explicit_facets_with_declared_verification
     - **id**: bootstrap-verification
       - **role**: verification
       - **facet**: capability-verification
@@ -462,11 +358,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.workspace-bootstrap
               - **covers**:
                 - FEAT-INIT-001#binding.implementation/target.init-plan
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase
-                  - **test**: init::tests::default_plan_creates_minimal_config_and_marker
         - **id**: init-acceptance-test
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
@@ -478,12 +369,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-001#criterion.workspace-bootstrap
               - **covers**:
                 - FEAT-INIT-001#binding.implementation/target.init-plan
-              - **runner**:
-                - **runner**: cargo-test-integration
-                - **arguments**:
-                  - **package**: mitase
-                  - **harness**: v1_cli
-                  - **test**: initialized_workspace_passes_check_after_commit
 - **id**: REQ-CAPABILITY-002
   - **title**: Multi-language inventory
   - **description**: Semantic inventories expose stable, profile-aware artifact identities across supported languages and structured formats.
@@ -522,11 +407,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.language-aware-inventory
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.inventory-registry
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::language_aware_profile_discovers_each_supported_semantic_boundary
         - **id**: javascript-export-test
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
@@ -538,11 +418,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.language-aware-inventory
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.inventory-registry
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::javascript_exports_promote_local_symbols_and_model_export_forms_explicitly
         - **id**: json-openapi-resolution-test
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
@@ -554,11 +429,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.language-aware-inventory
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.inventory-registry
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-workspace
-                  - **test**: tests::json_openapi_operations_resolve_to_their_exact_escaped_pointer_span
         - **id**: stable-identity-test
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
@@ -570,11 +440,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.stable-identity
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.semantic-diff
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames
         - **id**: semantic-diff-test
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
@@ -586,11 +451,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.semantic-diff
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.semantic-diff
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::semantic_diff_distinguishes_public_private_rename_and_deletion
         - **id**: visibility-transition-test
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
@@ -602,11 +462,6 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
               - **criterion**: REQ-CAPABILITY-002#criterion.semantic-diff
               - **covers**:
                 - FEAT-INVENTORY-001#binding.implementation/target.semantic-diff
-              - **runner**:
-                - **runner**: cargo-test
-                - **arguments**:
-                  - **package**: mitase-inventory
-                  - **test**: tests::semantic_diff_names_visibility_transitions_without_downgrading_public_removal
 
 ## Source YAML
 
@@ -700,7 +555,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.spec-model
                 covers: [FEAT-SPEC-MODEL-001#binding.implementation/target.spec-document]
-                runner: { runner: cargo-test, arguments: { package: mitase-spec-model, test: tests::semantic_documents_serialize_without_a_schema_field } }
           - id: target-lifecycle-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
@@ -709,7 +563,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.spec-model
                 covers: [FEAT-SPEC-MODEL-001#binding.implementation/target.target-lifecycle]
-                runner: { runner: cargo-test, arguments: { package: mitase-spec-model, test: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent } }
           - id: digest-format-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
@@ -718,7 +571,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.digest-format
                 covers: [FEAT-SPEC-MODEL-001#binding.implementation/target.digest-format]
-                runner: { runner: cargo-test, arguments: { package: mitase-spec-model, test: tests::sha256_digests_use_the_canonical_lowercase_representation } }
           - id: project-config-test
             adapter: rust
             path: crates/mitase-project-model/src/lib.rs
@@ -727,7 +579,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.project-config
                 covers: [FEAT-PROJECT-CONFIG-001#binding.implementation/target.project-config]
-                runner: { runner: cargo-test, arguments: { package: mitase-project-model, test: tests::project_config_preserves_readiness_configuration } }
           - id: inventory-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
@@ -736,7 +587,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.inventory-discovery
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.inventory-registry]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::active_profile_unions_rust_and_javascript_providers } }
           - id: identity-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
@@ -745,7 +595,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.exact-identity
                 covers: [FEAT-IDENTITY-001#binding.implementation/target.target-resolver]
-                runner: { runner: cargo-test, arguments: { package: mitase-workspace, test: tests::heading_selectors_reject_ambiguity } }
           - id: index-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
@@ -754,7 +603,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.graph-index
                 covers: [FEAT-INDEX-001#binding.implementation/target.spec-index]
-                runner: { runner: cargo-test, arguments: { package: mitase-workspace, test: tests::nested_spec_directories_load_from_noncanonical_workspace_roots } }
           - id: ownership-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
@@ -763,7 +611,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.ownership-resolution
                 covers: [FEAT-OWNERSHIP-001#binding.implementation/target.ownership-ref]
-                runner: { runner: cargo-test, arguments: { package: mitase-workspace, test: tests::planned_features_do_not_own_active_artifacts } }
           - id: readiness-test
             adapter: rust
             path: crates/mitase-validation/src/readiness.rs
@@ -772,7 +619,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.readiness-ladder
                 covers: [FEAT-READINESS-001#binding.implementation/target.readiness-evaluate]
-                runner: { runner: cargo-test, arguments: { package: mitase-validation, test: readiness::tests::readiness_levels_add_axes_monotonically } }
           - id: change-validation-test
             adapter: rust
             path: crates/mitase-validation/src/lib.rs
@@ -781,7 +627,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.change-validation
                 covers: [FEAT-CHANGE-VALIDATION-001#binding.implementation/target.change-validate]
-                runner: { runner: cargo-test, arguments: { package: mitase-validation, test: tests::validate_reports_deleted_criterion_without_artifact_update } }
           - id: contract-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
@@ -790,7 +635,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.contract-closure
                 covers: [FEAT-CONTRACT-001#binding.implementation/target.contract-model]
-                runner: { runner: cargo-test, arguments: { package: mitase-spec-model, test: tests::binding_level_relations_and_non_target_contract_refs_are_rejected } }
       - id: delivery-verification
         role: verification
         facet: capability-verification
@@ -804,7 +648,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.cli-entrypoints
                 covers: [FEAT-CLI-001#binding.implementation/target.cli-run]
-                runner: { runner: cargo-test-integration, arguments: { package: mitase, harness: v1_cli, test: current_workspace_checks_and_reports_configured_readiness } }
           - id: lsp-test
             adapter: rust
             path: src/lsp/handlers.rs
@@ -813,7 +656,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.lsp-navigation
                 covers: [FEAT-LSP-001#binding.implementation/target.lsp-server]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: lsp::handlers::tests::handle_hover_renders_each_spec_layer } }
           - id: lsp-diagnostics-test
             adapter: rust
             path: src/lsp/handlers.rs
@@ -822,7 +664,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.lsp-navigation
                 covers: [FEAT-LSP-001#binding.implementation/target.lsp-server]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: lsp::handlers::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents } }
           - id: docs-test
             adapter: rust
             path: tests/v1_cli.rs
@@ -831,7 +672,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.docs-generation
                 covers: [FEAT-DOCS-001#binding.implementation/target.generated-index]
-                runner: { runner: cargo-test-integration, arguments: { package: mitase, harness: v1_cli, test: generated_spec_reference_covers_every_source_document } }
           - id: docs-path-helper
             adapter: rust
             path: tests/v1_cli.rs
@@ -840,7 +680,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.docs-generation
                 covers: [FEAT-DOCS-001#binding.implementation/target.generated-index]
-                runner: { runner: cargo-test-integration, arguments: { package: mitase, harness: v1_cli, test: generated_spec_reference_covers_every_source_document } }
           - id: facet-projection-unit-test
             adapter: rust
             path: src/facet_projection.rs
@@ -849,7 +688,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
                 covers: [FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: facet_projection::tests::projects_multiple_facets_for_one_criterion } }
           - id: facet-projection-opaque-test
             adapter: rust
             path: src/facet_projection.rs
@@ -858,16 +696,14 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
                 covers: [FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: facet_projection::tests::keeps_opaque_facets_and_lists_non_semantic_targets } }
-          - id: facet-projection-invalid-runner-test
+          - id: facet-projection-declaration-test
             adapter: rust
             path: src/facet_projection.rs
-            selector: { kind: symbol, name: tests::invalid_runner_metadata_aggregates_to_unverified_without_passed_language }
+            selector: { kind: symbol, name: tests::verification_projection_reports_declaration_without_execution_result }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
                 covers: [FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: facet_projection::tests::invalid_runner_metadata_aggregates_to_unverified_without_passed_language } }
           - id: facet-projection-cli-test
             adapter: rust
             path: tests/v1_cli.rs
@@ -876,7 +712,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
                 covers: [FEAT-FACET-PROJECTION-001#binding.implementation/target.facet-projection]
-                runner: { runner: cargo-test-integration, arguments: { package: mitase, harness: v1_cli, test: report_facets_projects_explicit_facets_with_declared_verification } }
       - id: bootstrap-verification
         role: verification
         facet: capability-verification
@@ -890,7 +725,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
                 covers: [FEAT-INIT-001#binding.implementation/target.init-plan]
-                runner: { runner: cargo-test, arguments: { package: mitase, test: init::tests::default_plan_creates_minimal_config_and_marker } }
           - id: init-acceptance-test
             adapter: rust
             path: tests/v1_cli.rs
@@ -899,8 +733,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
                 covers: [FEAT-INIT-001#binding.implementation/target.init-plan]
-                runner: { runner: cargo-test-integration, arguments: { package: mitase, harness: v1_cli, test: initialized_workspace_passes_check_after_commit } }
-
   - id: REQ-CAPABILITY-002
     title: Multi-language inventory
     description: Semantic inventories expose stable, profile-aware artifact identities across supported languages and structured formats.
@@ -933,7 +765,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.inventory-registry]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::language_aware_profile_discovers_each_supported_semantic_boundary } }
           - id: javascript-export-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
@@ -942,7 +773,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.inventory-registry]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::javascript_exports_promote_local_symbols_and_model_export_forms_explicitly } }
           - id: json-openapi-resolution-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
@@ -951,7 +781,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.inventory-registry]
-                runner: { runner: cargo-test, arguments: { package: mitase-workspace, test: tests::json_openapi_operations_resolve_to_their_exact_escaped_pointer_span } }
           - id: stable-identity-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
@@ -960,7 +789,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.stable-identity
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.semantic-diff]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames } }
           - id: semantic-diff-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
@@ -969,7 +797,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.semantic-diff
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.semantic-diff]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::semantic_diff_distinguishes_public_private_rename_and_deletion } }
           - id: visibility-transition-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
@@ -978,5 +805,4 @@ requirements:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.semantic-diff
                 covers: [FEAT-INVENTORY-001#binding.implementation/target.semantic-diff]
-                runner: { runner: cargo-test, arguments: { package: mitase-inventory, test: tests::semantic_diff_names_visibility_transitions_without_downgrading_public_removal } }
 ```

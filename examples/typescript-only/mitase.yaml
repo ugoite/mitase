@@ -14,4 +14,3 @@ validation:
     limits: { max_ownership_scope_units: 64 }
   changed:
     require_owned_changes: false
-verification: { runners: {} }

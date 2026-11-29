@@ -4,10 +4,9 @@ use mitase_spec_model::{
     ArtifactBinding, ArtifactTarget, BindingRole, BoundTargetRef, Criterion, ExactSelector,
     Feature, ItemStatus, LocalAnchorKind, LocalId, Philosophy, Policy, Priority, RepoPath,
     Requirement as CanonicalRequirement, SemanticDocument, SpecAnchor, SpecId, TargetClaim,
-    VerificationRunnerRef,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{error::Error, fmt};
 
 /// Schema identifier for the human-facing v0.2 authoring contract.
 pub const AUTHORING_SCHEMA: &str = "mitase/authoring/v2";
@@ -173,7 +172,7 @@ impl AuthoringDocument {
 /// The minimal common-case v0.2 authoring contract.
 ///
 /// The requirement text, criterion statement, binding responsibilities,
-/// claims, and verification runner remain explicit. Only mechanical target
+/// claims remain explicit. Only mechanical target
 /// details are eligible for defaults or unique inference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,9 +248,6 @@ pub struct ShortVerificationTarget {
 pub struct ShortVerificationClaim {
     pub criterion: LocalId,
     pub covers: Vec<LocalId>,
-    pub runner: String,
-    #[serde(default)]
-    pub arguments: BTreeMap<String, String>,
 }
 
 impl ShortRequirement {
@@ -396,10 +392,6 @@ impl ShortRequirement {
                 claims: vec![TargetClaim::Verifies {
                     criterion: verification_criterion,
                     covers: covered_targets,
-                    runner: VerificationRunnerRef {
-                        runner: self.verification.target.verifies.runner.clone(),
-                        arguments: self.verification.target.verifies.arguments.clone(),
-                    },
                 }],
             }],
         };
@@ -757,7 +749,6 @@ requirement:
       verifies:
         criterion: behavior
         covers: [source]
-        runner: cargo-test
 "#;
 
     #[test]
@@ -794,10 +785,6 @@ requirement:
                         .parse()
                         .unwrap()
                 ],
-                runner: VerificationRunnerRef {
-                    runner: "cargo-test".into(),
-                    arguments: BTreeMap::new(),
-                },
             }]
         );
         assert_eq!(
@@ -819,6 +806,16 @@ requirement:
                 "requirement.verification.target.adapter=rust",
             ]
         );
+    }
+
+    #[test]
+    fn short_contract_rejects_runner_command_metadata() {
+        let source = SHORT_DOCUMENT.replace(
+            "covers: [source]",
+            "covers: [source]\n        runner: cargo-test",
+        );
+        let error = AuthoringDocument::parse(&source).expect_err("runner metadata is retired");
+        assert!(error.contains("runner"), "unexpected parse error: {error}");
     }
 
     #[test]

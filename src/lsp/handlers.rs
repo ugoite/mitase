@@ -1321,7 +1321,7 @@ mod tests {
                 "    target:\n",
                 "      adapter: rust\n",
                 "      path: src/lib.rs\n",
-                "      verifies: { criterion: behavior, covers: [source], runner: cargo-test }\n",
+                "      verifies: { criterion: behavior, covers: [source] }\n",
             ),
         )
         .expect("invalid authoring document");

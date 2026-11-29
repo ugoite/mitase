@@ -26,5 +26,3 @@ requirement:
       verifies:
         criterion: exact-behavior
         covers: [source]
-        runner: cargo-test
-        arguments: { package: first-run, test: example_is_available }

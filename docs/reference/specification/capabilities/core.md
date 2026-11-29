@@ -109,12 +109,6 @@ description: "Generated reference for docs/mitase/features/capabilities/core.yam
           - **selector**:
             - **kind**: module
             - **name**: lib::ReadinessLimits
-        - **id**: project-config-verification
-          - **adapter**: rust
-          - **path**: crates/mitase-project-model/src/lib.rs
-          - **selector**:
-            - **kind**: module
-            - **name**: lib::VerificationConfig
         - **id**: project-config-tests
           - **adapter**: rust
           - **path**: crates/mitase-project-model/src/lib.rs
@@ -544,10 +538,6 @@ features:
             adapter: rust
             path: crates/mitase-project-model/src/lib.rs
             selector: { kind: module, name: 'lib::ReadinessLimits' }
-          - id: project-config-verification
-            adapter: rust
-            path: crates/mitase-project-model/src/lib.rs
-            selector: { kind: module, name: 'lib::VerificationConfig' }
           - id: project-config-tests
             adapter: rust
             path: crates/mitase-project-model/src/lib.rs

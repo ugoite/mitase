@@ -14,8 +14,10 @@ mitase report pr --base origin/main --head HEAD --format markdown
 mitase report pr --base <base-sha> --head <head-sha> --format json
 ```
 
-JSON uses the `mitase/cli/v1` envelope and identifies its report payload with
-`mitase/pr-context-report/v1`. JSON and Markdown render the same typed report.
+JSON uses the `mitase/cli/v2` envelope and identifies its report payload with
+`mitase/pr-context-report/v2`. Verification evidence includes exact declared
+relations and structural assessments; it carries no runner command or result.
+JSON and Markdown render the same typed report.
 Items and their evidence are sorted deterministically.
 
 The report lists changed files and resolvable symbols, direct Binding owners,

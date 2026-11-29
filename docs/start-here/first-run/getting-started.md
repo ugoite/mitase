@@ -19,8 +19,8 @@ think about is your Requirement, not configuration:
 
 - `mitase.yaml` with one line: `schema: mitase/config/v1`. Repository
   conventions resolve the standard spec root, excludes, inventory discovery,
-  validation defaults, and runner presets; run
-  `mitase config effective .` to see exactly what was resolved.
+  and validation defaults; run `mitase config effective .` to see exactly
+  what was resolved.
 - `docs/mitase/.gitkeep`, so the default spec root exists even after a fresh
   clone.
 
@@ -56,7 +56,7 @@ For output formats, exit codes, and the stable machine contract, see the
 [complete CLI contract](../../workflows/repository/cli-machine-contract.md):
 `--format text` is the default human view, `--format compact` keeps one
 record per line for CI, and `--format json` carries the top-level
-`schema_version: "mitase/cli/v1"`.
+`schema_version: "mitase/cli/v2"`.
 
 ## Is mitase right for this repository?
 

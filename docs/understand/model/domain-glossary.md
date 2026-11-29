@@ -101,9 +101,10 @@ selector, or conflicting owner.
 ## Derived status
 
 A status calculated from current repository evidence. For example, a Feature
-can be reported as `verified` only when its required Bindings resolve and its
-Criteria have valid Verification Claims. A human declaration that disagrees
-with derived evidence is a diagnostic.
+can be reported as `declared` only when its required Bindings resolve and its
+Criteria have valid Verification Claims. This is structural evidence; it does
+not mean a test ran or passed. A human declaration that disagrees with derived
+evidence is a diagnostic.
 
 ## External execution tool
 

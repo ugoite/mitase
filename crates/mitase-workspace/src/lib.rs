@@ -3268,7 +3268,6 @@ mod tests {
                 "      strategy: merge-base\n",
                 "      against: origin/main\n",
                 "    require_owned_changes: true\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -3315,7 +3314,6 @@ mod tests {
                 "  preset: strict\n",
                 "  readiness: { target: 'off', limits: { max_ownership_scope_units: 64 } }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -3355,7 +3353,6 @@ mod tests {
                 "      verifies:\n",
                 "        criterion: behavior\n",
                 "        covers: [source]\n",
-                "        runner: cargo-test\n",
             ),
         )
         .expect("authoring requirement");
@@ -3443,7 +3440,7 @@ mod tests {
             "    target:\n",
             "      adapter: rust\n",
             "      path: src/lib.rs\n",
-            "      verifies: { criterion: behavior, covers: [source], runner: cargo-test }\n",
+            "      verifies: { criterion: behavior, covers: [source] }\n",
         );
         fs::write(
             tempdir
@@ -3512,7 +3509,6 @@ mod tests {
             "      verifies:\n",
             "        criterion: behavior\n",
             "        covers: [source]\n",
-            "        runner: cargo-test\n",
             "\n",
         );
         let path = tempdir
@@ -3582,7 +3578,6 @@ mod tests {
                 "  preset: strict\n",
                 "  readiness: { target: 'off', limits: { max_ownership_scope_units: 64 } }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -3657,7 +3652,6 @@ mod tests {
                 "    target: 'off'\n",
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -3695,7 +3689,6 @@ mod tests {
                 "              - kind: verifies\n",
                 "                criterion: REQ-TEST-001#criterion.api\n",
                 "                covers: [FEAT-TEST-001#binding.implementation/target.api]\n",
-                "                runner: { runner: cargo-test, arguments: { package: test, test: api } }\n",
             ),
         )
         .expect("feature");
@@ -3788,7 +3781,6 @@ mod tests {
                 "  preset: standard\n",
                 "  readiness: { target: off, limits: { max_ownership_scope_units: 64 } }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");

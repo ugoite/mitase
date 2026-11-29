@@ -246,7 +246,6 @@ pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport
             });
 
             let verification = verification_subject(
-                workspace,
                 index,
                 criterion,
                 std::slice::from_ref(implementation),
@@ -263,7 +262,6 @@ pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport
 
         if implementations.is_empty() {
             let verification = verification_subject(
-                workspace,
                 index,
                 criterion,
                 &implementations,
@@ -426,7 +424,6 @@ fn implemented_feature_subjects(
 }
 
 fn verification_subject(
-    workspace: &SpecWorkspace,
     index: &SpecIndex,
     criterion: &SpecAnchor,
     implementations: &[BoundTargetRef],
@@ -446,7 +443,7 @@ fn verification_subject(
                     criterion: criterion.clone(),
                 },
             )
-            .is_ok_and(|(_, _, covers)| covers.contains(implementation))
+            .is_ok_and(|(_, covers)| covers.contains(implementation))
         });
         if !covered {
             blockers.push(format!(
@@ -478,38 +475,8 @@ fn verification_subject(
             target: verification.clone(),
             criterion: criterion.clone(),
         };
-        let (_, runner_ref, _) = match crate::resolve_verification_claim(index, &claim) {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                blockers.push(error.to_string());
-                continue;
-            }
-        };
-        if !workspace
-            .config
-            .verification
-            .runners
-            .contains_key(&runner_ref.runner)
-        {
-            blockers.push(format!(
-                "verification runner {} is not configured",
-                runner_ref.runner
-            ));
-        }
-        let configured = workspace
-            .config
-            .verification
-            .runners
-            .get(&runner_ref.runner);
-        if configured.is_some_and(|runner| runner.executable.trim().is_empty()) {
-            blockers.push(format!(
-                "verification runner {} has no executable metadata",
-                runner_ref.runner
-            ));
-        } else if !crate::verification_runner_is_complete(&workspace.config, runner_ref) {
-            blockers.push(format!(
-                "verification target {verification} has incomplete runner metadata"
-            ));
+        if let Err(error) = crate::resolve_verification_claim(index, &claim) {
+            blockers.push(error.to_string());
         }
     }
     ReadinessSubject {
@@ -573,20 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn readiness_inspection_does_not_execute_configured_runners() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("workspace root")
-            .to_path_buf();
-        let mut workspace = SpecWorkspace::load(root).expect("workspace");
-        for runner in workspace.config.verification.runners.values_mut() {
-            runner.executable = "/definitely-not-an-executable".into();
-        }
-        let index = workspace.index().expect("index");
-        evaluate(&workspace, &index);
-    }
-
     #[test]
     fn readiness_reports_every_current_implemented_criterion() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

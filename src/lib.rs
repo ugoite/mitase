@@ -34,7 +34,7 @@ struct ValidationInputs {
     change_scope: Option<String>,
 }
 
-const JSON_SCHEMA_VERSION: &str = "mitase/cli/v1";
+const JSON_SCHEMA_VERSION: &str = "mitase/cli/v2";
 
 #[derive(Serialize)]
 struct JsonResponse<'a, T: Serialize> {

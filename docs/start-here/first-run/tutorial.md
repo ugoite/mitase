@@ -24,7 +24,7 @@ mitase check . --format json
 
 Compact output keeps the outcome and each diagnostic on one line. JSON keeps
 the same validation payload fields and adds the top-level
-`schema_version: "mitase/cli/v1"`. The command exit code remains the authority
+`schema_version: "mitase/cli/v2"`. The command exit code remains the authority
 for automation; see the [CLI machine contract](../../workflows/repository/cli-machine-contract.md)
 for the exit-code matrix.
 
@@ -59,14 +59,12 @@ requirement:
       verifies:
         criterion: exact-behavior
         covers: [source]
-        runner: cargo-test
-        arguments: { package: first-run, test: example_is_available }
 ```
 
 The short form supplies only mechanical details: binding and target IDs,
 file selectors, and a unique adapter inferred from each file extension. The
-criterion text, binding responsibilities, claim relationships, coverage, and
-verification runner remain explicit. The checked-in
+criterion text, binding responsibilities, claim relationships, and coverage
+remain explicit. The checked-in
 [`fixtures/first-run-short`](https://github.com/ugoite/mitase/tree/main/fixtures/first-run-short)
 is the CI acceptance copy of this tutorial path.
 
