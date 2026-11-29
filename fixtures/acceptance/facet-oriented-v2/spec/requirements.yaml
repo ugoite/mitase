@@ -31,12 +31,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
                 covers: [FEAT-FACET-001#binding.core/target.create-entry]
-                runner:
-                  runner: cargo-test
-                  arguments:
-                    package: facet-tests
-                    harness: test_facet
-                    test: test_core_creation
           - id: core-recovery-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
@@ -45,12 +39,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.recovery
                 covers: [FEAT-FACET-001#binding.core/target.delete-entry]
-                runner:
-                  runner: cargo-test
-                  arguments:
-                    package: facet-tests
-                    harness: test_facet
-                    test: test_core_recovery
           - id: frontend-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
@@ -59,12 +47,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
                 covers: [FEAT-FACET-001#binding.frontend/target.entry-api]
-                runner:
-                  runner: cargo-test
-                  arguments:
-                    package: facet-tests
-                    harness: test_facet
-                    test: test_frontend_creation
           - id: mcp-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
@@ -73,12 +55,6 @@ requirements:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
                 covers: [FEAT-FACET-001#binding.mcp/target.save]
-                runner:
-                  runner: cargo-test
-                  arguments:
-                    package: facet-tests
-                    harness: test_facet
-                    test: test_mcp_save
           - id: batch-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
@@ -87,9 +63,3 @@ requirements:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
                 covers: [FEAT-FACET-001#binding.weird/target.batch-tool]
-                runner:
-                  runner: cargo-test
-                  arguments:
-                    package: facet-tests
-                    harness: test_facet
-                    test: test_batch_tool

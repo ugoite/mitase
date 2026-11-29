@@ -17,8 +17,3 @@ validation:
   changed:
     baseline: { strategy: parent }
     require_owned_changes: false
-verification:
-  runners:
-    cargo-test:
-      executable: cargo
-      arguments: [test, -p, "{package}", --test, "{harness}", "{test}", --, --exact]

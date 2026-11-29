@@ -115,15 +115,6 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
                 ""
             }
         ));
-        if let Some(runner) = &item.runner {
-            out.push_str(&format!(
-                "  - Runner: `{}`; claim arguments `{}`; base config `{}`; head config `{}`\n",
-                runner.id,
-                serde_json::to_string(&runner.claim_arguments).unwrap_or_default(),
-                serde_json::to_string(&runner.base).unwrap_or_default(),
-                serde_json::to_string(&runner.head).unwrap_or_default(),
-            ));
-        }
     }
     out.push_str("\n> A valid declaration describes resolvable evidence; it does not mean a test ran or passed.\n\n");
     out.push_str("## Evidence Gaps\n\n");
@@ -193,8 +184,8 @@ mod tests {
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
         let report = PrContextReport {
-            schema_version: "mitase/cli/v1".into(),
-            contract_version: "mitase/pr-context-report/v1".into(),
+            schema_version: "mitase/cli/v2".into(),
+            contract_version: "mitase/pr-context-report/v2".into(),
             revision: RevisionContext {
                 base_sha: "base".into(),
                 head_sha: "head".into(),

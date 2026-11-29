@@ -19,8 +19,8 @@ mitase config effective .
 
 `init` writes the minimal `mitase.yaml` and the spec-root marker. Repository
 conventions resolve the standard spec root, excludes, inventory discovery,
-validation defaults, and runner presets from the existing checkout, so `config
-effective` shows what Mitase already recognizes before you write any
+validation defaults from the existing checkout, so `config effective` shows
+what Mitase already recognizes before you write any
 configuration. Add explicit settings to `mitase.yaml` only where the resolved
 output misses something your first capability needs, such as a non-default
 spec root or an inventory provider the discovery did not pick up.
@@ -36,7 +36,7 @@ Add one Philosophy → Policy → Requirement → Feature chain. The capability 
 
 - the Requirement and Feature are `implemented`;
 - each implementation target satisfies a specific implemented criterion;
-- each implementation target has exact configured verification whose `covers` list names that target;
+- each implementation target has an exact declared verification relation whose `covers` list names that target;
 - ownership is exact or a bounded capability-level module/file scope;
 - the criterion has current exact target and verification evidence.
 

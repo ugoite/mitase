@@ -31,8 +31,7 @@ mitase config effective . --format json
 The output includes `applied_conventions`. Explicit values always win over
 conventions. The initial conventions cover the standard spec root and
 excludes, one default inventory profile, Rust/JavaScript/TypeScript source and
-test discovery, validation defaults, and repository-specific common runner
-presets. Authoring validation defaults to a maximum of 1000 nonblank source
+test discovery, and validation defaults. Authoring validation defaults to a maximum of 1000 nonblank source
 lines and 12 semantic top-level items per file:
 
 ```yaml
@@ -107,11 +106,6 @@ validation:
   changed:
     baseline: { strategy: merge-base, against: origin/main }
     require_owned_changes: true
-verification:
-  runners:
-    cargo-test:
-      executable: cargo
-      arguments: [test, -p, "{package}", "{test}", --, --exact]
 ```
 
 ## Place the Rust build cache on another volume
@@ -145,10 +139,9 @@ Key fields:
   normalized Philosophy, Policy, Requirement, or Feature items in one document
   (default `12`).
 - `validation.changed.baseline`: optional Git baseline for change validation.
-- `verification.runners`: declarative verifier identities referenced by exact
-  Verification Claims. Their executable and argument templates describe the
-  external runner contract; readiness and validation inspect completeness but
-  never execute a verifier or infer a pass result.
+- Verification relations identify exact test or trusted checker artifacts.
+  Mitase checks their structure and does not record execution commands or
+  pass results.
 
 Readiness evaluates the entire current implemented specification at the configured repository-wide target. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
 

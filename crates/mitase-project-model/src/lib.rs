@@ -26,8 +26,6 @@ pub struct ProjectConfig {
     pub inventory: InventoryConfig,
     pub validation: ValidationConfig,
     #[serde(default)]
-    pub verification: VerificationConfig,
-    #[serde(default)]
     pub review: ReviewConfig,
 }
 
@@ -43,8 +41,6 @@ pub struct ProjectConfigInput {
     pub inventory: InventoryConfigInput,
     #[serde(default)]
     pub validation: ValidationConfigInput,
-    #[serde(default)]
-    pub verification: Option<VerificationConfig>,
     #[serde(default)]
     pub review: Option<ReviewConfig>,
 }
@@ -198,15 +194,6 @@ impl ProjectConfigInput {
         let inventory =
             resolve_inventory(self.inventory, root, &spec_roots, &mut applied_conventions)?;
         let validation = resolve_validation(self.validation, &mut applied_conventions)?;
-        let verification = match self.verification {
-            Some(verification) => verification,
-            None => {
-                applied_conventions.push("verification.runners=repository-presets".into());
-                VerificationConfig {
-                    runners: discovered_runner_presets(root),
-                }
-            }
-        };
         let review = self.review.unwrap_or_default();
         let mut review_rule_ids = BTreeSet::new();
         for rule in &review.always {
@@ -244,7 +231,6 @@ impl ProjectConfigInput {
                 workspace,
                 inventory,
                 validation,
-                verification,
                 review,
             },
             applied_conventions,
@@ -512,52 +498,6 @@ fn discover_inventory_providers(
     providers
 }
 
-fn discovered_runner_presets(root: &Path) -> BTreeMap<String, VerificationRunner> {
-    let mut runners = BTreeMap::new();
-    if root.join("Cargo.toml").is_file() {
-        runners.insert(
-            "cargo-test".into(),
-            VerificationRunner {
-                executable: "cargo".into(),
-                arguments: vec![
-                    "test".into(),
-                    "-p".into(),
-                    "{package}".into(),
-                    "{test}".into(),
-                    "--".into(),
-                    "--exact".into(),
-                ],
-            },
-        );
-        runners.insert(
-            "cargo-test-integration".into(),
-            VerificationRunner {
-                executable: "cargo".into(),
-                arguments: vec![
-                    "test".into(),
-                    "-p".into(),
-                    "{package}".into(),
-                    "--test".into(),
-                    "{harness}".into(),
-                    "{test}".into(),
-                    "--".into(),
-                    "--exact".into(),
-                ],
-            },
-        );
-    }
-    if root.join("package.json").is_file() {
-        runners.insert(
-            "node-test".into(),
-            VerificationRunner {
-                executable: "npm".into(),
-                arguments: vec!["test".into()],
-            },
-        );
-    }
-    runners
-}
-
 fn mapping_value<const N: usize>(entries: [(&str, serde_yaml::Value); N]) -> serde_yaml::Value {
     serde_yaml::Value::Mapping(
         entries
@@ -664,12 +604,6 @@ pub struct ReadinessConfig {
 pub struct ReadinessLimits {
     pub max_ownership_scope_units: usize,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerificationConfig {
-    #[serde(default)]
-    pub runners: BTreeMap<String, VerificationRunner>,
-}
 /// Additional specification items to include in review reports when any
 /// configured repository path pattern matches a changed path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -685,13 +619,6 @@ pub struct AlwaysReviewRule {
     pub id: String,
     pub paths: Vec<RepoPathPattern>,
     pub items: Vec<String>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerificationRunner {
-    pub executable: String,
-    #[serde(default)]
-    pub arguments: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -733,7 +660,6 @@ validation:
     target: traceable
     limits: { max_ownership_scope_units: 64 }
   changed: { require_owned_changes: true }
-verification: { runners: {} }
 "#;
         let config: ProjectConfig = serde_yaml::from_str(source).expect("project config");
         assert_eq!(
@@ -766,6 +692,9 @@ verification: { runners: {} }
         assert!(
             serde_yaml::from_str::<ProjectConfig>(&format!("{source}unknown: true\n")).is_err()
         );
+        let runner_config = format!("{source}verification: {{ runners: {{}} }}\n");
+        assert!(serde_yaml::from_str::<ProjectConfig>(&runner_config).is_err());
+        assert!(serde_yaml::from_str::<ProjectConfigInput>(&runner_config).is_err());
         let scoped_readiness = source.replace(
             "    target: traceable\n",
             "    target: traceable\n    probes: { public_entrypoints: all }\n",
@@ -812,7 +741,12 @@ verification: { runners: {} }
                 .providers
                 .contains_key("rust")
         );
-        assert!(effective.verification.runners.contains_key("cargo-test"));
+        assert!(
+            effective
+                .applied_conventions
+                .iter()
+                .all(|convention| !convention.starts_with("verification.runners"))
+        );
         assert!(
             effective
                 .applied_conventions
@@ -958,7 +892,6 @@ validation:
     target: traceable
     limits: { max_ownership_scope_units: 12 }
   changed: { require_owned_changes: true }
-verification: { runners: {} }
 "#;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let effective = EffectiveProjectConfig::from_source(&root, source).expect("full config");

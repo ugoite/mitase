@@ -8,7 +8,7 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v1";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v2";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -72,24 +72,9 @@ pub struct VerificationEvidence {
     pub criterion: String,
     pub claim: TargetClaim,
     pub target: String,
-    pub runner: Option<VerificationRunnerMetadata>,
     pub base_assessment: Option<VerificationAssessment>,
     pub head_assessment: Option<VerificationAssessment>,
     pub evidence_lost: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct VerificationRunnerMetadata {
-    pub id: String,
-    pub claim_arguments: BTreeMap<String, String>,
-    pub base: Option<ConfiguredRunner>,
-    pub head: Option<ConfiguredRunner>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ConfiguredRunner {
-    pub executable: String,
-    pub argument_template: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -535,8 +520,8 @@ pub fn build_pr_context_report(
 
     let mut verifications = BTreeMap::new();
     for criterion in affected_criteria {
-        let base_claims = claim_assessments(&base.config, base_index, &criterion);
-        let head_claims = claim_assessments(&head.config, head_index, &criterion);
+        let base_claims = claim_assessments(base_index, &criterion);
+        let head_claims = claim_assessments(head_index, &criterion);
         let claims: BTreeSet<_> = base_claims
             .keys()
             .chain(head_claims.keys())
@@ -548,14 +533,12 @@ pub fn build_pr_context_report(
             let declaration = claim_declaration(base_index, &criterion, &claim)
                 .or_else(|| claim_declaration(head_index, &criterion, &claim))
                 .expect("indexed verification target retains its declaration");
-            let runner = runner_metadata(base, head, &declaration);
             verifications.insert(
                 (criterion.to_string(), claim.clone()),
                 VerificationEvidence {
                     criterion: criterion.to_string(),
                     claim: declaration,
                     target: claim,
-                    runner,
                     evidence_lost: before
                         .as_ref()
                         .is_some_and(|a| a.status == VerificationAssessmentStatus::Valid)
@@ -595,7 +578,7 @@ pub fn build_pr_context_report(
         })
         .collect();
     PrContextReport {
-        schema_version: "mitase/cli/v1".into(),
+        schema_version: "mitase/cli/v2".into(),
         contract_version: PR_CONTEXT_REPORT_VERSION.into(),
         revision: RevisionContext {
             base_sha,
@@ -636,35 +619,7 @@ fn claim_declaration(
         })
 }
 
-fn runner_metadata(
-    base: &SpecWorkspace,
-    head: &SpecWorkspace,
-    claim: &TargetClaim,
-) -> Option<VerificationRunnerMetadata> {
-    let TargetClaim::Verifies { runner, .. } = claim else {
-        return None;
-    };
-    let configured = |workspace: &SpecWorkspace| {
-        workspace
-            .config
-            .verification
-            .runners
-            .get(&runner.runner)
-            .map(|runner| ConfiguredRunner {
-                executable: runner.executable.clone(),
-                argument_template: runner.arguments.clone(),
-            })
-    };
-    Some(VerificationRunnerMetadata {
-        id: runner.runner.clone(),
-        claim_arguments: runner.arguments.clone(),
-        base: configured(base),
-        head: configured(head),
-    })
-}
-
 fn claim_assessments(
-    config: &mitase_project_model::ProjectConfig,
     index: &SpecIndex,
     criterion: &SpecAnchor,
 ) -> BTreeMap<String, VerificationAssessment> {
@@ -675,7 +630,7 @@ fn claim_assessments(
         .into_iter()
         .flatten()
     {
-        let assessment = assess_verification_claim(config, index, target, criterion);
+        let assessment = assess_verification_claim(index, target, criterion);
         out.insert(target.to_string(), assessment);
     }
     out

@@ -305,7 +305,6 @@ pub enum TargetClaim {
     Verifies {
         criterion: SpecAnchor,
         covers: Vec<BoundTargetRef>,
-        runner: VerificationRunnerRef,
     },
     Documents {
         anchor: SpecAnchor,
@@ -322,14 +321,6 @@ pub enum TargetClaim {
     Evidences {
         anchor: SpecAnchor,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerificationRunnerRef {
-    pub runner: String,
-    #[serde(default)]
-    pub arguments: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

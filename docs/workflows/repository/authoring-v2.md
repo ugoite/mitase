@@ -45,12 +45,10 @@ requirement:
       verifies:
         criterion: behavior
         covers: [source]
-        runner: cargo-test
-        arguments: { package: demo, test: example_behavior }
 ```
 
-Requirement and criterion meaning, binding responsibilities, claims, and the
-verification runner metadata are explicit. A standalone short requirement is
+Requirement and criterion meaning, binding responsibilities, and claims are
+explicit. A standalone short requirement is
 a valid seed workspace: its implementation and verification bindings
 compile into the semantic requirements representation, and an empty
 `criterion.governed_by` relation means that the slice has not yet introduced a
@@ -115,6 +113,6 @@ The only additional omission supported by the corpus audit is an empty
 `criterion.governed_by` list. An absent list means exactly the same empty
 relation set and does not infer a governing policy. Requirement text, status,
 priority, criterion kind and statement, binding facets and responsibilities,
-claims, coverage, and runners remain required. Adapter inference remains
+claims and coverage remain required. Adapter inference remains
 fail-closed: Rust paths have one candidate, while overlapping formats such as
 Markdown and JSON require an explicit adapter.

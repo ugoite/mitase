@@ -27,9 +27,3 @@ requirements:
               - kind: verifies
                 criterion: REQ-OPS-006#criterion.cli-surface
                 covers: [FEAT-OPS-001#binding.implementation/target.config]
-                runner:
-                  runner: cargo-test-integration
-                  arguments:
-                    package: ugoite-cli
-                    harness: test_cli_req_ops_006_config_helpers
-                    test: test_cli_req_ops_006_config_path_precedence_and_home_fallback

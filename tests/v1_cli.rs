@@ -27,7 +27,7 @@ fn current_workspace_checks_and_reports_configured_readiness() {
     assert_eq!(check.status.code(), Some(0));
     assert!(check.stderr.is_empty());
     let check_result: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
-    assert_eq!(check_result["schema_version"], "mitase/cli/v1");
+    assert_eq!(check_result["schema_version"], "mitase/cli/v2");
     assert!(check_result["diagnostics"].is_array());
 
     let output = Command::cargo_bin("mitase")
@@ -37,7 +37,7 @@ fn current_workspace_checks_and_reports_configured_readiness() {
         .unwrap();
     assert!(output.status.success());
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["schema_version"], "mitase/cli/v1");
+    assert_eq!(report["schema_version"], "mitase/cli/v2");
     assert_eq!(report["target"], "traceable");
 }
 
@@ -223,7 +223,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
     fs::write(temp.path().join("new-unbound.md"), "unbound artifact\n").unwrap();
     git(&["add", "new-unbound.md"]);
     let requirement = fs::read_to_string(&requirement_path).unwrap();
-    let marker = "            claims:\n              - kind: verifies\n                criterion: REQ-OPS-006#criterion.cli-surface\n                covers: [FEAT-OPS-001#binding.implementation/target.config]\n                runner:\n                  runner: cargo-test-integration\n                  arguments:\n                    package: ugoite-cli\n                    harness: test_cli_req_ops_006_config_helpers\n                    test: test_cli_req_ops_006_config_path_precedence_and_home_fallback\n";
+    let marker = "            claims:\n              - kind: verifies\n                criterion: REQ-OPS-006#criterion.cli-surface\n                covers: [FEAT-OPS-001#binding.implementation/target.config]\n";
     assert!(
         requirement.contains(marker),
         "verification claim fixture must exist"
@@ -268,7 +268,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
         "identical commit pairs must render deterministically"
     );
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(report["schema_version"], "mitase/cli/v1");
+    assert_eq!(report["schema_version"], "mitase/cli/v2");
     assert_eq!(report["revision"]["base_sha"], base);
     assert_eq!(report["revision"]["head_sha"], head);
     assert!(
@@ -313,14 +313,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
         report["verification_evidence"][0]["claim"]["kind"],
         "verifies"
     );
-    assert_eq!(
-        report["verification_evidence"][0]["runner"]["id"],
-        "cargo-test-integration"
-    );
-    assert_eq!(
-        report["verification_evidence"][0]["runner"]["base"]["executable"],
-        "report-must-not-run"
-    );
+    assert!(report["verification_evidence"][0].get("runner").is_none());
     assert_eq!(
         report["verification_evidence"][0]["base_assessment"]["status"],
         "valid"
@@ -422,10 +415,10 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
         "identical workspaces must render deterministically"
     );
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(report["schema_version"], "mitase/cli/v1");
+    assert_eq!(report["schema_version"], "mitase/cli/v2");
     assert_eq!(
         report["contract_version"],
-        "mitase/facet-projection-report/v1"
+        "mitase/facet-projection-report/v2"
     );
     assert_eq!(report["source"], "FEAT-FACET-001");
     assert_eq!(report["source_kind"], "feature");
@@ -469,7 +462,7 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
     );
     for row in creation["facets"].as_array().unwrap() {
         assert_eq!(row["feature"], "FEAT-FACET-001");
-        assert_eq!(row["declared_verification"]["status"], "verified");
+        assert_eq!(row["declared_verification"]["status"], "declared");
         assert!(
             row["declared_verification"]["verification_targets"]
                 .as_array()
@@ -621,12 +614,12 @@ fn report_facets_keeps_operation_style_features_valid() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["contract_version"],
-        "mitase/facet-projection-report/v1"
+        "mitase/facet-projection-report/v2"
     );
     assert_eq!(report["criteria"].as_array().unwrap().len(), 1);
     let row = &report["criteria"][0]["facets"][0];
     assert_eq!(row["facet"], "cli");
-    assert_eq!(row["declared_verification"]["status"], "verified");
+    assert_eq!(row["declared_verification"]["status"], "declared");
 
     let show = Command::cargo_bin("mitase")
         .unwrap()
@@ -821,9 +814,9 @@ fn ugoite_current_v2_corpus_normalizes_resolves_and_exposes_the_graph() {
         String::from_utf8_lossy(&show.stderr)
     );
     let show: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
-    assert_eq!(show["schema_version"], "mitase/cli/v1");
+    assert_eq!(show["schema_version"], "mitase/cli/v2");
     assert_eq!(show["kind"], "requirement");
-    assert_eq!(show["criteria"][0]["verification"], "verified");
+    assert_eq!(show["criteria"][0]["verification"], "declared");
     assert_eq!(
         show["criteria"][0]["implementation_targets"][0],
         corpus.source.selected["implementation_target"]
@@ -849,7 +842,7 @@ fn ugoite_current_v2_corpus_normalizes_resolves_and_exposes_the_graph() {
         .unwrap();
     assert!(feature_show.status.success());
     let feature_show: serde_json::Value = serde_json::from_slice(&feature_show.stdout).unwrap();
-    assert_eq!(feature_show["schema_version"], "mitase/cli/v1");
+    assert_eq!(feature_show["schema_version"], "mitase/cli/v2");
     assert_eq!(
         feature_show["bindings"][0]["targets"][0]["path"],
         corpus.expected.implementation_path
@@ -871,7 +864,7 @@ fn ugoite_current_v2_corpus_normalizes_resolves_and_exposes_the_graph() {
         .unwrap();
     assert!(query.status.success());
     let query: serde_json::Value = serde_json::from_slice(&query.stdout).unwrap();
-    assert_eq!(query["schema_version"], "mitase/cli/v1");
+    assert_eq!(query["schema_version"], "mitase/cli/v2");
     assert_eq!(
         query["relations"][0]["targets"][0],
         corpus.source.selected["implementation_target"]
@@ -935,7 +928,7 @@ fn ugoite_current_v2_corpus_covers_all_output_contracts() {
     assert!(show.status.success());
     let show = String::from_utf8_lossy(&show.stdout);
     assert!(show.starts_with("show | id=REQ-OPS-006 | kind=requirement |"));
-    assert!(show.contains("criterion | id=REQ-OPS-006#criterion.cli-surface | status=verified"));
+    assert!(show.contains("criterion | id=REQ-OPS-006#criterion.cli-surface | status=declared"));
     assert!(
         show.lines()
             .all(|line| !line.is_empty() && !line.contains('\x1b'))
@@ -1066,7 +1059,7 @@ fn show_and_list_expose_deterministic_semantic_read_models() {
     assert_eq!(first.stdout, second.stdout);
 
     let list: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
-    assert_eq!(list["schema_version"], "mitase/cli/v1");
+    assert_eq!(list["schema_version"], "mitase/cli/v2");
     assert_eq!(
         list.as_object()
             .unwrap()
@@ -1115,7 +1108,7 @@ fn show_and_list_expose_deterministic_semantic_read_models() {
         .unwrap();
     assert!(show.status.success());
     let show: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
-    assert_eq!(show["schema_version"], "mitase/cli/v1");
+    assert_eq!(show["schema_version"], "mitase/cli/v2");
     assert_eq!(show["id"], "REQ-CAPABILITY-001");
     assert_eq!(show["kind"], "requirement");
     assert!(
@@ -1145,7 +1138,7 @@ fn show_and_list_expose_deterministic_semantic_read_models() {
                     && criterion["verification_targets"]
                         .as_array()
                         .is_some_and(|targets| !targets.is_empty())
-                    && criterion["verification"] == "verified"
+                    && criterion["verification"] == "declared"
             })
     );
     assert!(
@@ -1222,8 +1215,6 @@ requirement:
       verifies:
         criterion: acceptance
         covers: [source]
-        runner: cargo-test
-        arguments: { package: demo, test: example }
 "#,
     )
     .unwrap();
@@ -1352,19 +1343,11 @@ fn validate_workspace_text_keeps_workspace_label_without_change_scope() {
 }
 
 #[test]
-fn show_does_not_mark_invalid_runner_metadata_as_verified() {
+fn show_reports_declared_verification_without_runner_configuration() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/acceptance/ugoite-current-ops-v2");
     let temp = tempdir().unwrap();
     copy_fixture_tree(&fixture, temp.path());
-    let config_path = temp.path().join("mitase.yaml");
-    let config = fs::read_to_string(&config_path).unwrap();
-    let config = config
-        .replace(
-            "verification:\n  runners:\n    cargo-test-integration:\n      executable: cargo\n      arguments: [test, -p, \"{package}\", --test, \"{harness}\", \"{test}\", --, --exact]\n",
-            "verification:\n  runners: {}\n",
-        );
-    fs::write(&config_path, config).unwrap();
 
     let output = Command::cargo_bin("mitase")
         .unwrap()
@@ -1378,7 +1361,7 @@ fn show_does_not_mark_invalid_runner_metadata_as_verified() {
         String::from_utf8_lossy(&output.stderr)
     );
     let show: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(show["criteria"][0]["verification"], "unverified");
+    assert_eq!(show["criteria"][0]["verification"], "declared");
 }
 
 #[test]
@@ -1398,7 +1381,7 @@ fn query_exposes_explicit_canonical_relations() {
         .unwrap();
     assert!(output.status.success());
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["schema_version"], "mitase/cli/v1");
+    assert_eq!(result["schema_version"], "mitase/cli/v2");
     assert_eq!(result["source"], "REQ-CAPABILITY-001#criterion.spec-model");
     assert_eq!(result["relations"][0]["relation"], "implementation-targets");
     assert_eq!(
@@ -1503,8 +1486,6 @@ requirement:
       verifies:
         criterion: behavior
         covers: [source]
-        runner: cargo-test
-        arguments: { package: demo, test: example }
 "#;
     fs::write(&source_path, source).unwrap();
 
@@ -1657,7 +1638,7 @@ fn frontend_load_diagnostics_use_the_validation_shape_for_cli_json_and_text() {
             "    target:\n",
             "      adapter: rust\n",
             "      path: src/lib.rs\n",
-            "      verifies: { criterion: behavior, covers: [source], runner: cargo-test }\n",
+            "      verifies: { criterion: behavior, covers: [source] }\n",
         ),
     )
     .unwrap();
@@ -1673,7 +1654,7 @@ fn frontend_load_diagnostics_use_the_validation_shape_for_cli_json_and_text() {
     assert_eq!(json.status.code(), Some(1));
     assert!(json.stderr.is_empty());
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(report["schema_version"], "mitase/cli/v1");
+    assert_eq!(report["schema_version"], "mitase/cli/v2");
     let diagnostic = &report["diagnostics"][0];
     assert_eq!(diagnostic["code"], "MITASE-AUTHORING-002");
     assert!(diagnostic["primary"]["line"].is_number());
@@ -2058,7 +2039,7 @@ fn init_json_uses_cli_v1_schema() {
         .unwrap();
     assert!(output.status.success());
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["schema_version"], "mitase/cli/v1");
+    assert_eq!(report["schema_version"], "mitase/cli/v2");
     assert_eq!(report["status"], "initialized");
     assert_eq!(report["spec_root"], "docs/mitase");
     assert_eq!(report["created"].as_array().unwrap().len(), 2);
@@ -2071,7 +2052,7 @@ fn init_json_uses_cli_v1_schema() {
         .unwrap();
     assert!(again.status.success());
     let again: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
-    assert_eq!(again["schema_version"], "mitase/cli/v1");
+    assert_eq!(again["schema_version"], "mitase/cli/v2");
     assert_eq!(again["status"], "already_initialized");
     assert!(again["created"].as_array().unwrap().is_empty());
 }

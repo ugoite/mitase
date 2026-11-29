@@ -33,5 +33,3 @@ requirements:
         criterion: REQ-CSHARPFALLBACK-001#criterion.owned-delivery
         covers:
         - FEAT-CSHARPFALLBACK-001#binding.implementation/target.target-1
-        runner:
-          runner: cargo-test

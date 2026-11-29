@@ -33,8 +33,6 @@ requirements:
         criterion: REQ-POLYGLOT-001#criterion.owned-delivery
         covers:
         - FEAT-POLYGLOT-001#binding.implementation/target.target-1
-        runner:
-          runner: cargo-test
     - id: target-2
       adapter: shell
       path: python/test_traceability.py

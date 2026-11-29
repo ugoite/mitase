@@ -193,14 +193,14 @@ import os
 from pathlib import Path
 
 report = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
-if report.get("contract_version") != "mitase/facet-projection-report/v1":
+if report.get("contract_version") != "mitase/facet-projection-report/v2":
     raise SystemExit("facet report has an unexpected contract version")
 criteria = {entry["criterion"]: entry for entry in report.get("criteria", [])}
 creation = criteria.get("REQ-FACET-001#criterion.creation", {}).get("facets", [])
 facets = sorted(row["facet"] for row in creation)
 if facets != ["core", "frontend", "mcp", "weird-project-specific-name"]:
     raise SystemExit(f"facet report dropped an opaque facet: {facets}")
-if any(row["declared_verification"]["status"] != "verified" for row in creation):
+if any(row["declared_verification"]["status"] != "declared" for row in creation):
     raise SystemExit("facet report lost declared verification")
 PY
     python3 scripts/ci/check-architecture.py

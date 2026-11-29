@@ -15,8 +15,3 @@ validation:
       strategy: merge-base
       against: origin/main
     require_owned_changes: true
-verification:
-  runners:
-    cargo-test:
-      executable: cargo
-      arguments: [test, -p, "{package}", "{test}"]

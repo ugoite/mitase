@@ -13,7 +13,7 @@ use mitase_project_model::{
 use mitase_spec_model::{
     ArtifactTarget, ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus,
     LocalAnchorKind, OwnershipSelector, RepoPath, RuleLevel, Selector, SemanticDocument,
-    SpecAnchor, TargetClaim, VerificationRunnerRef,
+    SpecAnchor, TargetClaim,
 };
 use mitase_workspace::{
     AnchorValue, ArtifactResolution, ResolutionFailure, ResolvedTarget, SpecIndex, SpecWorkspace,
@@ -41,8 +41,8 @@ pub(crate) struct VerificationClaimRef {
 ///
 /// This is deliberately separate from `SpecIndex::verification_by_target`:
 /// the index records exact relationship candidates, while this assessment
-/// also checks current lifecycle, target role, criterion coverage, and
-/// declarative runner metadata. It never executes the runner.
+/// checks current lifecycle, target role, and criterion coverage. It does not
+/// execute the linked test or checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VerificationAssessmentStatus {
@@ -66,8 +66,6 @@ pub enum VerificationAssessmentReason {
     UnresolvedCoveredTarget,
     CoveredTargetNotCurrentImplementation,
     CoveredTargetDoesNotSatisfyCriterion,
-    RunnerNotConfigured,
-    RunnerMetadataIncomplete,
 }
 
 /// Execution-free semantic assessment for one declared Verification Claim.
@@ -524,16 +522,12 @@ pub fn validate_without_readiness(ctx: &ValidationContext<'_>) -> ValidationResu
     validate_inner(ctx, false)
 }
 
-/// Resolve one configured verification claim. A verification target may serve
+/// Resolve one declared verification claim. A verification target may serve
 /// several criteria, so readiness inspection names precisely one criterion.
 pub(crate) fn resolve_verification_claim<'a>(
     index: &'a SpecIndex,
     claim: &VerificationClaimRef,
-) -> Result<(
-    &'a ArtifactTarget,
-    &'a VerificationRunnerRef,
-    &'a [BoundTargetRef],
-)> {
+) -> Result<(&'a ArtifactTarget, &'a [BoundTargetRef])> {
     if !index.target_to_artifact.contains_key(&claim.target) {
         bail!(
             "verification target {} is not a current exact artifact",
@@ -554,14 +548,12 @@ pub(crate) fn resolve_verification_claim<'a>(
         .target(&claim.target)
         .ok_or_else(|| anyhow::anyhow!("verification target {} is unresolved", claim.target))?;
     let mut matching = target.claims.iter().filter_map(|entry| match entry {
-        TargetClaim::Verifies {
-            criterion,
-            covers,
-            runner,
-        } if criterion == &claim.criterion => Some((runner, covers.as_slice())),
+        TargetClaim::Verifies { criterion, covers } if criterion == &claim.criterion => {
+            Some(covers.as_slice())
+        }
         _ => None,
     });
-    let Some((runner, covers)) = matching.next() else {
+    let Some(covers) = matching.next() else {
         bail!(
             "verification target {} has no claim for criterion {}",
             claim.target,
@@ -582,7 +574,7 @@ pub(crate) fn resolve_verification_claim<'a>(
             claim.criterion
         );
     }
-    Ok((target, runner, covers))
+    Ok((target, covers))
 }
 
 fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> ValidationResult {
@@ -2613,94 +2605,21 @@ fn target_satisfies_index(
         })
 }
 
-fn runner_argument_placeholders(argument: &str) -> Option<Vec<&str>> {
-    let mut placeholders = Vec::new();
-    let mut names = BTreeSet::new();
-    let mut cursor = 0;
-    while cursor < argument.len() {
-        let remainder = &argument[cursor..];
-        let Some(offset) = remainder.find(['{', '}']) else {
-            break;
-        };
-        let start = cursor + offset;
-        match argument.as_bytes()[start] {
-            b'}' => return None,
-            b'{' => {
-                let name_start = start + 1;
-                let remainder = &argument[name_start..];
-                let end_offset = remainder.find(['{', '}'])?;
-                let end = name_start + end_offset;
-                if argument.as_bytes()[end] != b'}' {
-                    return None;
-                }
-                let name = &argument[name_start..end];
-                let mut chars = name.chars();
-                let valid = chars
-                    .next()
-                    .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-                    && chars.all(|character| {
-                        character.is_ascii_alphanumeric() || character == '_' || character == '-'
-                    });
-                if !valid {
-                    return None;
-                }
-                if !names.insert(name) {
-                    return None;
-                }
-                placeholders.push(name);
-                cursor = end + 1;
-            }
-            _ => unreachable!("placeholder scan only finds braces"),
-        }
-    }
-    Some(placeholders)
-}
-
-pub(crate) fn verification_runner_is_complete(
-    config: &ProjectConfig,
-    runner: &VerificationRunnerRef,
-) -> bool {
-    let Some(configured) = config.verification.runners.get(&runner.runner) else {
-        return false;
-    };
-    let mut placeholder_names = BTreeSet::new();
-    !configured.executable.trim().is_empty()
-        && configured.arguments.iter().all(|argument| {
-            !argument.trim().is_empty()
-                && runner_argument_placeholders(argument).is_some_and(|placeholders| {
-                    placeholders
-                        .iter()
-                        .all(|key| placeholder_names.insert(*key))
-                        && placeholders.iter().all(|key| {
-                            runner
-                                .arguments
-                                .get(*key)
-                                .is_some_and(|value| !value.is_empty())
-                        })
-                })
-        })
-        && runner
-            .arguments
-            .values()
-            .all(|value| !value.is_empty() && !value.contains('{'))
-}
-
 fn current_verification_covers(
     ctx: &ValidationContext<'_>,
     verification: &BoundTargetRef,
     criterion: &SpecAnchor,
     implementation: &BoundTargetRef,
 ) -> bool {
-    let assessment = assess_verification_claim(ctx.config, ctx.index, verification, criterion);
+    let assessment = assess_verification_claim(ctx.index, verification, criterion);
     assessment.status == VerificationAssessmentStatus::Valid
         && assessment.covers.contains(implementation)
 }
 
-/// Assess one declared verification claim without running its configured
-/// runner. Catalog-only claims remain visible for planned or absent items,
+/// Assess one declared verification relationship without running the linked
+/// test or checker. Catalog-only claims remain visible for planned or absent items,
 /// while invalid claims describe why a current relationship is not trusted.
 pub fn assess_verification_claim(
-    config: &ProjectConfig,
     index: &SpecIndex,
     verification: &BoundTargetRef,
     criterion: &SpecAnchor,
@@ -2767,11 +2686,10 @@ pub fn assess_verification_claim(
         TargetClaim::Verifies {
             criterion: actual,
             covers,
-            runner,
-        } if actual == criterion => Some((covers, runner)),
+        } if actual == criterion => Some(covers),
         _ => None,
     });
-    let Some((covers, runner)) = claims.next() else {
+    let Some(covers) = claims.next() else {
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::MissingCriterionClaim),
@@ -2819,20 +2737,6 @@ pub fn assess_verification_claim(
                 covers.clone(),
             );
         }
-    }
-    if !config.verification.runners.contains_key(&runner.runner) {
-        return base(
-            VerificationAssessmentStatus::Invalid,
-            Some(VerificationAssessmentReason::RunnerNotConfigured),
-            covers.clone(),
-        );
-    }
-    if !verification_runner_is_complete(config, runner) {
-        return base(
-            VerificationAssessmentStatus::Invalid,
-            Some(VerificationAssessmentReason::RunnerMetadataIncomplete),
-            covers.clone(),
-        );
     }
     base(VerificationAssessmentStatus::Valid, None, covers.clone())
 }
@@ -3049,12 +2953,7 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 target_id: target.id.clone(),
             };
             for claim in &target.claims {
-                let TargetClaim::Verifies {
-                    criterion,
-                    covers,
-                    runner,
-                } = claim
-                else {
+                let TargetClaim::Verifies { criterion, covers } = claim else {
                     continue;
                 };
                 let claim_count = target
@@ -3093,9 +2992,8 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                     }
                 }
                 // Planned claims remain available in the catalog, but do not
-                // assert current proof coverage or require current runner
-                // metadata. Their structural anchor checks still happen in
-                // graph validation.
+                // assert current proof coverage. Their structural anchor
+                // checks still happen in graph validation.
                 if planned {
                     continue;
                 }
@@ -3133,101 +3031,6 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                             Some(anchor.clone()),
                         );
                     }
-                }
-                let Some(configured) = ctx.config.verification.runners.get(&runner.runner) else {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-002",
-                        format!("verification runner {} is not configured", runner.runner),
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
-                    continue;
-                };
-                if configured.executable.trim().is_empty() {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-002",
-                        format!(
-                            "verification runner {} has no executable metadata",
-                            runner.runner
-                        ),
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
-                }
-                if configured
-                    .arguments
-                    .iter()
-                    .any(|argument| argument.trim().is_empty())
-                {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-002",
-                        format!(
-                            "verification runner {} has an empty argument metadata entry",
-                            runner.runner
-                        ),
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
-                }
-                let mut placeholder_names = BTreeSet::new();
-                for argument in &configured.arguments {
-                    let Some(placeholders) = runner_argument_placeholders(argument) else {
-                        push(
-                            out,
-                            "MITASE-VERIFICATION-002",
-                            format!(
-                                "verification runner argument has invalid placeholder syntax: {argument}"
-                            ),
-                            target.path.to_string_lossy(),
-                            Some(anchor.clone()),
-                        );
-                        continue;
-                    };
-                    if placeholders
-                        .iter()
-                        .any(|key| !placeholder_names.insert(*key))
-                    {
-                        push(
-                            out,
-                            "MITASE-VERIFICATION-002",
-                            format!(
-                                "verification runner argument has duplicate placeholder names: {argument}"
-                            ),
-                            target.path.to_string_lossy(),
-                            Some(anchor.clone()),
-                        );
-                        continue;
-                    }
-                    if placeholders
-                        .iter()
-                        .any(|key| runner.arguments.get(*key).is_none_or(String::is_empty))
-                    {
-                        push(
-                            out,
-                            "MITASE-VERIFICATION-002",
-                            format!(
-                                "verification runner argument is not exactly configured: {argument}"
-                            ),
-                            target.path.to_string_lossy(),
-                            Some(anchor.clone()),
-                        );
-                    }
-                }
-                if runner
-                    .arguments
-                    .values()
-                    .any(|value| value.is_empty() || value.contains('{'))
-                {
-                    push(
-                        out,
-                        "MITASE-VERIFICATION-002",
-                        "verification runner arguments contain an unresolved value",
-                        target.path.to_string_lossy(),
-                        Some(anchor.clone()),
-                    );
                 }
             }
         }
@@ -3476,11 +3279,6 @@ mod tests {
                 "    target: off\n",
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification:\n",
-                "  runners:\n",
-                "    proof:\n",
-                "      executable: external-runner\n",
-                "      arguments: [\"{test}\"]\n",
             ),
         )
         .expect("config");
@@ -3570,9 +3368,6 @@ features:
                 criterion: {verification_criterion}
                 covers:
                   - FEAT-TEST-001#binding.{implementation_binding_id}/target.implementation
-                runner:
-                  runner: proof
-                  arguments: {{ test: proof }}
 "#,
         );
         fs::write(tempdir.path().join("spec/feature.yaml"), feature).expect("feature");
@@ -3588,90 +3383,6 @@ features:
             .iter()
             .filter(|diagnostic| diagnostic.rule_id.starts_with("MITASE-VERIFICATION-"))
             .collect()
-    }
-
-    #[test]
-    fn runner_argument_placeholders_require_deterministic_named_syntax() {
-        assert_eq!(
-            runner_argument_placeholders("cargo {package} {test}"),
-            Some(vec!["package", "test"])
-        );
-        for malformed in [
-            "{",
-            "}",
-            "{}",
-            "{test",
-            "test}",
-            "{test\ntest}",
-            "{test} {test}",
-        ] {
-            assert_eq!(
-                runner_argument_placeholders(malformed),
-                None,
-                "{malformed:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn malformed_runner_placeholder_is_not_complete_metadata() {
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
-            false,
-        );
-        let config_path = tempdir.path().join("mitase.yaml");
-        let config = fs::read_to_string(&config_path)
-            .expect("config")
-            .replace("arguments: [\"{test}\"]", "arguments: [\"{}\"]");
-        fs::write(config_path, config).expect("malformed config");
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let index = workspace.index().expect("index");
-        let result = validate_loaded_workspace(&workspace, &index);
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| { diagnostic.message.contains("invalid placeholder syntax") })
-        );
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| { diagnostic.message.contains("not covered") })
-        );
-    }
-
-    #[test]
-    fn duplicate_runner_placeholder_across_arguments_is_not_complete_metadata() {
-        let (tempdir, _, _, _) = verification_fixture(
-            "implemented",
-            None,
-            None,
-            "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
-            false,
-        );
-        let config_path = tempdir.path().join("mitase.yaml");
-        let config = fs::read_to_string(&config_path).expect("config").replace(
-            "arguments: [\"{test}\"]",
-            "arguments: [\"{test}\", \"{test}\"]",
-        );
-        fs::write(config_path, config).expect("duplicate config");
-        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let index = workspace.index().expect("index");
-        let result = validate_loaded_workspace(&workspace, &index);
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| { diagnostic.message.contains("duplicate placeholder names") })
-        );
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| { diagnostic.message.contains("not covered") })
-        );
     }
 
     #[test]
@@ -3692,6 +3403,14 @@ features:
         let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
             .parse()
             .expect("proof target");
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
+            .parse()
+            .expect("criterion");
+        assert_eq!(
+            assess_verification_claim(&index, &proof, &criterion).status,
+            VerificationAssessmentStatus::Valid,
+            "an exact declared link is structurally valid without runner metadata"
+        );
         assert!(
             index
                 .verification_by_target
@@ -3817,8 +3536,7 @@ features:
             .parse()
             .expect("criterion");
         assert_eq!(
-            assess_verification_claim(&_workspace.config, &planned_index, &proof, &criterion,)
-                .status,
+            assess_verification_claim(&planned_index, &proof, &criterion).status,
             VerificationAssessmentStatus::CatalogOnly
         );
 
@@ -3842,8 +3560,7 @@ features:
                 .is_none_or(Vec::is_empty)
         );
         assert_eq!(
-            assess_verification_claim(&_workspace.config, &absent_index, &proof, &criterion,)
-                .status,
+            assess_verification_claim(&absent_index, &proof, &criterion).status,
             VerificationAssessmentStatus::CatalogOnly
         );
     }
@@ -3901,7 +3618,6 @@ features:
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: false\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -3974,7 +3690,6 @@ features:
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: false\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -4264,7 +3979,7 @@ requirements:
             .unwrap()
             .replacen(
                 "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }]",
-                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }, { kind: verifies, criterion: REQ-AUTH-001#criterion.invalid-credentials, covers: [FEAT-AUTH-001#binding.ui/target.submit], runner: { runner: cargo-test, arguments: { package: app, test: invalid_credentials } } }]",
+                "            claims: [{ kind: satisfies, criterion: REQ-AUTH-001#criterion.invalid-credentials }, { kind: verifies, criterion: REQ-AUTH-001#criterion.invalid-credentials, covers: [FEAT-AUTH-001#binding.ui/target.submit], }]",
                 1,
             );
         fs::write(feature_path, feature).unwrap();
@@ -4498,7 +4213,6 @@ requirements:
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: true\n",
-                "verification: { runners: {} }\n",
             ),
         )
         .expect("config");
@@ -4817,11 +4531,6 @@ requirements:
                 "    target: off\n",
                 "    limits: { max_ownership_scope_units: 64 }\n",
                 "  changed: { require_owned_changes: false }\n",
-                "verification:\n",
-                "  runners:\n",
-                "    proof:\n",
-                "      executable: external-runner\n",
-                "      arguments: [\"{test}\"]\n",
             ),
         )
         .expect("config");
@@ -5620,123 +5329,93 @@ requirements:
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q2-001#criterion.solo-c\n",
                 "                covers: [FEAT-Q2-SOLO#binding.impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q2-002#criterion.vault-c\n",
                 "                covers: [FEAT-Q2-VAULT#binding.impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q2-003#criterion.coin-c\n",
                 "                covers: [FEAT-Q2-COIN#binding.impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q2-004#criterion.multi-a\n",
                 "                covers: [FEAT-Q2-MULTI#binding.impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q2-005#criterion.multi-b\n",
                 "                covers: [FEAT-Q2-MULTI#binding.impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
                 "              - kind: verifies\n",
                 "                criterion: REQ-Q-016#criterion.harness-ready\n",
                 "                covers: [FEAT-Q-VERIFY#binding.harness-impl/target.main]\n",
-                "                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-1\n",
 "                covers: [FEAT-Q-A#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-2\n",
 "                covers: [FEAT-Q-A#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-3\n",
 "                covers: [FEAT-Q-B#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-4\n",
 "                covers: [FEAT-Q-B#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-5\n",
 "                covers: [FEAT-Q-C#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-001#criterion.frag-6\n",
 "                covers: [FEAT-Q-C#binding.archive/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-1\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-2\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-3\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-4\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-5\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-002#criterion.coh-6\n",
 "                covers: [FEAT-Q-COH#binding.search/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-005#criterion.sparse-1\n",
 "                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-005#criterion.sparse-2\n",
 "                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-005#criterion.sparse-3\n",
 "                covers: [FEAT-Q-SPARSE#binding.filters/target.primary]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-005#criterion.sparse-4\n",
 "                covers: [FEAT-Q-SPARSE#binding.filters/target.secondary]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-005#criterion.sparse-5\n",
 "                covers: [FEAT-Q-SPARSE#binding.filters/target.secondary]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-010#criterion.dup-a\n",
 "                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-011#criterion.dup-b\n",
 "                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-012#criterion.text-twin\n",
 "                covers: [FEAT-Q-D#binding.retention/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-013#criterion.twin-a\n",
 "                covers: [FEAT-Q-E#binding.labels/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-014#criterion.twin-b\n",
 "                covers: [FEAT-Q-F#binding.labels/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-015#criterion.par-1\n",
 "                covers: [FEAT-Q-G#binding.restore/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
 "              - kind: verifies\n",
 "                criterion: REQ-Q-015#criterion.par-2\n",
 "                covers: [FEAT-Q-G#binding.restore/target.main]\n",
-"                runner: { runner: proof, arguments: { test: quality_proof } }\n",
             ),
         )
         .expect("feature fixture");

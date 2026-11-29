@@ -32,6 +32,6 @@ mitase query REQ-OPS-006#criterion.cli-surface . \
 ```
 
 The compact commands are intended for one-line CI records and the JSON command
-must expose `schema_version: "mitase/cli/v1"` without moving the existing
+must expose `schema_version: "mitase/cli/v2"` without moving the existing
 payload fields. The fixture remains a materialized, versioned acceptance copy;
 it does not execute Ugoite tooling or mutate the Ugoite repository.
