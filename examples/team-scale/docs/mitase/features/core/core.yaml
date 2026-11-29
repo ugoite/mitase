@@ -29,15 +29,24 @@ features:
       selector:
         kind: marker
         value: "pub fn session_rollout_guard() {}"
+      claims:
+      - kind: satisfies
+        criterion: REQ-TEAMSCALE-001#criterion.owned-delivery
     - id: target-3
       adapter: shell
       path: src/operations/audit.rs
       selector:
         kind: marker
         value: "pub fn emit_audit_event() {}"
+      claims:
+      - kind: satisfies
+        criterion: REQ-TEAMSCALE-001#criterion.owned-delivery
     - id: target-4
       adapter: shell
       path: src/operations/reporting.rs
       selector:
         kind: marker
         value: "pub fn export_review_report() {}"
+      claims:
+      - kind: satisfies
+        criterion: REQ-TEAMSCALE-001#criterion.owned-delivery

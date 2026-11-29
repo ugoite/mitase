@@ -22,7 +22,7 @@ requirements:
           - id: config-path-precedence
             adapter: rust
             path: crates/ugoite-cli/tests/test_cli_req_ops_006_config_helpers.rs
-            selector: { kind: symbol, name: test_cli_req_ops_006_config_path_precedence_and_home_fallback }
+            selector: { kind: test, name: test_cli_req_ops_006_config_path_precedence_and_home_fallback }
             claims:
               - kind: verifies
                 criterion: REQ-OPS-006#criterion.cli-surface

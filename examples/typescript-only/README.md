@@ -11,7 +11,7 @@ Current commands:
 Primary implementation targets:
 - `src/app.ts` (typescript)
 
-Primary verification targets:
-- `src/app.test.ts` (typescript)
+Primary native test proof owner:
+- `src/app.test.ts::typescriptRequirementTest`
 
 The example is written for the active v1 CLI and spec model.

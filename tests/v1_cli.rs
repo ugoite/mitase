@@ -418,7 +418,7 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
     assert_eq!(report["schema_version"], "mitase/cli/v2");
     assert_eq!(
         report["contract_version"],
-        "mitase/facet-projection-report/v2"
+        "mitase/facet-projection-report/v3"
     );
     assert_eq!(report["source"], "FEAT-FACET-001");
     assert_eq!(report["source_kind"], "feature");
@@ -614,7 +614,7 @@ fn report_facets_keeps_operation_style_features_valid() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["contract_version"],
-        "mitase/facet-projection-report/v2"
+        "mitase/facet-projection-report/v3"
     );
     assert_eq!(report["criteria"].as_array().unwrap().len(), 1);
     let row = &report["criteria"][0]["facets"][0];

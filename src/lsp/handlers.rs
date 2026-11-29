@@ -1022,7 +1022,7 @@ mod tests {
             anchor.uri,
             path_to_uri(&requirements).expect("requirements URI")
         );
-        assert_eq!(anchor.range.start.line, 55);
+        assert_eq!(anchor.range.start.line, 59);
 
         let target = definition_location(
             &workspace,
@@ -1050,7 +1050,7 @@ mod tests {
             anchor.uri,
             path_to_uri(&requirements).expect("requirements URI")
         );
-        assert_eq!(anchor.range.start.line, 55);
+        assert_eq!(anchor.range.start.line, 59);
 
         let target = definition_location(
             &workspace,

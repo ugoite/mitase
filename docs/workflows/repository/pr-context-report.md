@@ -15,8 +15,9 @@ mitase report pr --base <base-sha> --head <head-sha> --format json
 ```
 
 JSON uses the `mitase/cli/v2` envelope and identifies its report payload with
-`mitase/pr-context-report/v2`. Verification evidence includes exact declared
-relations and structural assessments; it carries no runner command or result.
+`mitase/pr-context-report/v3`. Verification evidence includes exact declared
+relations to current native test identities and their shared structural
+assessments; it carries no runner command or result.
 JSON and Markdown render the same typed report.
 Items and their evidence are sorted deterministically.
 
@@ -42,6 +43,7 @@ rule contributes an `always` display reason with the rule ID and changed path;
 it does not create a new graph relation or count as direct impact.
 
 The report describes declarations and resolvable repository evidence. A valid
-Verification Claim does not mean its test ran or passed. The command does not
-execute verifiers, modify specifications, or decide whether a Philosophy or
-Policy is substantively satisfied. Reviewers make those judgments.
+current native test proof-owner relation does not mean its test ran or passed.
+The command does not execute verifiers, modify specifications, or decide
+whether a Philosophy or Policy is substantively satisfied. Reviewers make
+those judgments.

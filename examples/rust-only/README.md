@@ -11,7 +11,7 @@ Current commands:
 Primary implementation targets:
 - `src/trace.rs` (rust)
 
-Primary verification targets:
-- `README.md` (markdown)
+Primary native test proof owner:
+- `src/trace.rs::tests::rust_requirement_test`
 
 The example is written for the active v1 CLI and spec model.

@@ -2990,11 +2990,16 @@ mod tests {
         )
         .unwrap();
         fs::write(
+            temp.path().join("package.json"),
+            r#"{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3.0.0"}}"#,
+        )
+        .unwrap();
+        fs::write(
             temp.path().join("native.rs"),
             "mod suite { #[test] fn first() { assert!(true); } }\n#[test] fn second() {}\n",
         )
         .unwrap();
-        let tsx = "it('日本語', () => { const view = <main />; });\nit('duplicate', () => {});\nit('duplicate', () => {});\n";
+        let tsx = "import { it } from 'vitest';\nit('日本語', () => { const view = <main />; });\nit('duplicate', () => {});\nit('duplicate', () => {});\n";
         fs::write(temp.path().join("native.test.tsx"), tsx).unwrap();
         fs::write(temp.path().join("other.txt"), "another file\n").unwrap();
         let workspace = SpecWorkspace::load(temp.path()).unwrap();
@@ -3166,8 +3171,13 @@ mod tests {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
         fs::write(
+            tempdir.path().join("package.json"),
+            r#"{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3.0.0"}}"#,
+        )
+        .expect("package manifest");
+        fs::write(
             tempdir.path().join("src/search.test.tsx"),
-            "it(\"keyword-first\", async () => {\n  expect(true).toBe(true);\n});\nit(\"suite::keyword-first\", () => {});\nconst View = () => <main />;\n",
+            "import { it } from 'vitest';\nit(\"keyword-first\", async () => {\n  expect(true).toBe(true);\n});\nit(\"suite::keyword-first\", () => {});\nconst View = () => <main />;\n",
         )
         .expect("test source");
 
@@ -3190,7 +3200,7 @@ mod tests {
 
         fs::write(
             tempdir.path().join("src/search.test.tsx"),
-            "it(\"duplicate\", () => {});\nit(\"duplicate\", () => {});\n",
+            "import { it } from 'vitest';\nit(\"duplicate\", () => {});\nit(\"duplicate\", () => {});\n",
         )
         .expect("duplicate test source");
         let ambiguous = resolve_target(

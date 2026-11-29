@@ -23,6 +23,9 @@ requirement:
     responsibility: Verify the example behavior.
     target:
       path: tests/example.rs
+      selector:
+        kind: test
+        name: example_is_available
       verifies:
         criterion: exact-behavior
         covers: [source]

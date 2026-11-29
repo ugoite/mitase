@@ -14,20 +14,4 @@ requirements:
     statement: The Java sample keeps source and test ownership visible in review.
     governed_by:
     - POL-JAVAONLY-001#rule.traceable-delivery
-  bindings:
-  - id: verification
-    role: verification
-    facet: verification
-    responsibility: Verify the owned example behavior through checked-in evidence.
-    targets:
-    - id: target-1
-      adapter: shell
-      path: src/test/java/example/app/OrderSummaryTest.java
-      selector:
-        kind: marker
-        value: "class OrderSummaryTest {"
-      claims:
-      - kind: verifies
-        criterion: REQ-JAVAONLY-001#criterion.owned-delivery
-        covers:
-        - FEAT-JAVAONLY-001#binding.implementation/target.target-1
+  bindings: []

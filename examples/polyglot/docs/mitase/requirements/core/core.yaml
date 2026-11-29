@@ -5,15 +5,14 @@ category: Polyglot example
 requirements:
 - id: REQ-POLYGLOT-001
   title: Cross-language starter behavior
-  description: The polyglot sample keeps coordinated implementation and verification
-    files across languages.
+  description: The TypeScript frontend in this polyglot sample has an exact native test linked
+    to its shared feature.
   priority: high
   status: implemented
   criteria:
   - id: owned-delivery
     kind: behavior
-    statement: The polyglot sample keeps coordinated implementation and verification
-      files across languages.
+    statement: The TypeScript frontend has a native test linked to its shared feature.
     governed_by:
     - POL-POLYGLOT-001#rule.traceable-delivery
   bindings:
@@ -23,19 +22,13 @@ requirements:
     responsibility: Verify the owned example behavior through checked-in evidence.
     targets:
     - id: target-1
-      adapter: shell
+      adapter: typescript
       path: frontend/traceability.test.ts
       selector:
-        kind: marker
-        value: "export function typescriptRequirementTest() {"
+        kind: test
+        name: typescriptRequirementTest
       claims:
       - kind: verifies
         criterion: REQ-POLYGLOT-001#criterion.owned-delivery
         covers:
         - FEAT-POLYGLOT-001#binding.implementation/target.target-1
-    - id: target-2
-      adapter: shell
-      path: python/test_traceability.py
-      selector:
-        kind: marker
-        value: "def test_python_requirement():"

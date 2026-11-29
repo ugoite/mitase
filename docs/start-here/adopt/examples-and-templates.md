@@ -28,3 +28,5 @@ Example families:
 - `examples/rust-only`, `python-only`, `go-only`, `typescript-only`: one-language examples
 - `examples/java-only`, `ruby-only`, `csharp-fallback`: file-level ownership for languages without active symbol adapters
 - `examples/polyglot`, `team-scale`, `browser-ui`: broader layouts
+
+Current proof-owner resolution is exact for native Rust and JavaScript/TypeScript tests. Rust-only, TypeScript-only, browser-ui, and the TypeScript edge of polyglot show native proof links. Other templates intentionally omit proof-owner declarations where Mitase cannot resolve an exact native test identity or the sample has no executable assertion. In standard mode those current requirements show a missing-owner warning; strict mode makes the same finding an error. A marker, source function, README, or test-file path alone is not proof.

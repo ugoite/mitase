@@ -40,7 +40,7 @@ features:
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
             selector: { kind: symbol, name: ArtifactTargetLifecycle }
-            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.spec-model }]
+            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.target-lifecycle }]
 
   - id: FEAT-PROJECT-CONFIG-001
     title: Project configuration

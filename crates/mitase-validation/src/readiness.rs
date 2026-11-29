@@ -1,3 +1,4 @@
+use crate::{CriterionProofAssessment, ProofAssessment};
 use mitase_project_model::{ProjectConfig, ReadinessLevel};
 use mitase_spec_model::{BoundTargetRef, ItemStatus, OwnershipSelector, SpecAnchor};
 use mitase_workspace::{SpecIndex, SpecWorkspace};
@@ -92,6 +93,15 @@ pub enum ReadinessAxisId {
 /// Inspect all current specification obligations and repository evidence.
 /// This projection does not execute tests or inspect repository changes.
 pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport {
+    let proof_assessment = ProofAssessment::evaluate(index);
+    evaluate_with_assessment(workspace, index, &proof_assessment)
+}
+
+pub(crate) fn evaluate_with_assessment(
+    workspace: &SpecWorkspace,
+    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
+) -> ReadinessReport {
     let active = index
         .artifact_units
         .iter()
@@ -126,11 +136,10 @@ pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport
         )
     };
 
-    let criteria = index
-        .criterion_status
-        .iter()
-        .filter(|(_, status)| **status == ItemStatus::Implemented)
-        .map(|(anchor, _)| anchor.clone())
+    let criteria = proof_assessment
+        .obligations
+        .keys()
+        .cloned()
         .collect::<Vec<_>>();
     let ownership_required = criteria
         .iter()
@@ -213,11 +222,6 @@ pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport
     for criterion in &criteria {
         let scope_id = criterion_scope(criterion);
         let implementations = implementation_obligations(index, criterion);
-        let verifications = index
-            .criteria_to_verification_targets
-            .get(criterion)
-            .cloned()
-            .unwrap_or_default();
         let required_level = workspace.config.validation.readiness.target;
 
         if implementations.is_empty() {
@@ -244,33 +248,15 @@ pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport
                 ready: target_blockers.is_empty(),
                 blockers: target_blockers,
             });
-
-            let verification = verification_subject(
-                index,
-                criterion,
-                std::slice::from_ref(implementation),
-                &verifications,
-                required_level,
-            );
-            if required_level >= ReadinessLevel::Verifiable {
-                verification_subjects.push(ReadinessSubject {
-                    id: format!("criterion:{criterion}/target:{implementation}/verification"),
-                    ..verification
-                });
-            }
         }
-
-        if implementations.is_empty() {
-            let verification = verification_subject(
-                index,
+        if required_level >= ReadinessLevel::Verifiable {
+            let assessment = proof_assessment.obligation(criterion);
+            verification_subjects.push(verification_subject(
+                proof_assessment,
                 criterion,
-                &implementations,
-                &verifications,
+                assessment,
                 required_level,
-            );
-            if required_level >= ReadinessLevel::Verifiable {
-                verification_subjects.push(verification);
-            }
+            ));
         }
     }
 
@@ -424,60 +410,46 @@ fn implemented_feature_subjects(
 }
 
 fn verification_subject(
-    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     criterion: &SpecAnchor,
-    implementations: &[BoundTargetRef],
-    verifications: &[BoundTargetRef],
+    assessment: Option<&CriterionProofAssessment>,
     required_level: ReadinessLevel,
 ) -> ReadinessSubject {
     let mut blockers = Vec::new();
-    if implementations.is_empty() || verifications.is_empty() {
-        blockers.push("criterion must have implementation and verification targets".into());
-    }
-    for implementation in implementations {
-        let covered = verifications.iter().any(|verification| {
-            crate::resolve_verification_claim(
-                index,
-                &crate::VerificationClaimRef {
-                    target: verification.clone(),
-                    criterion: criterion.clone(),
-                },
-            )
-            .is_ok_and(|(_, covers)| covers.contains(implementation))
-        });
-        if !covered {
-            blockers.push(format!(
-                "no exact verification target covers {implementation}"
-            ));
-        }
-    }
-    for verification in verifications {
-        if index.target(verification).is_none() {
-            blockers.push(format!("verification target {verification} is unresolved"));
-            continue;
-        }
-        let exact_owner = index
-            .target_to_artifact
-            .get(verification)
-            .and_then(|identity| index.artifact_owners.get(identity))
-            .is_some_and(|owners| {
-                owners.iter().any(|owner| {
-                    owner.binding == verification.binding
-                        && owner.target_id.as_ref() == Some(&verification.target_id)
-                })
-            });
-        if !exact_owner {
-            blockers.push(format!(
-                "verification target {verification} requires its own exact ownership"
-            ));
-        }
-        let claim = crate::VerificationClaimRef {
-            target: verification.clone(),
-            criterion: criterion.clone(),
+    let Some(assessment) = assessment else {
+        blockers.push("criterion has no current proof obligation assessment".into());
+        return ReadinessSubject {
+            id: format!("criterion:{criterion}/verification"),
+            scope_id: criterion_scope(criterion),
+            required_level,
+            ready: false,
+            blockers,
         };
-        if let Err(error) = crate::resolve_verification_claim(index, &claim) {
-            blockers.push(error.to_string());
-        }
+    };
+    if !assessment.has_implementation() {
+        blockers.push("criterion has no exact implementation target".into());
+    }
+    if assessment.owners.is_empty() && assessment.invalid_claims.is_empty() {
+        blockers.push("criterion has no eligible exact native test proof owner".into());
+    }
+    if assessment.has_owner_conflict() {
+        blockers.push(format!(
+            "criterion has {} distinct exact proof owners",
+            assessment.owners.len()
+        ));
+    }
+    for invalid in &assessment.invalid_claims {
+        let reason = proof_assessment
+            .verification_claim(criterion, invalid)
+            .and_then(|claim| claim.reason)
+            .map(|reason| format!(": {reason:?}"))
+            .unwrap_or_default();
+        blockers.push(format!("verification target {invalid} is invalid{reason}"));
+    }
+    for catalog in &assessment.catalog_claims {
+        blockers.push(format!(
+            "verification target {catalog} is catalog-only and cannot own a current proof"
+        ));
     }
     ReadinessSubject {
         id: format!("criterion:{criterion}/verification"),

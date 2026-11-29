@@ -119,6 +119,8 @@ description: "Generated reference for docs/mitase/features/capabilities/surfaces
           - **claims**:
             - **kind**: satisfies
               - **criterion**: REQ-CAPABILITY-001#criterion.lsp-navigation
+            - **kind**: satisfies
+              - **criterion**: REQ-CAPABILITY-001#criterion.lsp-diagnostics
 - **id**: FEAT-FACET-PROJECTION-001
   - **title**: Facet projection report
   - **summary**: Project exact implementation claims by opaque Binding facet without creating a second specification model.
@@ -138,6 +140,12 @@ description: "Generated reference for docs/mitase/features/capabilities/surfaces
           - **claims**:
             - **kind**: satisfies
               - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection
+            - **kind**: satisfies
+              - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection-opaque
+            - **kind**: satisfies
+              - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection-declaration
+            - **kind**: satisfies
+              - **criterion**: REQ-CAPABILITY-001#criterion.facet-projection-cli
 - **id**: FEAT-INIT-001
   - **title**: Bounded workspace bootstrap
   - **summary**: Initialize missing Mitase configuration and specification-root metadata without authoring normative meaning or implementation files.
@@ -156,7 +164,9 @@ description: "Generated reference for docs/mitase/features/capabilities/surfaces
             - **name**: plan_init
           - **claims**:
             - **kind**: satisfies
-              - **criterion**: REQ-CAPABILITY-001#criterion.workspace-bootstrap
+              - **criterion**: REQ-CAPABILITY-001#criterion.workspace-bootstrap-plan
+            - **kind**: satisfies
+              - **criterion**: REQ-CAPABILITY-001#criterion.workspace-bootstrap-cli
 - **id**: FEAT-DOCS-001
   - **title**: Documentation generation
   - **summary**: Generate a navigable documentation product from the canonical specification and its guides.
@@ -351,7 +361,9 @@ features:
             adapter: rust
             path: src/lsp/mod.rs
             selector: { kind: symbol, name: run_lsp_server }
-            claims: [{ kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-navigation }]
+            claims:
+              - { kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-navigation }
+              - { kind: satisfies, criterion: REQ-CAPABILITY-001#criterion.lsp-diagnostics }
 
   - id: FEAT-FACET-PROJECTION-001
     title: Facet projection report
@@ -370,6 +382,12 @@ features:
             claims:
               - kind: satisfies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-opaque
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-declaration
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.facet-projection-cli
 
   - id: FEAT-INIT-001
     title: Bounded workspace bootstrap
@@ -387,7 +405,9 @@ features:
             selector: { kind: symbol, name: plan_init }
             claims:
               - kind: satisfies
-                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
+                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap-plan
+              - kind: satisfies
+                criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap-cli
 
   - id: FEAT-DOCS-001
     title: Documentation generation

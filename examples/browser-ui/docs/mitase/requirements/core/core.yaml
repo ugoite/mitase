@@ -23,11 +23,11 @@ requirements:
     responsibility: Verify the owned example behavior through checked-in evidence.
     targets:
     - id: target-1
-      adapter: shell
+      adapter: typescript
       path: src/components/Counter.test.tsx
       selector:
-        kind: marker
-        value: "export function test_counter_increments() {"
+        kind: test
+        name: should increment count when button is clicked
       claims:
       - kind: verifies
         criterion: REQ-BROWSERUI-001#criterion.owned-delivery

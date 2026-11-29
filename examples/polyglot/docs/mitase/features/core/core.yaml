@@ -5,7 +5,7 @@ category: Polyglot example
 features:
 - id: FEAT-POLYGLOT-001
   title: Cross-language starter behavior
-  summary: Show one requirement spanning Rust, Python, and TypeScript artifacts.
+  summary: Show a TypeScript capability beside Rust and Python inventory examples.
   status: implemented
   bindings:
   - id: implementation
@@ -22,15 +22,3 @@ features:
       claims:
       - kind: satisfies
         criterion: REQ-POLYGLOT-001#criterion.owned-delivery
-    - id: target-2
-      adapter: shell
-      path: python/app.py
-      selector:
-        kind: marker
-        value: "def python_feature_impl():"
-    - id: target-3
-      adapter: shell
-      path: src/trace.rs
-      selector:
-        kind: marker
-        value: "pub fn mixed_rust_requirement() {}"

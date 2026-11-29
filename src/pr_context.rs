@@ -185,7 +185,7 @@ mod tests {
     fn markdown_sections_are_rendered_from_typed_report() {
         let report = PrContextReport {
             schema_version: "mitase/cli/v2".into(),
-            contract_version: "mitase/pr-context-report/v2".into(),
+            contract_version: "mitase/pr-context-report/v3".into(),
             revision: RevisionContext {
                 base_sha: "base".into(),
                 head_sha: "head".into(),
