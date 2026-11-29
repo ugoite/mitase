@@ -312,7 +312,6 @@ fn semantic_targets_of_criterion(index: &SpecIndex, criterion: &SpecAnchor) -> V
 }
 
 fn criterion_entries(
-    workspace: &SpecWorkspace,
     index: &SpecIndex,
     semantic: &[SemanticTarget],
 ) -> Vec<FacetCriterionEntry> {
@@ -423,7 +422,7 @@ fn build_feature_report(
         source_kind: FacetSourceKind::Feature,
         feature_status: status,
         bindings,
-        criteria: criterion_entries(workspace, index, &semantic),
+        criteria: criterion_entries(index, &semantic),
         non_semantic_targets,
     })
 }
@@ -457,7 +456,7 @@ fn build_criterion_report(
         source_kind: FacetSourceKind::Criterion,
         feature_status: status,
         bindings,
-        criteria: criterion_entries(workspace, index, &semantic),
+        criteria: criterion_entries(index, &semantic),
         non_semantic_targets: Vec::new(),
     })
 }
