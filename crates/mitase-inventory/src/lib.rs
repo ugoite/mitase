@@ -250,9 +250,7 @@ fn meta_ignore_status(meta: &Meta, cfg: Option<&CfgContext>) -> Option<bool> {
         .parse2(list.tokens.clone())
         .unwrap_or_default();
     let mut nested = nested.iter();
-    let Some(condition) = nested.next() else {
-        return None;
-    };
+    let condition = nested.next()?;
     let conditional_attributes = nested.collect::<Vec<_>>();
     match cfg.and_then(|cfg| cfg_eval_known(condition, cfg)) {
         Some(false) => Some(false),
@@ -858,10 +856,9 @@ fn javascript_import_binding_uses_are_unambiguous(
                 && !imports
                     .import_identifier_ranges
                     .contains(&(node.start_byte(), node.end_byte()))
+                && !identifier_is_known_harness_call(node, source)
             {
-                if !identifier_is_known_harness_call(node, source) {
-                    invalid.insert(name.to_owned());
-                }
+                invalid.insert(name.to_owned());
             }
         }
         for child in node.named_children(&mut node.walk()) {
@@ -1067,151 +1064,138 @@ fn javascript_tests_in_tree(
         in_focused_suite: bool,
     }
 
-    fn visit(
-        node: Node<'_>,
-        source: &str,
-        bindings: &BTreeMap<String, JavaScriptTestBinding>,
+    struct Visitor<'a> {
+        source: &'a str,
+        bindings: &'a BTreeMap<String, JavaScriptTestBinding>,
         deno_eligible: bool,
-        registration_scope: bool,
-        focused_scope: bool,
-        tests: &mut Vec<Candidate>,
-        focused_file: &mut bool,
-    ) -> Result<()> {
-        if matches!(
-            node.kind(),
-            "function_declaration"
-                | "function_expression"
-                | "arrow_function"
-                | "generator_function_declaration"
-                | "method_definition"
-                | "if_statement"
-                | "switch_statement"
-                | "for_statement"
-                | "for_in_statement"
-                | "while_statement"
-                | "do_statement"
-                | "try_statement"
-                | "ternary_expression"
-                | "conditional_expression"
-        ) {
-            return Ok(());
-        }
-        if node.kind() == "call_expression"
-            && let Some(function) = node.child_by_field_name("function")
-        {
-            if is_javascript_skip_call(function, source, bindings) {
-                return Ok(());
-            }
-            let is_focused = is_javascript_focus_call(function, source, bindings);
-            if registration_scope && is_focused {
-                *focused_file = true;
-            }
-            if is_javascript_suite_call(function, source, bindings) {
-                if let Some(arguments) = node.child_by_field_name("arguments") {
-                    for callback in
-                        arguments
-                            .named_children(&mut arguments.walk())
-                            .filter(|child| {
-                                matches!(child.kind(), "arrow_function" | "function_expression")
-                            })
-                    {
-                        if let Some(body) = callback.child_by_field_name("body") {
-                            visit(
-                                body,
-                                source,
-                                bindings,
-                                deno_eligible,
-                                registration_scope,
-                                focused_scope || is_focused,
-                                tests,
-                                focused_file,
-                            )?;
-                        }
-                    }
-                }
-                return Ok(());
-            }
-
-            let imported_call = javascript_imported_call_binding(function, source, bindings);
-            let direct_test = imported_call.as_ref().is_some_and(|(binding, properties)| {
-                binding.kind == JavaScriptTestBindingKind::Test && properties.is_empty()
-            });
-            let member_test = imported_call.as_ref().and_then(|(binding, properties)| {
-                (binding.kind == JavaScriptTestBindingKind::Test
-                    && properties.len() == 1
-                    && matches!(
-                        properties[0].as_str(),
-                        "only" | "concurrent" | "sequential" | "fails"
-                    ))
-                .then(|| properties[0] == "only")
-            });
-            let deno_test = deno_eligible && is_deno_test_function(function, source);
-            let (deno_ignored, deno_focused, deno_focus_unknown) = if deno_test {
-                deno_test_options(node, source)
-            } else {
-                (false, false, false)
-            };
-            if registration_scope && (deno_focused || deno_focus_unknown) {
-                *focused_file = true;
-            }
-            if registration_scope
-                && (direct_test || member_test.is_some() || deno_test)
-                && !deno_ignored
-                && !deno_focus_unknown
-                && let Some(arguments) = node.child_by_field_name("arguments")
-                && let Some(title) = arguments.named_child(0)
-                && title.kind() == "string"
-            {
-                let name = javascript_string_value(&source[title.byte_range()])?;
-                if name.trim().is_empty() {
-                    bail!("test title must not be empty");
-                }
-                tests.push(Candidate {
-                    test: TestResolution {
-                        identity: name,
-                        byte_start: node.start_byte(),
-                        byte_end: node.end_byte(),
-                        line_start: node.start_position().row + 1,
-                        line_end: node.end_position().row + 1,
-                    },
-                    is_focused: member_test.unwrap_or(false) || deno_focused,
-                    in_focused_suite: focused_scope,
-                });
-            }
-            // Test callbacks run after registration. They do not register
-            // sibling native tests in the inspected module.
-            if direct_test || member_test.is_some() || deno_test {
-                return Ok(());
-            }
-        }
-        for child in node.named_children(&mut node.walk()) {
-            visit(
-                child,
-                source,
-                bindings,
-                deno_eligible,
-                registration_scope,
-                focused_scope,
-                tests,
-                focused_file,
-            )?;
-        }
-        Ok(())
+        candidates: Vec<Candidate>,
+        focused_file: bool,
     }
 
-    let mut candidates = Vec::new();
-    let mut focused_file = false;
-    visit(
-        root,
+    impl Visitor<'_> {
+        fn visit(
+            &mut self,
+            node: Node<'_>,
+            registration_scope: bool,
+            focused_scope: bool,
+        ) -> Result<()> {
+            if matches!(
+                node.kind(),
+                "function_declaration"
+                    | "function_expression"
+                    | "arrow_function"
+                    | "generator_function_declaration"
+                    | "method_definition"
+                    | "if_statement"
+                    | "switch_statement"
+                    | "for_statement"
+                    | "for_in_statement"
+                    | "while_statement"
+                    | "do_statement"
+                    | "try_statement"
+                    | "ternary_expression"
+                    | "conditional_expression"
+            ) {
+                return Ok(());
+            }
+            if node.kind() == "call_expression"
+                && let Some(function) = node.child_by_field_name("function")
+            {
+                if is_javascript_skip_call(function, self.source, self.bindings) {
+                    return Ok(());
+                }
+                let is_focused = is_javascript_focus_call(function, self.source, self.bindings);
+                if registration_scope && is_focused {
+                    self.focused_file = true;
+                }
+                if is_javascript_suite_call(function, self.source, self.bindings) {
+                    if let Some(arguments) = node.child_by_field_name("arguments") {
+                        for callback in
+                            arguments
+                                .named_children(&mut arguments.walk())
+                                .filter(|child| {
+                                    matches!(child.kind(), "arrow_function" | "function_expression")
+                                })
+                        {
+                            if let Some(body) = callback.child_by_field_name("body") {
+                                self.visit(body, registration_scope, focused_scope || is_focused)?;
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+
+                let imported_call =
+                    javascript_imported_call_binding(function, self.source, self.bindings);
+                let direct_test = imported_call.as_ref().is_some_and(|(binding, properties)| {
+                    binding.kind == JavaScriptTestBindingKind::Test && properties.is_empty()
+                });
+                let member_test = imported_call.as_ref().and_then(|(binding, properties)| {
+                    (binding.kind == JavaScriptTestBindingKind::Test
+                        && properties.len() == 1
+                        && matches!(
+                            properties[0].as_str(),
+                            "only" | "concurrent" | "sequential" | "fails"
+                        ))
+                    .then(|| properties[0] == "only")
+                });
+                let deno_test = self.deno_eligible && is_deno_test_function(function, self.source);
+                let (deno_ignored, deno_focused, deno_focus_unknown) = if deno_test {
+                    deno_test_options(node, self.source)
+                } else {
+                    (false, false, false)
+                };
+                if registration_scope && (deno_focused || deno_focus_unknown) {
+                    self.focused_file = true;
+                }
+                if registration_scope
+                    && (direct_test || member_test.is_some() || deno_test)
+                    && !deno_ignored
+                    && !deno_focus_unknown
+                    && let Some(arguments) = node.child_by_field_name("arguments")
+                    && let Some(title) = arguments.named_child(0)
+                    && title.kind() == "string"
+                {
+                    let name = javascript_string_value(&self.source[title.byte_range()])?;
+                    if name.trim().is_empty() {
+                        bail!("test title must not be empty");
+                    }
+                    self.candidates.push(Candidate {
+                        test: TestResolution {
+                            identity: name,
+                            byte_start: node.start_byte(),
+                            byte_end: node.end_byte(),
+                            line_start: node.start_position().row + 1,
+                            line_end: node.end_position().row + 1,
+                        },
+                        is_focused: member_test.unwrap_or(false) || deno_focused,
+                        in_focused_suite: focused_scope,
+                    });
+                }
+                // Test callbacks run after registration. They do not register
+                // sibling native tests in the inspected module.
+                if direct_test || member_test.is_some() || deno_test {
+                    return Ok(());
+                }
+            }
+            for child in node.named_children(&mut node.walk()) {
+                self.visit(child, registration_scope, focused_scope)?;
+            }
+            Ok(())
+        }
+    }
+
+    let mut visitor = Visitor {
         source,
-        &bindings,
+        bindings: &bindings,
         deno_eligible,
-        true,
-        false,
-        &mut candidates,
-        &mut focused_file,
-    )?;
-    Ok(candidates
+        candidates: Vec::new(),
+        focused_file: false,
+    };
+    visitor.visit(root, true, false)?;
+    let focused_file = visitor.focused_file;
+    Ok(visitor
+        .candidates
         .into_iter()
         .filter(|candidate| !focused_file || candidate.is_focused || candidate.in_focused_suite)
         .map(|candidate| candidate.test)
