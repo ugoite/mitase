@@ -11,9 +11,8 @@ use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ReadinessLevel, ValidationPreset,
 };
 use mitase_spec_model::{
-    ArtifactTarget, ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus,
-    LocalAnchorKind, OwnershipSelector, RepoPath, RuleLevel, Selector, SemanticDocument,
-    SpecAnchor, TargetClaim,
+    ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, LocalAnchorKind,
+    OwnershipSelector, RepoPath, RuleLevel, Selector, SemanticDocument, SpecAnchor, TargetClaim,
 };
 use mitase_workspace::{
     AnchorValue, ArtifactResolution, ResolutionFailure, ResolvedTarget, SpecIndex, SpecWorkspace,
@@ -132,7 +131,7 @@ impl ProofAssessment {
             let mut candidates = candidates.clone();
             candidates.sort();
             candidates.dedup();
-            let assessments = candidates
+            let assessments: BTreeMap<BoundTargetRef, VerificationAssessment> = candidates
                 .into_iter()
                 .map(|target| {
                     let assessment = assess_verification_claim(index, &target, criterion);
@@ -721,9 +720,8 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
     });
-    let readiness = include_readiness.then(|| {
-        readiness::evaluate_with_assessment(ctx.workspace, ctx.index, &proof_assessment)
-    });
+    let readiness = include_readiness
+        .then(|| readiness::evaluate_with_assessment(ctx.workspace, ctx.index, &proof_assessment));
     if let Some(report) = &readiness {
         if readiness_required(ctx.config.validation.readiness.target)
             && !report.meets_configured(ctx.config)
@@ -1945,7 +1943,7 @@ fn validate_document_shapes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnosti
                                 );
                                 continue;
                             }
-                            for (criterion, verified_target) in acceptance {
+                            for (criterion, _) in acceptance {
                                 if ctx.index.criterion_status.get(&criterion)
                                     != Some(&ItemStatus::Implemented)
                                 {
@@ -2056,9 +2054,8 @@ fn push_proof_diagnostic(
         ValidationPreset::Standard => Diagnostic::warning(rule, message, path),
         ValidationPreset::Strict => Diagnostic::error(rule, message, path),
     };
-    diagnostic.help = Some(
-        "add one exact implementation relation and one eligible native test owner".into(),
-    );
+    diagnostic.help =
+        Some("add one exact implementation relation and one eligible native test owner".into());
     diagnostic.set_subject_anchor(&criterion);
     diagnostic = diagnostic.with_next_read("show", criterion.item.to_string());
     out.push(diagnostic);
@@ -3047,8 +3044,8 @@ fn validate_targets(
                         assessment.reason,
                         Some(
                             VerificationAssessmentReason::TargetNotFound
-                            | VerificationAssessmentReason::NotCurrentExactTarget
-                            | VerificationAssessmentReason::CriterionNotFound,
+                                | VerificationAssessmentReason::NotCurrentExactTarget
+                                | VerificationAssessmentReason::CriterionNotFound,
                         )
                     ) {
                         continue;
@@ -3358,8 +3355,7 @@ mod tests {
             "pub fn implementation() {}\n",
         )
         .expect("implementation");
-        fs::write(tempdir.path().join("tests/proof.rs"), proof_source)
-            .expect("native proof test");
+        fs::write(tempdir.path().join("tests/proof.rs"), proof_source).expect("native proof test");
         let implementation_lifecycle = implementation_lifecycle
             .map(|value| format!("            lifecycle: {value}\n"))
             .unwrap_or_default();
@@ -3501,7 +3497,9 @@ features:
             .parse()
             .expect("criterion");
         let assessment = ProofAssessment::evaluate(&index);
-        let obligation = assessment.obligation(&criterion).expect("current obligation");
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("current obligation");
         assert_eq!(obligation.owners.len(), 2);
         let aliased_identity = obligation
             .owners
@@ -3575,8 +3573,14 @@ features:
         let second: SpecAnchor = "REQ-TEST-001#criterion.other"
             .parse()
             .expect("second criterion");
-        let first_owner = &assessment.obligation(&first).expect("first obligation").owners[0];
-        let second_owner = &assessment.obligation(&second).expect("second obligation").owners[0];
+        let first_owner = &assessment
+            .obligation(&first)
+            .expect("first obligation")
+            .owners[0];
+        let second_owner = &assessment
+            .obligation(&second)
+            .expect("second obligation")
+            .owners[0];
         assert_eq!(first_owner.identity, second_owner.identity);
         assert!(assessment.obligation(&first).unwrap().has_one_owner());
         assert!(assessment.obligation(&second).unwrap().has_one_owner());
@@ -3601,7 +3605,10 @@ features:
             .iter()
             .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-002")
             .expect("standard missing-owner finding");
-        assert_eq!(standard_missing.severity, mitase_diagnostics::Severity::Warning);
+        assert_eq!(
+            standard_missing.severity,
+            mitase_diagnostics::Severity::Warning
+        );
 
         workspace.config.validation.preset = ValidationPreset::Strict;
         let strict = validate_loaded_workspace(&workspace, &index);
@@ -3648,15 +3655,20 @@ features:
         });
         let validation_readiness = result.readiness.as_ref().expect("validation readiness");
         assert_eq!(validation_readiness, &standalone_readiness);
-        assert!(standalone_readiness["verification"]["blockers"]
-            .to_string()
-            .contains("NotNativeTest"));
+        assert!(
+            standalone_readiness["verification"]["blockers"]
+                .to_string()
+                .contains("NotNativeTest")
+        );
         let invalid_native_test = result
             .diagnostics
             .iter()
             .find(|diagnostic| diagnostic.rule_id == "MITASE-VERIFICATION-002")
             .expect("fixed non-native verification error");
-        assert_eq!(invalid_native_test.severity, mitase_diagnostics::Severity::Error);
+        assert_eq!(
+            invalid_native_test.severity,
+            mitase_diagnostics::Severity::Error
+        );
         assert!(invalid_native_test.message.contains("NotNativeTest"));
     }
 
@@ -3738,15 +3750,11 @@ features:
             "#[test]\nfn proof() { assert!(true); }\n",
             false,
         );
-        assert!(
-            verification_diagnostics(&result)
-                .iter()
-                .any(|diagnostic| {
-                    diagnostic
-                        .message
-                        .contains("CoveredTargetDoesNotSatisfyCriterion")
-                })
-        );
+        assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("CoveredTargetDoesNotSatisfyCriterion")
+        }));
         assert!(
             verification_diagnostics(&result)
                 .iter()

@@ -1,6 +1,4 @@
-use crate::{
-    ProofAssessment, VerificationAssessment, VerificationAssessmentStatus,
-};
+use crate::{ProofAssessment, VerificationAssessment, VerificationAssessmentStatus};
 use globset::{Glob, GlobSetBuilder};
 use mitase_inventory::{ArtifactUnitKind, SemanticChange, SemanticChangeKind};
 use mitase_spec_model::{

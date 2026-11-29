@@ -1,6 +1,6 @@
+use crate::{CriterionProofAssessment, ProofAssessment};
 use mitase_project_model::{ProjectConfig, ReadinessLevel};
 use mitase_spec_model::{BoundTargetRef, ItemStatus, OwnershipSelector, SpecAnchor};
-use crate::{CriterionProofAssessment, ProofAssessment};
 use mitase_workspace::{SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -136,7 +136,11 @@ pub(crate) fn evaluate_with_assessment(
         )
     };
 
-    let criteria = proof_assessment.obligations.keys().cloned().collect::<Vec<_>>();
+    let criteria = proof_assessment
+        .obligations
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
     let ownership_required = criteria
         .iter()
         .flat_map(|criterion| {
@@ -244,9 +248,7 @@ pub(crate) fn evaluate_with_assessment(
                 ready: target_blockers.is_empty(),
                 blockers: target_blockers,
             });
-
         }
-
         if required_level >= ReadinessLevel::Verifiable {
             let assessment = proof_assessment.obligation(criterion);
             verification_subjects.push(verification_subject(
