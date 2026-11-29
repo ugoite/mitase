@@ -4397,7 +4397,7 @@ requirements:
         let (feature_source, _) = source
             .split_once("    contracts:\n")
             .expect("fixture contract section");
-        fs::write(feature_path, feature_source).expect("remove explicit fixture contract");
+        fs::write(&feature_path, feature_source).expect("remove explicit fixture contract");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
