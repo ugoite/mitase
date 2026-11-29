@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use mitase_spec_model::{RepoPath, SpecAnchor};
+use mitase_spec_model::RepoPath;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
