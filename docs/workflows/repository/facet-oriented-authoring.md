@@ -78,13 +78,10 @@ ship a fixed vocabulary.
    and `cli-remote`) is an ownership ambiguity. Extract transport-specific
    exact helper symbols first, or keep a shared transitional facet until the
    split is real.
-7. Cross-facet implementations of one criterion stay connected by one
-   `Contract` (`MITASE-CONTRACT-006`). When two or more `role: implementation`
-   bindings with different facets satisfy the same criterion, the owning
-   feature declares a contract whose participants cover each binding and whose
-   guarantees name the shared criterion. The contract source lives in a
-   `role: contract-source` binding (for example the `api` facet). Without
-   that contract, current validation rejects the workspace.
+7. Different facets are projection categories and do not imply a `Contract`.
+   Declare a contract only when an independent typed boundary exists, such as
+   an OpenAPI operation shared by provider and consumer. The source, participants,
+   and guarantees of an authored contract remain subject to exact validation.
 
 ## What Mitase does not do
 
