@@ -272,18 +272,25 @@ def write_index(entries: list[tuple[str, str]], spec_root: Path) -> None:
     for title, doc_link in entries:
         grouped[Path(doc_link).parts[0]].append((title, doc_link))
 
-    for category, metadata in CATEGORY_METADATA.items():
+    active_categories = [
+        (category, metadata)
+        for category, metadata in CATEGORY_METADATA.items()
+        if grouped[category]
+    ]
+
+    for category, metadata in active_categories:
         lines.append(f"- [{metadata['label']}]({category}/index.md) — {metadata['description']}")
 
     lines.extend(["", "## Available documents", ""])
-    for category in CATEGORY_METADATA:
+    for category, _ in active_categories:
         for title, doc_link in grouped[category]:
             lines.append(f"- [{title}]({doc_link}.md)")
 
     lines.append("")
     index_path.write_text("\n".join(lines), encoding="utf-8")
 
-    for category, category_entries in grouped.items():
+    for category, _ in active_categories:
+        category_entries = grouped[category]
         write_category_metadata(category, CATEGORY_METADATA[category])
         write_category_index(category, category_entries)
 

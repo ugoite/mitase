@@ -103,12 +103,6 @@ validation:
   preset: strict
   readiness:
     target: traceable
-    probes:
-      implemented_criteria:
-        - criterion: REQ-CAPABILITY-001#criterion.spec-model
-          level: verifiable
-      public_entrypoints: { selection: all, level: seedable }
-      changed_units: false
     limits: { max_ownership_scope_units: 64 }
   changed:
     baseline: { strategy: merge-base, against: origin/main }
@@ -143,21 +137,20 @@ Key fields:
 - `workspace.excludes`: paths excluded from specification and inventory discovery.
 - `inventory.active_profile`: the one provider profile used to build canonical artifact identities.
 - `validation.readiness.target`: the repository-wide floor.
+- Readiness evaluates all current implemented criteria and declared ownership
+  scopes. Its evaluation scope cannot be selected with probes.
 - `validation.authoring.limits.max_nonblank_lines`: the maximum number of
   nonblank source lines in one authoring document (default `1000`).
 - `validation.authoring.limits.max_top_level_items`: the maximum number of
   normalized Philosophy, Policy, Requirement, or Feature items in one document
   (default `12`).
-- `validation.readiness.probes.implemented_criteria`: exact criterion-and-level pairs. A bounded list is the normal gradual-adoption path.
-- `validation.readiness.probes.public_entrypoints`: set `selection: all` and the required `level` to govern every discovered public entrypoint with one exact owner and one capability exposure.
-- `validation.readiness.probes.changed_units`: include changed artifact ownership in readiness when enabled.
-- `validation.changed.baseline`: optional Git baseline for change and readiness comparison.
+- `validation.changed.baseline`: optional Git baseline for change validation.
 - `verification.runners`: declarative verifier identities referenced by exact
   Verification Claims. Their executable and argument templates describe the
   external runner contract; readiness and validation inspect completeness but
   never execute a verifier or infer a pass result.
 
-Probe identity and required level are one typed configuration unit. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
+Readiness evaluates the entire current implemented specification at the configured repository-wide target. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
 
 Inventory profiles are executable build boundaries. Rust `mode`, `features`,
 `target`, and test settings determine which `cfg` artifacts are active;

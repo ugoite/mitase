@@ -11,7 +11,6 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mitase_authoring::{AuthoringDocument, NormalizationContract};
 use mitase_diagnostics::{Diagnostic, ValidationPhase, ValidationResult};
-use mitase_inventory::{InventoryContext, InventoryRegistry};
 use mitase_migration::migrate_v1_to_v2;
 use mitase_project_model::{ChangeBaseline, EffectiveProjectConfig, GitRef};
 use mitase_spec_model::RepoPath;
@@ -610,34 +609,7 @@ fn run_readiness(args: ReadinessArgs) -> Result<i32> {
         return Ok(1);
     };
     let index = workspace.index()?;
-    let profile = workspace
-        .config
-        .inventory
-        .profiles
-        .iter()
-        .find(|profile| profile.id == workspace.config.inventory.active_profile)
-        .context("active inventory profile is not defined")?;
-    let inventory_result = InventoryRegistry::discover(
-        &InventoryContext {
-            workspace_root: workspace.root.clone(),
-            profile: profile.id.clone(),
-            settings: serde_yaml::Value::Null,
-            excludes: workspace
-                .config
-                .workspace
-                .excludes
-                .iter()
-                .map(|pattern| pattern.0.clone())
-                .collect(),
-            overlays: std::collections::BTreeMap::new(),
-        },
-        profile,
-    );
-    if let Err(error) = inventory_result {
-        bail!("inventory readiness failed: {error}");
-    }
-    let report =
-        mitase_validation::evaluate_readiness(&workspace, &index, &revision(&workspace.root)?)?;
+    let report = mitase_validation::evaluate_readiness(&workspace, &index);
     match format {
         Format::Json => print_json(&report)?,
         Format::Compact => println!(
