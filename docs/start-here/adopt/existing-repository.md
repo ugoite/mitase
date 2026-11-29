@@ -42,20 +42,17 @@ Add one Philosophy → Policy → Requirement → Feature chain. The capability 
 
 A planned Feature can describe future intent, but it must not declare active ownership. Promote its status only with the implementation and verification evidence in the same reviewed change.
 
-## 3. Turn on a bounded readiness probe
+## 3. Set a repository-wide readiness floor
 
-Select only the connected criterion and advance its facet deliberately:
+Readiness evaluates all current implemented criteria; its scope cannot be
+narrowed to selected probes. Set a floor only when the whole current
+specification is ready for it:
 
 ```yaml
 validation:
   preset: strict
   readiness:
     target: traceable
-    probes:
-      implemented_criteria:
-        - criterion: REQ-FIRST-001#criterion.behavior
-          level: verifiable
-      changed_units: false
     limits: { max_ownership_scope_units: 64 }
   changed:
     require_owned_changes: true
@@ -68,12 +65,14 @@ mitase validate workspace .
 mitase readiness report . --format json
 ```
 
-Treat the selected criterion, its exact targets, and its verification as the readiness denominator. Unselected planned work is not evidence and does not become an owner.
+The readiness report includes every implemented criterion and its exact targets. Planned work remains catalog context and does not become an owner.
 
 ## 4. Expand without weakening the boundary
 
-Add the next capability only after the current slice stays green in CI. Move each capability through `traceable` → `seedable` → `verifiable` as its evidence becomes real.
+Add the next capability at the repository's current readiness level. Raise the
+repository-wide target from `traceable` → `seedable` → `verifiable` only when
+every current capability has reached that level.
 
-Enable `public_entrypoints: { selection: all, level: seedable }` only after every currently discovered public entrypoint has one exact owner and exposes a behaviorally verified capability target. Once enabled, a newly exported entrypoint fails canonical workspace validation until it is governed.
+Native inventory already identifies public symbols. Author only independent public behavior or contract boundaries; do not copy the discovered symbol list into Feature targets.
 
 Import and suggestion automation remains follow-up work. This path is intentionally manual, bounded, and evidence-preserving; it does not claim that an existing repository is self-hosted after its first slice.

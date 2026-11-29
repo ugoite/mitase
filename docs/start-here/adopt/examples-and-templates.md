@@ -7,8 +7,8 @@ bootstrap sources to copy.
 
 Do not copy the repository root `mitase.yaml` as a starter. It is Mitase's
 self-hosting dogfood profile: it governs a mature, multi-language repository
-with explicit inventory and readiness probes. Start from `mitase init`, inspect
-the resolved conventions with `mitase config effective .`, and consult the
+with explicit inventory and a repository-wide readiness target. Start from
+`mitase init`, inspect the resolved conventions with `mitase config effective .`, and consult the
 closest example only when you need a concrete shape for a larger layout.
 
 Recommended flow:

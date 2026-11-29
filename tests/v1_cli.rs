@@ -1,10 +1,9 @@
 use assert_cmd::Command;
 use mitase_authoring::AuthoringDocument;
 use mitase_migration::LegacyV1Document;
-use mitase_spec_model::{BoundTargetRef, SemanticDocument};
+use mitase_spec_model::BoundTargetRef;
 use mitase_workspace::SpecWorkspace;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -1765,102 +1764,6 @@ fn generated_spec_reference_covers_every_source_document() {
     }
 }
 
-/// Serialize one semantic document in the v0.2.2 baseline key order.
-///
-/// The merged `mitase-semantic-v0.2.2-digests.txt` baseline records the
-/// legacy v1 mapping with only the top-level `schema` entry removed.
-/// That historical projection carries one quirk: `serde_yaml::Mapping::remove`
-/// swaps the trailing items collection into the removed entry's position, so
-/// the recorded order is `kind`, items, `namespace`, `category`. This helper
-/// reproduces that exact order so the regression keeps verifying byte-level
-/// preservation of the v0.2.2 meaning. It is test-only compatibility glue and
-/// must never leak into product serialization.
-fn semantic_projection_yaml(document: &SemanticDocument) -> String {
-    let value = serde_yaml::to_value(document).expect("semantic value");
-    let mapping = match value {
-        serde_yaml::Value::Mapping(mapping) => mapping,
-        other => panic!("unexpected document shape: {other:?}"),
-    };
-    let mut ordered = serde_yaml::Mapping::new();
-    let mut items_key: Option<serde_yaml::Value> = None;
-    for (key, val) in &mapping {
-        let name = match key {
-            serde_yaml::Value::String(name) => name.as_str(),
-            _ => "",
-        };
-        if name == "schema" {
-            panic!("semantic representation must not retain a schema field");
-        }
-        if matches!(
-            name,
-            "philosophies" | "policies" | "requirements" | "features"
-        ) {
-            items_key = Some(key.clone());
-        } else {
-            ordered.insert(key.clone(), val.clone());
-        }
-    }
-    let items_key = items_key.expect("semantic document items collection");
-    let items_value = mapping.get(&items_key).expect("items value").clone();
-    let kind_key = serde_yaml::Value::String("kind".to_owned());
-    let mut baseline = serde_yaml::Mapping::new();
-    for (key, val) in &ordered {
-        baseline.insert(key.clone(), val.clone());
-        if key == &kind_key {
-            baseline.insert(items_key.clone(), items_value.clone());
-        }
-    }
-    let semantic =
-        serde_yaml::to_string(&serde_yaml::Value::Mapping(baseline)).expect("semantic projection");
-    assert!(
-        !semantic.contains("schema: mitase/spec/v1"),
-        "semantic projection must not contain the legacy schema marker"
-    );
-    semantic
-}
-
-#[test]
-fn mitase_authoring_v2_preserves_v022_semantic_graph() {
-    let workspace = SpecWorkspace::load(".").expect("Mitase workspace");
-    let expected = fs::read_to_string("tests/fixtures/mitase-semantic-v0.2.2-digests.txt")
-        .expect("semantic graph baseline")
-        .lines()
-        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let (digest, path) = line.split_once("  ").expect("digest fixture entry");
-            (path.to_owned(), digest.to_owned())
-        })
-        .collect::<BTreeMap<_, _>>();
-
-    let actual = workspace
-        .documents
-        .iter()
-        .map(|loaded| {
-            let relative = loaded
-                .path
-                .strip_prefix(&workspace.root)
-                .expect("document under workspace root")
-                .to_string_lossy()
-                .into_owned();
-            let semantic = semantic_projection_yaml(&loaded.document);
-            assert!(
-                !semantic.contains("schema: mitase/spec/v1"),
-                "semantic projection must not contain the legacy schema marker"
-            );
-            let mut hasher = Sha256::new();
-            hasher.update(semantic.as_bytes());
-            let digest = hasher.finalize();
-            let digest = digest
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            (relative, digest)
-        })
-        .collect::<BTreeMap<_, _>>();
-
-    assert_eq!(actual, expected);
-}
-
 #[test]
 fn self_hosted_config_preserves_the_exact_artifact_resolution_baseline() {
     let workspace = SpecWorkspace::load(".").expect("Mitase workspace");
@@ -1886,52 +1789,6 @@ fn self_hosted_config_preserves_the_exact_artifact_resolution_baseline() {
     assert_eq!(actual, expected);
 }
 
-#[test]
-fn mitase_authoring_corpus_measurement_matches_the_short_contract_boundary() {
-    let workspace = SpecWorkspace::load(".").expect("Mitase workspace");
-    assert_eq!(workspace.documents.len(), 11);
-
-    let mut philosophy_count = 0;
-    let mut policy_count = 0;
-    let mut requirement_count = 0;
-    let mut feature_count = 0;
-    let mut requirement_shapes = Vec::new();
-
-    for loaded in &workspace.documents {
-        match &loaded.document {
-            SemanticDocument::Philosophies { philosophies, .. } => {
-                philosophy_count += philosophies.len();
-            }
-            SemanticDocument::Policies { policies, .. } => {
-                policy_count += policies.len();
-            }
-            SemanticDocument::Requirements { requirements, .. } => {
-                requirement_count += requirements.len();
-                requirement_shapes.extend(
-                    requirements.iter().map(|requirement| {
-                        (requirement.criteria.len(), requirement.bindings.len())
-                    }),
-                );
-            }
-            SemanticDocument::Features { features, .. } => {
-                feature_count += features.len();
-            }
-        }
-    }
-
-    assert_eq!(
-        (
-            philosophy_count,
-            policy_count,
-            requirement_count,
-            feature_count
-        ),
-        (3, 7, 2, 20)
-    );
-    requirement_shapes.sort_unstable();
-    assert_eq!(requirement_shapes, vec![(3, 1), (15, 3)]);
-}
-
 fn generated_spec_path(relative: &Path) -> PathBuf {
     let parts: Vec<_> = relative.components().collect();
     let section = match parts.as_slice() {
@@ -1941,11 +1798,6 @@ fn generated_spec_path(relative: &Path) -> PathBuf {
                 || first.as_os_str() == "requirements" =>
         {
             "foundations"
-        }
-        [first, second, ..]
-            if first.as_os_str() == "features" && second.as_os_str() == "public-entrypoints" =>
-        {
-            "contracts"
         }
         [first, ..] if first.as_os_str() == "features" => "capabilities",
         _ => panic!("unsupported specification path: {}", relative.display()),

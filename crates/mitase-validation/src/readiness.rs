@@ -1,10 +1,8 @@
-use anyhow::{Result, bail};
 use mitase_project_model::{ProjectConfig, ReadinessLevel};
 use mitase_spec_model::{BoundTargetRef, ItemStatus, OwnershipSelector, SpecAnchor};
 use mitase_workspace::{SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::process::Command;
 
 /// Readiness counts typed subjects rather than subtracting blocker strings.
 /// This keeps one subject with several blockers counted exactly once.
@@ -61,54 +59,8 @@ impl ReadinessReport {
     }
 
     pub fn meets_configured(&self, config: &ProjectConfig) -> bool {
-        if !self.meets(config.validation.readiness.target) {
-            return false;
-        }
-        let readiness = &config.validation.readiness;
-        readiness
-            .probes
-            .implemented_criteria
-            .iter()
-            .all(|probe| self.meets_scope(&criterion_scope(&probe.criterion), probe.level))
-            && readiness
-                .probes
-                .public_entrypoints
-                .as_ref()
-                .is_none_or(|probe| self.meets_scope(public_entrypoints_scope(), probe.level))
-            && readiness
-                .probes
-                .contracts
-                .as_ref()
-                .is_none_or(|probe| self.meets_scope(contracts_scope(), probe.level))
+        self.meets(config.validation.readiness.target)
     }
-
-    fn meets_scope(&self, scope_id: &str, level: ReadinessLevel) -> bool {
-        if level == ReadinessLevel::Off {
-            return true;
-        }
-        required_axes(level).iter().all(|axis| match axis {
-            ReadinessAxisId::Inventory => self.inventory.is_ready(),
-            ReadinessAxisId::Ownership => self.ownership.is_ready(),
-            ReadinessAxisId::Seedability => {
-                scoped_axis_is_ready(&self.seedability, scope_id, level)
-            }
-            ReadinessAxisId::Verification => {
-                scoped_axis_is_ready(&self.verification, scope_id, level)
-            }
-        })
-    }
-}
-
-fn scoped_axis_is_ready(axis: &ReadinessAxis, scope_id: &str, level: ReadinessLevel) -> bool {
-    let subjects = axis
-        .subjects
-        .iter()
-        .filter(|subject| subject.scope_id == scope_id && subject.required_level == level)
-        .collect::<Vec<_>>();
-    !subjects.is_empty()
-        && subjects
-            .iter()
-            .all(|subject| subject.ready && subject.blockers.is_empty())
 }
 
 fn repository_scope() -> String {
@@ -117,18 +69,6 @@ fn repository_scope() -> String {
 
 fn criterion_scope(criterion: &SpecAnchor) -> String {
     format!("criterion:{criterion}")
-}
-
-fn public_entrypoints_scope() -> &'static str {
-    "public-entrypoints"
-}
-
-fn contracts_scope() -> &'static str {
-    "contracts"
-}
-
-fn changed_units_scope() -> &'static str {
-    "changed-units"
 }
 
 pub fn required_axes(level: ReadinessLevel) -> &'static [ReadinessAxisId] {
@@ -149,13 +89,9 @@ pub enum ReadinessAxisId {
     Verification,
 }
 
-/// Inspect specification and repository evidence without executing a runner.
-/// External tools may execute the selected Verification Claims separately.
-pub fn evaluate(
-    workspace: &SpecWorkspace,
-    index: &SpecIndex,
-    revision: &str,
-) -> Result<ReadinessReport> {
+/// Inspect all current specification obligations and repository evidence.
+/// This projection does not execute tests or inspect repository changes.
+pub fn evaluate(workspace: &SpecWorkspace, index: &SpecIndex) -> ReadinessReport {
     let active = index
         .artifact_units
         .iter()
@@ -190,7 +126,12 @@ pub fn evaluate(
         )
     };
 
-    let criteria = implemented_criteria(workspace, index)?;
+    let criteria = index
+        .criterion_status
+        .iter()
+        .filter(|(_, status)| **status == ItemStatus::Implemented)
+        .map(|(anchor, _)| anchor.clone())
+        .collect::<Vec<_>>();
     let ownership_required = criteria
         .iter()
         .flat_map(|criterion| {
@@ -277,7 +218,7 @@ pub fn evaluate(
             .get(criterion)
             .cloned()
             .unwrap_or_default();
-        let required_level = scope_level(workspace, criterion);
+        let required_level = workspace.config.validation.readiness.target;
 
         if implementations.is_empty() {
             seed_subjects.push(subject(
@@ -337,103 +278,13 @@ pub fn evaluate(
 
     seed_subjects.extend(implemented_feature_subjects(workspace, index));
 
-    if let Some(level) = workspace
-        .config
-        .validation
-        .readiness
-        .probes
-        .public_entrypoints
-        .as_ref()
-        .map(|probe| probe.level)
-    {
-        let subjects = public_entrypoint_subjects(workspace, index, level);
-        if level >= ReadinessLevel::Seedable {
-            seed_subjects.extend(subjects.clone());
-        }
-        if level >= ReadinessLevel::Verifiable {
-            verification_subjects.extend(subjects);
-        }
-    }
-
-    if let Some(level) = workspace
-        .config
-        .validation
-        .readiness
-        .probes
-        .contracts
-        .as_ref()
-        .map(|probe| probe.level)
-    {
-        let subjects = contract_subjects(index, level);
-        seed_subjects.extend(subjects.clone());
-        if level >= ReadinessLevel::Verifiable {
-            verification_subjects.extend(subjects);
-        }
-    }
-
-    if workspace.config.validation.readiness.probes.changed_units {
-        for path in changed_artifact_paths(workspace, revision)? {
-            let units = active
-                .iter()
-                .filter(|unit| unit.path.to_string_lossy() == path)
-                .collect::<Vec<_>>();
-            if units.is_empty() {
-                let owners = index
-                    .bindings
-                    .iter()
-                    .flat_map(|(binding_anchor, binding)| {
-                        let path_for_owner = path.clone();
-                        binding.owns.iter().filter_map(move |scope| {
-                            (scope.adapter == "declared"
-                                && scope.path.to_string_lossy() == path_for_owner
-                                && matches!(scope.selector, OwnershipSelector::File))
-                            .then(|| format!("{binding_anchor}#scope.{}", scope.id))
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let ready = owners.len() == 1;
-                seed_subjects.push(subject(
-                    format!("changed:{path}"),
-                    changed_units_scope(),
-                    ReadinessLevel::Seedable,
-                    ready,
-                    if ready {
-                        ""
-                    } else {
-                        "changed file is absent from active inventory and does not have one exact owner"
-                    },
-                ));
-            } else {
-                for unit in units {
-                    let owners = index
-                        .artifact_owners
-                        .get(&unit.identity)
-                        .cloned()
-                        .unwrap_or_default();
-                    let ready = owners.len() == 1;
-                    seed_subjects.push(subject(
-                        format!("changed:{}", unit.identity),
-                        changed_units_scope(),
-                        ReadinessLevel::Seedable,
-                        ready,
-                        if ready {
-                            ""
-                        } else {
-                            "changed artifact requires exactly one owner"
-                        },
-                    ));
-                }
-            }
-        }
-    }
-
-    Ok(ReadinessReport {
+    ReadinessReport {
         target: workspace.config.validation.readiness.target,
         inventory,
         ownership,
         seedability: axis_from_subjects(seed_subjects),
         verification: axis_from_subjects(verification_subjects),
-    })
+    }
 }
 
 fn subject(
@@ -485,39 +336,6 @@ fn axis_from_subjects(mut subjects: Vec<ReadinessSubject>) -> ReadinessAxis {
         blockers,
         subjects,
     }
-}
-
-fn implemented_criteria(workspace: &SpecWorkspace, index: &SpecIndex) -> Result<Vec<SpecAnchor>> {
-    let configured = &workspace
-        .config
-        .validation
-        .readiness
-        .probes
-        .implemented_criteria;
-    if configured.is_empty() {
-        return Ok(index
-            .criterion_status
-            .iter()
-            .filter(|(_, status)| **status == ItemStatus::Implemented)
-            .map(|(anchor, _)| anchor.clone())
-            .collect());
-    }
-    let mut criteria = BTreeSet::new();
-    for probe in configured {
-        if !criteria.insert(probe.criterion.clone()) {
-            bail!(
-                "readiness criterion {} is configured more than once",
-                probe.criterion
-            );
-        }
-        if index.criterion_status.get(&probe.criterion) != Some(&ItemStatus::Implemented) {
-            bail!(
-                "configured readiness criterion {} is missing or not implemented",
-                probe.criterion
-            );
-        }
-    }
-    Ok(criteria.into_iter().collect())
 }
 
 fn implementation_obligations(index: &SpecIndex, criterion: &SpecAnchor) -> Vec<BoundTargetRef> {
@@ -703,95 +521,6 @@ fn verification_subject(
     }
 }
 
-fn public_entrypoint_subjects(
-    _workspace: &SpecWorkspace,
-    index: &SpecIndex,
-    required_level: ReadinessLevel,
-) -> Vec<ReadinessSubject> {
-    index
-        .exposes_by_target
-        .iter()
-        .map(|(target_ref, exposed_target)| {
-            let mut blockers = Vec::new();
-            let Some(identity) = index.target_to_artifact.get(target_ref) else {
-                return subject(
-                    format!("public:{target_ref}"),
-                    public_entrypoints_scope(),
-                    required_level,
-                    false,
-                    "explicit public entrypoint target does not resolve to one active semantic artifact",
-                );
-            };
-            let exact_owner = index
-                .artifact_owners
-                .get(identity)
-                .is_some_and(|owners| {
-                    owners.iter().any(|owner| {
-                        owner.binding == target_ref.binding
-                            && owner.target_id.as_ref() == Some(&target_ref.target_id)
-                    })
-                });
-            if !exact_owner {
-                blockers.push(
-                    "public artifact requires its exact ArtifactTarget owner".into(),
-                );
-            }
-            let connected = index
-                .criteria_to_implementation_targets
-                .values()
-                .any(|targets| targets.contains(exposed_target));
-            if !connected {
-                blockers.push("exposed capability target is not connected to a current criterion".into());
-            }
-            ReadinessSubject {
-                id: format!("public:{target_ref}"),
-                scope_id: public_entrypoints_scope().into(),
-                required_level,
-                ready: blockers.is_empty(),
-                blockers,
-            }
-        })
-        .collect()
-}
-
-fn contract_subjects(index: &SpecIndex, required_level: ReadinessLevel) -> Vec<ReadinessSubject> {
-    if index.contracts.is_empty() {
-        return vec![subject(
-            "contracts:active".into(),
-            contracts_scope(),
-            required_level,
-            false,
-            "contracts: all was requested but no active contract is declared",
-        )];
-    }
-    index
-        .contracts
-        .iter()
-        .map(|(anchor, contract)| {
-            let expected = std::iter::once(&contract.source)
-                .chain(
-                    contract
-                        .participants
-                        .iter()
-                        .map(|participant| &participant.target),
-                )
-                .collect::<BTreeSet<_>>();
-            let blockers = expected
-                .iter()
-                .filter(|target| !index.target_to_artifact.contains_key(**target))
-                .map(|target| format!("{target} is not an exact participant target"))
-                .collect::<Vec<_>>();
-            ReadinessSubject {
-                id: format!("contract:{anchor}"),
-                scope_id: contracts_scope().into(),
-                required_level,
-                ready: blockers.is_empty(),
-                blockers,
-            }
-        })
-        .collect()
-}
-
 fn scope_matches(
     scope: &mitase_spec_model::OwnershipScope,
     unit: &mitase_inventory::ArtifactUnit,
@@ -811,96 +540,6 @@ fn scope_matches(
         }
         OwnershipSelector::PathPrefix { value } => unit.path.as_path().starts_with(value.as_path()),
     }
-}
-
-fn changed_artifact_paths(workspace: &SpecWorkspace, revision: &str) -> Result<BTreeSet<String>> {
-    let baseline = readiness_change_baseline(workspace, revision)?;
-    let mut paths = BTreeSet::new();
-    collect_git_paths(
-        &workspace.root,
-        &["diff", "--name-only", &baseline],
-        &mut paths,
-    )?;
-    collect_git_paths(
-        &workspace.root,
-        &["diff", "--name-only", "--cached"],
-        &mut paths,
-    )?;
-    collect_git_paths(&workspace.root, &["diff", "--name-only"], &mut paths)?;
-    collect_git_paths(
-        &workspace.root,
-        &["ls-files", "--others", "--exclude-standard"],
-        &mut paths,
-    )?;
-    Ok(paths)
-}
-
-fn readiness_change_baseline(workspace: &SpecWorkspace, revision: &str) -> Result<String> {
-    match workspace.config.validation.changed.baseline.as_ref() {
-        Some(mitase_project_model::ChangeBaseline::MergeBase { against }) => git_text(
-            &workspace.root,
-            &["merge-base", revision, against.0.as_str()],
-        )
-        .or_else(|_| git_text(&workspace.root, &["rev-parse", "HEAD^"]))
-        .or_else(|_| Ok(revision.to_owned())),
-        Some(mitase_project_model::ChangeBaseline::Revision { revision }) => Ok(revision.0.clone()),
-        Some(mitase_project_model::ChangeBaseline::Parent) => {
-            git_text(&workspace.root, &["rev-parse", &format!("{revision}^")])
-        }
-        None => git_text(&workspace.root, &["merge-base", revision, "origin/main"])
-            .or_else(|_| git_text(&workspace.root, &["rev-parse", &format!("{revision}^")]))
-            .or_else(|_| Ok(revision.to_owned())),
-    }
-}
-
-fn git_text(root: &std::path::Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .args(["-C", root.to_string_lossy().as_ref()])
-        .args(args)
-        .output()?;
-    if !output.status.success() {
-        bail!("git command failed: git {}", args.join(" "));
-    }
-    let value = String::from_utf8(output.stdout)?.trim().to_owned();
-    if value.is_empty() {
-        bail!("git command returned no value: git {}", args.join(" "));
-    }
-    Ok(value)
-}
-
-fn collect_git_paths(
-    root: &std::path::Path,
-    args: &[&str],
-    paths: &mut BTreeSet<String>,
-) -> Result<()> {
-    let output = Command::new("git")
-        .args(["-C", root.to_string_lossy().as_ref()])
-        .args(args)
-        .output()?;
-    if output.status.success() {
-        paths.extend(
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter_map(|path| {
-                    let path = path.trim();
-                    (!path.is_empty()).then(|| path.to_owned())
-                }),
-        );
-    }
-    Ok(())
-}
-
-fn scope_level(workspace: &SpecWorkspace, criterion: &SpecAnchor) -> ReadinessLevel {
-    workspace
-        .config
-        .validation
-        .readiness
-        .probes
-        .implemented_criteria
-        .iter()
-        .find(|probe| &probe.criterion == criterion)
-        .map(|probe| probe.level)
-        .unwrap_or(workspace.config.validation.readiness.target)
 }
 
 #[cfg(test)]
@@ -934,52 +573,6 @@ mod tests {
     }
 
     #[test]
-    fn scoped_readiness_requires_matching_scope_identity() {
-        let axis = axis_from_subjects(vec![ReadinessSubject {
-            id: "public".into(),
-            scope_id: public_entrypoints_scope().into(),
-            required_level: ReadinessLevel::Seedable,
-            ready: true,
-            blockers: vec![],
-        }]);
-        assert!(scoped_axis_is_ready(
-            &axis,
-            public_entrypoints_scope(),
-            ReadinessLevel::Seedable
-        ));
-        assert!(!scoped_axis_is_ready(
-            &axis,
-            "typo-anything",
-            ReadinessLevel::Seedable
-        ));
-    }
-
-    #[test]
-    fn current_public_entrypoints_have_exact_governance() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("workspace root")
-            .to_path_buf();
-        let workspace = SpecWorkspace::load(root).expect("workspace");
-        let index = workspace.index().expect("index");
-        let blockers = public_entrypoint_subjects(&workspace, &index, ReadinessLevel::Seedable)
-            .into_iter()
-            .filter(|subject| !subject.ready || !subject.blockers.is_empty())
-            .flat_map(|subject| {
-                subject
-                    .blockers
-                    .into_iter()
-                    .map(move |blocker| format!("{}: {blocker}", subject.id))
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            blockers.is_empty(),
-            "public entrypoint blockers: {blockers:?}"
-        );
-    }
-
-    #[test]
     fn readiness_inspection_does_not_execute_configured_runners() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -991,6 +584,35 @@ mod tests {
             runner.executable = "/definitely-not-an-executable".into();
         }
         let index = workspace.index().expect("index");
-        evaluate(&workspace, &index, "readiness-test").expect("readiness");
+        evaluate(&workspace, &index);
+    }
+
+    #[test]
+    fn readiness_reports_every_current_implemented_criterion() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root")
+            .to_path_buf();
+        let workspace = SpecWorkspace::load(root).expect("workspace");
+        let index = workspace.index().expect("index");
+        let current = index
+            .criterion_status
+            .iter()
+            .filter(|(_, status)| **status == ItemStatus::Implemented)
+            .map(|(anchor, _)| anchor.to_string())
+            .collect::<BTreeSet<_>>();
+
+        let report = evaluate(&workspace, &index);
+        let projected = report
+            .seedability
+            .subjects
+            .iter()
+            .filter_map(|subject| subject.id.strip_prefix("criterion:"))
+            .filter_map(|subject| subject.split('/').next())
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(projected, current);
     }
 }

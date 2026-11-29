@@ -306,10 +306,10 @@ features:
             adapter: rust
             path: crates/mitase-validation/src/lib.rs
             selector: { kind: module, name: 'lib::tests::implemented_feature_target_requires_exact_verification' }
-          - id: validation-public-symbol-test
+          - id: validation-public-visibility-test
             adapter: rust
             path: crates/mitase-validation/src/lib.rs
-            selector: { kind: module, name: 'lib::tests::language_public_symbol_without_an_exposes_claim_is_not_a_public_contract_subject' }
+            selector: { kind: module, name: 'lib::tests::language_public_visibility_does_not_create_a_readiness_obligation' }
           - id: validation-planned-ownership-test
             adapter: rust
             path: crates/mitase-validation/src/lib.rs

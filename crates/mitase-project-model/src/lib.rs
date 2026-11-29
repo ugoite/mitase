@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use mitase_spec_model::{RepoPath, SpecAnchor};
+use mitase_spec_model::RepoPath;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -119,8 +119,6 @@ pub struct AuthoringLimitsInput {
 pub struct ReadinessConfigInput {
     #[serde(default)]
     pub target: Option<ReadinessLevel>,
-    #[serde(default)]
-    pub probes: Option<ReadinessProbes>,
     #[serde(default)]
     pub limits: Option<ReadinessLimitsInput>,
 }
@@ -462,7 +460,6 @@ fn resolve_validation(
         },
         readiness: ReadinessConfig {
             target: readiness_target,
-            probes: readiness_input.probes.unwrap_or_default(),
             limits: ReadinessLimits {
                 max_ownership_scope_units,
             },
@@ -660,38 +657,7 @@ impl fmt::Display for ReadinessLevel {
 #[serde(deny_unknown_fields)]
 pub struct ReadinessConfig {
     pub target: ReadinessLevel,
-    #[serde(default)]
-    pub probes: ReadinessProbes,
     pub limits: ReadinessLimits,
-}
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessProbes {
-    #[serde(default)]
-    pub implemented_criteria: Vec<ReadinessCriterionProbe>,
-    #[serde(default)]
-    pub public_entrypoints: Option<ReadinessSelectionProbe>,
-    #[serde(default)]
-    pub contracts: Option<ReadinessSelectionProbe>,
-    #[serde(default)]
-    pub changed_units: bool,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessCriterionProbe {
-    pub criterion: SpecAnchor,
-    pub level: ReadinessLevel,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ReadinessSelection {
-    All,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadinessSelectionProbe {
-    pub selection: ReadinessSelection,
-    pub level: ReadinessLevel,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -765,9 +731,6 @@ validation:
     limits: { max_nonblank_lines: 1000, max_top_level_items: 12 }
   readiness:
     target: traceable
-    probes:
-      public_entrypoints: { selection: all, level: seedable }
-      changed_units: false
     limits: { max_ownership_scope_units: 64 }
   changed: { require_owned_changes: true }
 verification: { runners: {} }
@@ -777,23 +740,11 @@ verification: { runners: {} }
             config.validation.readiness.target,
             ReadinessLevel::Traceable
         );
-        assert!(
-            config
-                .validation
-                .readiness
-                .probes
-                .implemented_criteria
-                .is_empty()
-        );
         assert_eq!(
-            config
-                .validation
-                .readiness
-                .probes
-                .public_entrypoints
-                .as_ref()
-                .map(|probe| probe.level),
-            Some(ReadinessLevel::Seedable)
+            config.validation.readiness.limits,
+            ReadinessLimits {
+                max_ownership_scope_units: 64,
+            }
         );
         let root_source = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mitase.yaml"),
@@ -815,13 +766,12 @@ verification: { runners: {} }
         assert!(
             serde_yaml::from_str::<ProjectConfig>(&format!("{source}unknown: true\n")).is_err()
         );
-        assert!(
-            serde_yaml::from_str::<ProjectConfig>(&source.replace(
-                "public_entrypoints: { selection: all, level: seedable }",
-                "public_entrypoints: { selection: typo-anything, level: seedable }",
-            ))
-            .is_err()
+        let scoped_readiness = source.replace(
+            "    target: traceable\n",
+            "    target: traceable\n    probes: { public_entrypoints: all }\n",
         );
+        assert!(serde_yaml::from_str::<ProjectConfig>(&scoped_readiness).is_err());
+        assert!(serde_yaml::from_str::<ProjectConfigInput>(&scoped_readiness).is_err());
         for retired_level in ["work-ready", "closed-loop"] {
             let retired_source =
                 source.replace("target: traceable", &format!("target: {retired_level}"));
@@ -1006,7 +956,6 @@ validation:
     limits: { max_nonblank_lines: 800, max_top_level_items: 10 }
   readiness:
     target: traceable
-    probes: { changed_units: true }
     limits: { max_ownership_scope_units: 12 }
   changed: { require_owned_changes: true }
 verification: { runners: {} }

@@ -9,7 +9,6 @@ This section is generated from the YAML source under `docs/mitase/`.
 
 - [Foundations and rules](foundations/index.md) — The principles, policies, and requirements that make the repository's intent explicit.
 - [Capabilities](capabilities/index.md) — The functional units that turn requirements into implemented repository behavior.
-- [Public contracts](contracts/index.md) — The public entrypoints and typed contracts exposed by the self-hosted system.
 
 ## Available documents
 
@@ -18,9 +17,3 @@ This section is generated from the YAML source under `docs/mitase/`.
 - [Capability acceptance contracts / Capability Contracts](foundations/capability-contracts.md)
 - [Mitase functional units / Core](capabilities/core.md)
 - [Mitase functional units / Surfaces](capabilities/surfaces.md)
-- [Public entrypoint contracts / Code Diagnostics](contracts/code-diagnostics.md)
-- [Public entrypoint contracts / Inventory](contracts/inventory.md)
-- [Public entrypoint contracts / Spec Model](contracts/spec-model.md)
-- [Public entrypoint contracts / Validation](contracts/validation.md)
-- [Public entrypoint contracts / Workspace Loading](contracts/workspace-loading.md)
-- [Public entrypoint contracts / Workspace Resolution](contracts/workspace-resolution.md)

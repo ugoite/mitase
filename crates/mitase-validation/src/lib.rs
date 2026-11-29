@@ -620,14 +620,8 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
     });
-    let readiness = include_readiness.then(|| {
-        crate::evaluate_readiness(
-            ctx.workspace,
-            ctx.index,
-            ctx.revision.unwrap_or("working-tree"),
-        )
-    });
-    if let Some(Ok(report)) = &readiness {
+    let readiness = include_readiness.then(|| crate::evaluate_readiness(ctx.workspace, ctx.index));
+    if let Some(report) = &readiness {
         if readiness_required(ctx.config.validation.readiness.target)
             && !report.meets_configured(ctx.config)
         {
@@ -637,26 +631,10 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
                 "mitase.yaml",
             ));
         }
-    } else if readiness.as_ref().is_some_and(Result::is_err)
-        && readiness_required(ctx.config.validation.readiness.target)
-    {
-        diagnostics.push(mitase_diagnostics::Diagnostic::error(
-            "MITASE-READINESS-001",
-            format!(
-                "readiness evaluation failed: {}",
-                readiness
-                    .as_ref()
-                    .and_then(|result| result.as_ref().err())
-                    .expect("readiness error exists")
-            ),
-            "workspace",
-        ));
     }
     ValidationResult {
         diagnostics,
-        readiness: readiness
-            .and_then(Result::ok)
-            .and_then(|report| serde_json::to_value(report).ok()),
+        readiness: readiness.and_then(|report| serde_json::to_value(report).ok()),
     }
 }
 
@@ -685,20 +663,6 @@ fn validate_config(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 "active inventory profile {} is not defined",
                 ctx.config.inventory.active_profile
             ),
-            "mitase.yaml",
-            None,
-        );
-    }
-    if let Some(probe) = &ctx.config.validation.readiness.probes.public_entrypoints
-        && matches!(
-            probe.level,
-            ReadinessLevel::Traceable | ReadinessLevel::Verifiable
-        )
-    {
-        push(
-            out,
-            "MITASE-SCHEMA-003",
-            "public entrypoint readiness probes support only off or seedable in v1",
             "mitase.yaml",
             None,
         );
@@ -4339,7 +4303,7 @@ requirements:
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
-        let report = evaluate_readiness(&workspace, &index, "readiness-test").expect("readiness");
+        let report = evaluate_readiness(&workspace, &index);
         assert!(report.ownership.blockers.iter().any(|blocker| {
             blocker.contains("typescript:web/login.ts") && blocker.contains("has 2 owners")
         }));
@@ -4366,19 +4330,8 @@ requirements:
             .readiness
             .limits
             .max_ownership_scope_units = 0;
-        workspace
-            .config
-            .validation
-            .readiness
-            .probes
-            .implemented_criteria = vec![mitase_project_model::ReadinessCriterionProbe {
-            criterion: "REQ-AUTH-001#criterion.invalid-credentials"
-                .parse()
-                .unwrap(),
-            level: mitase_project_model::ReadinessLevel::Verifiable,
-        }];
         let index = workspace.index().unwrap();
-        let report = evaluate_readiness(&workspace, &index, "readiness-test").expect("readiness");
+        let report = evaluate_readiness(&workspace, &index);
         assert!(
             report.ownership.blockers.iter().any(|blocker| {
                 blocker.contains("ownership-scope:FEAT-AUTH-001#binding.ui/repository-wide")
@@ -4447,37 +4400,28 @@ requirements:
     }
 
     #[test]
-    fn language_public_symbol_without_an_exposes_claim_is_not_a_public_contract_subject() {
+    fn language_public_visibility_does_not_create_a_readiness_obligation() {
         let tempdir = tempdir().unwrap();
         copy_dir(&fixture_root(), tempdir.path());
-        fs::create_dir_all(tempdir.path().join("src")).unwrap();
-        fs::write(
-            tempdir.path().join("src/lib.rs"),
-            "mod removable;\n\npub fn behavior() -> bool {\n    true\n}\n\npub fn ungoverned() {}\n",
-        )
-        .unwrap();
-        let mut workspace = SpecWorkspace::load(tempdir.path()).unwrap();
-        workspace.config.validation.readiness.target =
-            mitase_project_model::ReadinessLevel::Traceable;
-        workspace
-            .config
-            .validation
-            .readiness
-            .probes
-            .public_entrypoints = Some(mitase_project_model::ReadinessSelectionProbe {
-            selection: mitase_project_model::ReadinessSelection::All,
-            level: mitase_project_model::ReadinessLevel::Seedable,
-        });
+        let source_path = tempdir.path().join("api/login.rs");
+        let mut source = fs::read_to_string(&source_path).unwrap();
+        source.push_str("\npub fn ungoverned() {}\n");
+        fs::write(&source_path, source).unwrap();
+        let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
-        let report = evaluate_readiness(&workspace, &index, "readiness-test").expect("readiness");
+        assert!(index.artifact_units.iter().any(|unit| {
+            unit.identity.ends_with("::ungoverned")
+                && unit.exposure == mitase_inventory::ArtifactExposure::Public
+        }));
+        let report = evaluate_readiness(&workspace, &index);
         assert!(
             !report
                 .seedability
-                .blockers
+                .subjects
                 .iter()
-                .any(|blocker| blocker.contains("ungoverned")),
-            "language visibility alone must not invent a public contract: {:?}",
-            report.seedability.blockers
+                .any(|subject| subject.id.contains("ungoverned")),
+            "language visibility must not invent a readiness subject: {:?}",
+            report.seedability.subjects
         );
     }
 
