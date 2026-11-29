@@ -248,6 +248,13 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
+    fn source_line(source: &str, marker: &str) -> u64 {
+        source
+            .lines()
+            .position(|line| line.contains(marker))
+            .unwrap_or_else(|| panic!("source marker {marker:?} is present")) as u64
+    }
+
     fn message_bytes(value: serde_json::Value) -> Vec<u8> {
         let json = serde_json::to_string(&value).expect("serialize message");
         format!("Content-Length: {}\r\n\r\n{}", json.len(), json).into_bytes()
@@ -476,7 +483,10 @@ mod tests {
                 workspace.join("docs/mitase/specification.yaml").display()
             )
         );
-        assert_eq!(result["range"]["start"]["line"], 386);
+        assert_eq!(
+            result["range"]["start"]["line"],
+            source_line(&source, "lsp-server:")
+        );
     }
 
     #[test]

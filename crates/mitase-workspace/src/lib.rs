@@ -4,8 +4,8 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
-    ArtifactUnit, ArtifactUnitKind, InventoryContext, InventoryRegistry, TestResolution,
-    discover_tests_in_path, explicit_marker_units, literal_marker_spans,
+    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, InventoryContext, InventoryRegistry,
+    TestResolution, discover_tests_in_path, explicit_marker_units, literal_marker_spans,
     resolve_test_from_tests_with_qualifiers,
 };
 use mitase_project_model::{
@@ -168,6 +168,8 @@ pub struct SpecIndex {
     /// in the graph for discovery, but their ownership must not govern the
     /// current workspace.
     pub item_status: BTreeMap<SpecId, ItemStatus>,
+    /// Item IDs whose canonical owner kind is Feature.
+    pub feature_items: BTreeSet<SpecId>,
     pub contracts: BTreeMap<SpecAnchor, Contract>,
     pub criteria_to_implementations: BTreeMap<SpecAnchor, Vec<SpecAnchor>>,
     pub criteria_to_verifications: BTreeMap<SpecAnchor, Vec<SpecAnchor>>,
@@ -188,10 +190,14 @@ pub struct SpecIndex {
     pub artifact_owners: BTreeMap<String, Vec<OwnershipRef>>,
     /// Scope expansion is atomic: an over-limit scope contributes no owners.
     pub ownership_scope_limits: Vec<OwnershipScopeLimit>,
+    /// Distinct Features that claim canonical ownership of one exact artifact.
+    pub ownership_conflicts: Vec<OwnershipConflict>,
     /// Authored exact target identities, including planned items and targets
     /// whose lifecycle is absent. This is catalog context, not current proof
     /// evidence.
     pub all_target_to_artifact: BTreeMap<BoundTargetRef, String>,
+    /// Exact targets that resolve uniquely but only under conditional reachability.
+    pub conditional_target_to_artifact: BTreeMap<BoundTargetRef, String>,
     /// Current exact target identities from non-planned, present, uniquely
     /// resolved targets.
     pub target_to_artifact: BTreeMap<BoundTargetRef, String>,
@@ -219,12 +225,26 @@ pub struct SpecIndex {
     pub inventory_error: Option<String>,
 }
 
+impl SpecIndex {
+    /// Whether a machine projection is incomplete for this snapshot.
+    pub fn assessment_is_partial(&self) -> bool {
+        self.inventory_error.is_some() || !self.ownership_scope_limits.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipScopeLimit {
     pub binding: SpecAnchor,
     pub scope_id: mitase_spec_model::LocalId,
     pub matched_units: usize,
     pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnershipConflict {
+    pub identity: String,
+    pub owners: Vec<OwnershipRef>,
+    pub feature_ids: Vec<SpecId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -855,6 +875,7 @@ impl SpecIndex {
                 SemanticDocument::Features { features, .. } => {
                     for item in features {
                         unique_item(&mut ids, &item.id)?;
+                        out.feature_items.insert(item.id.clone());
                         out.item_status.insert(item.id.clone(), item.status);
                         out.item_paths.insert(item.id.clone(), loaded.path.clone());
                         for b in &item.bindings {
@@ -963,8 +984,10 @@ impl SpecIndex {
                     binding: binding_anchor.clone(),
                     target_id: target.id.clone(),
                 };
-                if artifact_identities_for_target(units_by_path.get(&target.path), target).len()
-                    != 1
+                let matching_units =
+                    artifact_units_for_target(units_by_path.get(&target.path), target);
+                if matching_units.len() != 1
+                    || !matches!(matching_units[0].reachability, ArtifactReachability::Active)
                 {
                     continue;
                 }
@@ -991,13 +1014,21 @@ impl SpecIndex {
                     binding: binding_anchor.clone(),
                     target_id: target.id.clone(),
                 };
-                let identities =
-                    artifact_identities_for_target(units_by_path.get(&target.path), target);
-                if identities.len() == 1 {
-                    let identity = &identities[0];
+                let matching_units =
+                    artifact_units_for_target(units_by_path.get(&target.path), target);
+                if matching_units.len() == 1 {
+                    let unit = matching_units[0];
+                    let identity = &unit.identity;
                     out.all_target_to_artifact
                         .insert(target_ref.clone(), identity.clone());
-                    if active_binding && current_target {
+                    if matches!(unit.reachability, ArtifactReachability::Conditional { .. }) {
+                        out.conditional_target_to_artifact
+                            .insert(target_ref.clone(), identity.clone());
+                    }
+                    if active_binding
+                        && current_target
+                        && matches!(unit.reachability, ArtifactReachability::Active)
+                    {
                         out.target_to_artifact
                             .insert(target_ref.clone(), identity.clone());
                         current_target_refs.insert(target_ref.clone());
@@ -1012,8 +1043,9 @@ impl SpecIndex {
                         }
                     }
                 }
-                if identities.len() == 1
+                if matching_units.len() == 1
                     && current_target
+                    && matches!(matching_units[0].reachability, ArtifactReachability::Active)
                     && matches!(
                         binding.role,
                         BindingRole::Implementation | BindingRole::Verification
@@ -1023,7 +1055,7 @@ impl SpecIndex {
                         Some(ItemStatus::Planned)
                     )
                 {
-                    let identity = &identities[0];
+                    let identity = &matching_units[0].identity;
                     out.artifact_owners
                         .entry(identity.clone())
                         .or_default()
@@ -1121,14 +1153,19 @@ impl SpecIndex {
                     continue;
                 }
                 for unit in matches {
-                    let exact_owner_exists = out
+                    let same_feature_already_owns = out
                         .artifact_owners
                         .get(&unit.identity)
-                        .is_some_and(|owners| owners.iter().any(|owner| owner.target_id.is_some()));
-                    // Exact target ownership has an explicit precedence rule.
-                    // Overlapping scopes belonging to different bindings remain
-                    // visible as multiple OwnershipRefs and are ambiguous.
-                    if exact_owner_exists {
+                        .is_some_and(|owners| {
+                            owners.iter().any(|owner| {
+                                out.feature_items.contains(&owner.binding.item)
+                                    && owner.binding.item == binding_anchor.item
+                            })
+                        });
+                    // Relations inside one Feature derive one canonical owner.
+                    // A different Feature's exact or scoped ownership remains
+                    // visible so validation can report the conflict.
+                    if same_feature_already_owns {
                         continue;
                     }
                     out.artifact_owners
@@ -1173,6 +1210,28 @@ impl SpecIndex {
             values.sort();
             values.dedup();
         }
+        out.ownership_conflicts = out
+            .artifact_owners
+            .iter()
+            .filter_map(|(identity, owners)| {
+                let feature_owners = owners
+                    .iter()
+                    .filter(|owner| out.feature_items.contains(&owner.binding.item))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let feature_ids = feature_owners
+                    .iter()
+                    .map(|owner| owner.binding.item.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                (feature_ids.len() > 1).then(|| OwnershipConflict {
+                    identity: identity.clone(),
+                    owners: feature_owners,
+                    feature_ids,
+                })
+            })
+            .collect();
         for values in out
             .criteria_to_implementation_targets
             .values_mut()
@@ -1258,27 +1317,21 @@ fn inventory_units_by_path(units: &[ArtifactUnit]) -> BTreeMap<&RepoPath, Vec<&A
     by_path
 }
 
-fn artifact_identities_for_target(
-    units: Option<&Vec<&ArtifactUnit>>,
+fn artifact_units_for_target<'a>(
+    units: Option<&'a Vec<&'a ArtifactUnit>>,
     target: &ArtifactTarget,
-) -> Vec<String> {
+) -> Vec<&'a ArtifactUnit> {
     units
         .into_iter()
         .flatten()
         .filter(|unit| {
-            if unit.adapter != target.adapter
-                || unit.path != target.path
-                || !matches!(
-                    unit.reachability,
-                    mitase_inventory::ArtifactReachability::Active
-                )
-            {
+            if unit.adapter != target.adapter || unit.path != target.path {
                 return false;
             }
             artifact_unit_matches_selector(unit, &target.selector)
         })
-        .map(|unit| unit.identity.clone())
-        .collect::<Vec<_>>()
+        .copied()
+        .collect()
 }
 
 fn artifact_unit_matches_selector(unit: &ArtifactUnit, selector: &Selector) -> bool {
@@ -3744,6 +3797,60 @@ mod tests {
                 .get(&criterion)
                 .is_none_or(Vec::is_empty)
         );
+    }
+
+    #[test]
+    fn distinct_features_claiming_exact_and_scoped_ownership_are_conflicts() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "pub fn api() {}\npub fn helper() {}\n",
+        )
+        .expect("source");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\n",
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("docs/mitase/specification.yaml"),
+            concat!(
+                "features:\n",
+                "  FEAT-EXACT-001:\n",
+                "    targets: { api: src/lib.rs#symbol=api }\n",
+                "  FEAT-SCOPE-001:\n",
+                "    targets: { helper: src/lib.rs#symbol=helper }\n",
+                "    owns: [src/lib.rs#module=api]\n",
+            ),
+        )
+        .expect("features");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let identity = "rust:src/lib.rs::lib::api";
+        let owners = index
+            .artifact_owners
+            .get(identity)
+            .expect("both ownership relations remain visible");
+        let feature_owners = owners
+            .iter()
+            .map(|owner| owner.binding.item.to_string())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            feature_owners,
+            BTreeSet::from(["FEAT-EXACT-001".to_owned(), "FEAT-SCOPE-001".to_owned()])
+        );
+        assert!(index.ownership_conflicts.iter().any(|conflict| {
+            conflict.identity == identity
+                && conflict
+                    .feature_ids
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    == ["FEAT-EXACT-001", "FEAT-SCOPE-001"]
+        }));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, RelationRef, Severity, ValidationPhase,
     ValidationResult,
 };
-use mitase_inventory::ArtifactUnitKind;
+use mitase_inventory::{ArtifactExposure, ArtifactReachability, ArtifactUnitKind};
 use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
     is_legacy_config_source,
@@ -35,6 +35,7 @@ pub enum VerificationAssessmentStatus {
     Valid,
     Invalid,
     CatalogOnly,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -46,6 +47,7 @@ pub enum VerificationAssessmentReason {
     CatalogDeprecated,
     CatalogAbsent,
     NotCurrentExactTarget,
+    ConditionalTarget,
     NotNativeTest,
     CriterionNotFound,
     ProofNotFound,
@@ -82,6 +84,7 @@ pub struct ProofObligationAssessment {
     pub owners: Vec<ProofOwnerAssessment>,
     pub invalid_claims: Vec<BoundTargetRef>,
     pub catalog_claims: Vec<BoundTargetRef>,
+    pub unknown_claims: Vec<BoundTargetRef>,
 }
 
 /// The derived proof obligation for one current Criterion.
@@ -204,6 +207,7 @@ impl ProofAssessment {
                             let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
                             let mut invalid_claims = Vec::new();
                             let mut catalog_claims = Vec::new();
+                            let mut unknown_claims = Vec::new();
                             for (target, assessment) in claims.get(&proof).into_iter().flatten() {
                                 match assessment.status {
                                     VerificationAssessmentStatus::Valid => {
@@ -220,6 +224,9 @@ impl ProofAssessment {
                                     }
                                     VerificationAssessmentStatus::CatalogOnly => {
                                         catalog_claims.push(target.clone())
+                                    }
+                                    VerificationAssessmentStatus::Unknown => {
+                                        unknown_claims.push(target.clone())
                                     }
                                 }
                             }
@@ -239,11 +246,14 @@ impl ProofAssessment {
                             invalid_claims.dedup();
                             catalog_claims.sort();
                             catalog_claims.dedup();
+                            unknown_claims.sort();
+                            unknown_claims.dedup();
                             ProofObligationAssessment {
                                 proof,
                                 owners,
                                 invalid_claims,
                                 catalog_claims,
+                                unknown_claims,
                             }
                         })
                         .collect(),
@@ -414,13 +424,16 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-CONFIG-RULE-001"),
     fixed_metadata!("MITASE-CONFIG-RULE-002"),
     fixed_metadata!("MITASE-CLI-001"),
-    fixed_metadata!("MITASE-SCOPE-001"),
+    graduated_metadata!("MITASE-SCOPE-001"),
+    graduated_metadata!("MITASE-SCOPE-002"),
+    fixed_metadata!("MITASE-FEATURE-004"),
     fixed_metadata!("MITASE-VERIFICATION-001"),
     fixed_metadata!("MITASE-VERIFICATION-002"),
     graduated_metadata!("MITASE-PROOF-001"),
     graduated_metadata!("MITASE-PROOF-002"),
     graduated_metadata!("MITASE-PROOF-003"),
     fixed_metadata!("MITASE-PROOF-004"),
+    graduated_metadata!("MITASE-PROOF-005"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -435,6 +448,7 @@ pub fn phase_for_rule(rule: &str) -> ValidationPhase {
     if rule.starts_with("MITASE-CHANGE-")
         || rule == "MITASE-BASELINE-001"
         || rule == "MITASE-OPERATION-001"
+        || rule.starts_with("MITASE-SCOPE-")
     {
         ValidationPhase::Scope
     } else if [
@@ -444,6 +458,7 @@ pub fn phase_for_rule(rule: &str) -> ValidationPhase {
         "MITASE-FACET-",
         "MITASE-GENERATED-",
         "MITASE-VERIFICATION-",
+        "MITASE-PROOF-",
     ]
     .iter()
     .any(|prefix| rule.starts_with(prefix))
@@ -758,6 +773,9 @@ pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
     validate_graph(ctx, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
+    validate_ownership_conflicts(ctx.index, &ctx.workspace.root, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
+    let start = diagnostics.len();
     quality::validate_quality(ctx.workspace, ctx.index, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
@@ -766,34 +784,10 @@ pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
     let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
+    let start = diagnostics.len();
+    validate_scope_completeness(ctx, &proof_assessment, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
     resolve_diagnostic_severities(ctx, &mut diagnostics);
-    for scope in &ctx.index.ownership_scope_limits {
-        let path = ctx
-            .index
-            .item_paths
-            .get(&scope.binding.item)
-            .and_then(|path| workspace_relative_display(path, &ctx.workspace.root))
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "workspace".into());
-        let mut diagnostic = Diagnostic::error(
-            "MITASE-SCOPE-001",
-            format!(
-                "ownership scope {} matched {} active units, above the configured limit {}",
-                scope.scope_id, scope.matched_units, scope.limit
-            ),
-            path,
-        );
-        diagnostic.set_subject_anchor(&scope.binding);
-        diagnostic.evidence.push(Evidence {
-            kind: "matched-units".into(),
-            value: scope.matched_units.to_string(),
-        });
-        diagnostic.evidence.push(Evidence {
-            kind: "configured-limit".into(),
-            value: scope.limit.to_string(),
-        });
-        diagnostics.push(diagnostic);
-    }
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
     });
@@ -803,6 +797,106 @@ pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
 fn set_phase(diagnostics: &mut [Diagnostic], phase: ValidationPhase) {
     for diagnostic in diagnostics {
         diagnostic.phase = phase;
+    }
+}
+
+fn validate_ownership_conflicts(index: &SpecIndex, root: &Path, out: &mut Vec<Diagnostic>) {
+    for conflict in &index.ownership_conflicts {
+        let path = index
+            .artifact_units
+            .iter()
+            .find(|unit| unit.identity == conflict.identity)
+            .and_then(|unit| workspace_relative_display(&root.join(unit.path.as_path()), root))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workspace".into());
+        let owners = conflict
+            .feature_ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut diagnostic = Diagnostic::error(
+            "MITASE-FEATURE-004",
+            format!(
+                "artifact {} has canonical ownership from multiple Features: {owners}",
+                conflict.identity
+            ),
+            path,
+        );
+        if let Some(owner) = conflict.owners.first() {
+            diagnostic.set_subject_anchor(&owner.binding);
+        }
+        diagnostic.evidence = conflict
+            .feature_ids
+            .iter()
+            .map(|feature| Evidence {
+                kind: "feature-owner".into(),
+                value: feature.to_string(),
+            })
+            .collect();
+        out.push(diagnostic);
+    }
+}
+
+fn validate_scope_completeness(
+    ctx: &ValidationContext<'_>,
+    proof_assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
+    for scope in &ctx.index.ownership_scope_limits {
+        let path = ctx
+            .index
+            .item_paths
+            .get(&scope.binding.item)
+            .and_then(|path| workspace_relative_display(path, &ctx.workspace.root))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workspace".into());
+        let mut diagnostic = Diagnostic::warning(
+            "MITASE-SCOPE-002",
+            format!(
+                "ownership scope {} could not be fully resolved: {} active units exceed the configured limit {}",
+                scope.scope_id, scope.matched_units, scope.limit
+            ),
+            path,
+        );
+        diagnostic.set_subject_anchor(&scope.binding);
+        diagnostic.evidence.extend([
+            Evidence {
+                kind: "matched-units".into(),
+                value: scope.matched_units.to_string(),
+            },
+            Evidence {
+                kind: "configured-limit".into(),
+                value: scope.limit.to_string(),
+            },
+        ]);
+        out.push(diagnostic);
+    }
+
+    let has_active_production_code = ctx.index.artifact_units.iter().any(|unit| {
+        matches!(unit.reachability, ArtifactReachability::Active)
+            && matches!(
+                unit.exposure,
+                ArtifactExposure::Public | ArtifactExposure::Workspace | ArtifactExposure::Private
+            )
+            && matches!(
+                unit.kind,
+                ArtifactUnitKind::Symbol
+                    | ArtifactUnitKind::Operation
+                    | ArtifactUnitKind::SchemaNode
+            )
+    });
+    if ctx.index.inventory_error.is_none()
+        && proof_assessment.obligations.is_empty()
+        && has_active_production_code
+    {
+        push(
+            out,
+            "MITASE-SCOPE-001",
+            "active production code exists but no applicable current Criterion is declared",
+            "workspace",
+            None,
+        );
     }
 }
 
@@ -2787,6 +2881,15 @@ fn assess_verification_reference(
         );
     }
     if !index.target_to_artifact.contains_key(verification) {
+        if index
+            .conditional_target_to_artifact
+            .contains_key(verification)
+        {
+            return base(
+                VerificationAssessmentStatus::Unknown,
+                Some(VerificationAssessmentReason::ConditionalTarget),
+            );
+        }
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotCurrentExactTarget),
@@ -2983,6 +3086,10 @@ fn validate_targets(
                 target_id: target.id.clone(),
             };
             let advisory = advisory_absent_targets.contains(&target_ref);
+            let conditional = ctx
+                .index
+                .conditional_target_to_artifact
+                .contains_key(&target_ref);
             let resolution = resolutions.next().expect("one resolution per target");
             match resolution {
                 _ if !inventory_available => {}
@@ -2997,7 +3104,9 @@ fn validate_targets(
                 }
                 Some(ArtifactResolution::Unresolved(failure))
                 | Some(ArtifactResolution::Ambiguous(failure))
-                    if target.lifecycle == ArtifactTargetLifecycle::Present && !advisory =>
+                    if target.lifecycle == ArtifactTargetLifecycle::Present
+                        && !advisory
+                        && !conditional =>
                 {
                     push_resolution(
                         out,
@@ -3061,6 +3170,9 @@ fn validate_targets(
                 if assessment.status == VerificationAssessmentStatus::CatalogOnly {
                     continue;
                 }
+                if assessment.status == VerificationAssessmentStatus::Unknown {
+                    continue;
+                }
                 if assessment.status == VerificationAssessmentStatus::Invalid {
                     if matches!(
                         assessment.reason,
@@ -3116,7 +3228,23 @@ fn validate_targets(
             );
         }
         for proof in &obligation.proofs {
-            if proof.owners.is_empty() && proof.invalid_claims.is_empty() {
+            if !proof.unknown_claims.is_empty() {
+                push_proof_diagnostic(
+                    ctx,
+                    out,
+                    "MITASE-PROOF-005",
+                    format!(
+                        "proof {} has verification evidence whose applicability is unknown",
+                        proof.proof.id
+                    ),
+                    &path,
+                    obligation.criterion.clone(),
+                );
+            }
+            if proof.owners.is_empty()
+                && proof.invalid_claims.is_empty()
+                && proof.unknown_claims.is_empty()
+            {
                 push_proof_diagnostic(
                     ctx,
                     out,
@@ -3938,11 +4066,195 @@ fn proof() { assert!(true); }
         workspace.config.validation.limits.max_ownership_scope_units = 1;
         let index = workspace.index().unwrap();
         assert_eq!(index.ownership_scope_limits.len(), 1);
+        assert!(index.assessment_is_partial());
         let result = validate_loaded_workspace(&workspace, &index);
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-SCOPE-001"
-                && diagnostic.message.contains("above the configured limit 1")
+        let scope_diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-SCOPE-002")
+            .expect("partial ownership scope is reported");
+        assert!(
+            scope_diagnostic
+                .message
+                .contains("exceed the configured limit 1")
+        );
+        assert_eq!(scope_diagnostic.severity, Severity::Error);
+
+        workspace.config.validation.preset = ValidationPreset::Standard;
+        let standard = validate_loaded_workspace(&workspace, &index);
+        assert_eq!(
+            standard
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-SCOPE-002")
+                .expect("standard reports partial scope")
+                .severity,
+            Severity::Warning
+        );
+    }
+
+    #[test]
+    fn active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid()
+    {
+        let code_only = tempdir().expect("code-only workspace");
+        fs::create_dir_all(code_only.path().join("docs/mitase")).expect("spec root");
+        fs::create_dir_all(code_only.path().join("src")).expect("source root");
+        fs::write(
+            code_only.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\nvalidation:\n  preset: standard\n",
+        )
+        .expect("config");
+        fs::write(code_only.path().join("src/lib.rs"), "pub fn api() {}\n").expect("source");
+        let mut workspace = SpecWorkspace::load(code_only.path()).expect("code-only workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        let no_scope = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-SCOPE-001")
+            .expect("active code without obligations is visible");
+        assert_eq!(no_scope.severity, Severity::Warning);
+        workspace.config.validation.preset = ValidationPreset::Strict;
+        assert_eq!(
+            validate_loaded_workspace(&workspace, &index)
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-SCOPE-001")
+                .expect("strict reports missing scope")
+                .severity,
+            Severity::Error
+        );
+
+        let planned = tempdir().expect("planned workspace");
+        fs::create_dir_all(planned.path().join("docs/mitase")).expect("spec root");
+        fs::write(
+            planned.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\nvalidation:\n  preset: strict\n",
+        )
+        .expect("config");
+        fs::write(
+            planned.path().join("docs/mitase/planned.yaml"),
+            "requirements:\n  REQ-PLANNED-001:\n    status: planned\n    statement: Future API behavior.\n",
+        )
+        .expect("planned intent");
+        let workspace = SpecWorkspace::load(planned.path()).expect("planned-only workspace");
+        let index = workspace.index().expect("planned index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-SCOPE-001")
+        );
+    }
+
+    #[test]
+    fn cross_feature_ownership_conflicts_are_fixed_graph_errors() {
+        let tempdir = tempdir().expect("workspace");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec root");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source root");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            "schema: mitase/config/v2\n",
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "pub fn api() {}\npub fn helper() {}\n",
+        )
+        .expect("source");
+        fs::write(
+            tempdir.path().join("docs/mitase/specification.yaml"),
+            concat!(
+                "features:\n",
+                "  FEAT-EXACT-001:\n",
+                "    targets: { api: src/lib.rs#symbol=api }\n",
+                "  FEAT-SCOPE-001:\n",
+                "    targets: { helper: src/lib.rs#symbol=helper }\n",
+                "    owns: [src/lib.rs#module=api]\n",
+            ),
+        )
+        .expect("features");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        assert_eq!(index.ownership_conflicts.len(), 1);
+        let result = validate_loaded_workspace(&workspace, &index);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-FEATURE-004")
+            .expect("canonical Feature ownership conflict is rejected");
+        assert_eq!(diagnostic.severity, Severity::Error);
+        assert_eq!(diagnostic.evidence.len(), 2);
+    }
+
+    #[test]
+    fn conditional_native_test_is_unknown_evidence_not_an_invalid_reference() {
+        let (_tempdir, mut workspace, mut index, _) = verification_fixture(
+            "current",
+            &["tests/proof.rs#test=proof"],
+            &[],
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let proof = mitase_spec_model::ProofRef {
+            criterion: criterion.clone(),
+            id: mitase_spec_model::LocalId("default".into()),
+        };
+        let target = index.all_proofs_to_verification_targets[&proof][0].clone();
+        let identity = index.target_to_artifact.remove(&target).unwrap();
+        index
+            .conditional_target_to_artifact
+            .insert(target.clone(), identity.clone());
+        for unit in &mut index.artifact_units {
+            if unit.identity == identity {
+                unit.reachability = ArtifactReachability::Conditional {
+                    profile: "optional-harness".into(),
+                };
+            }
+        }
+
+        let assessment = ProofAssessment::evaluate(&index);
+        let claim = assessment.verification_claim(&proof, &target).unwrap();
+        assert_eq!(claim.status, VerificationAssessmentStatus::Unknown);
+        assert_eq!(
+            claim.reason,
+            Some(VerificationAssessmentReason::ConditionalTarget)
+        );
+        let obligation = assessment.obligation(&criterion).unwrap();
+        assert!(obligation.proofs[0].owners.is_empty());
+        assert_eq!(obligation.proofs[0].unknown_claims, [target]);
+
+        let result = validate_loaded_workspace(&workspace, &index);
+        let unknown = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-005")
+            .expect("unknown evidence has its diagnostic");
+        assert!(unknown.message.contains("applicability is unknown"));
+        assert_eq!(unknown.severity, Severity::Warning);
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-TARGET-002"
+                && diagnostic.primary.path.contains("tests/proof.rs")
         }));
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-002"
+                && diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == criterion.to_string())
+        }));
+        workspace.config.validation.preset = ValidationPreset::Strict;
+        assert_eq!(
+            validate_loaded_workspace(&workspace, &index)
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-PROOF-005")
+                .expect("strict retains unknown evidence diagnostic")
+                .severity,
+            Severity::Error
+        );
     }
 
     #[test]

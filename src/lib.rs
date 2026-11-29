@@ -89,7 +89,7 @@ fn print_cli_diagnostic(operation: &str, code: &str, message: &str) -> Result<()
 }
 
 fn assessment_status(index: &mitase_workspace::SpecIndex) -> AssessmentStatus {
-    if index.inventory_error.is_some() {
+    if index.assessment_is_partial() {
         AssessmentStatus::Partial
     } else {
         AssessmentStatus::Complete

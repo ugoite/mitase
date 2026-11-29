@@ -8,6 +8,7 @@ sidebar_position: 2
 
 The features that connect intent to repository artifacts.
 
+- [FEAT-AUTHORING-001](./FEAT-AUTHORING-001.md)
 - [FEAT-CHANGE-VALIDATION-001](./FEAT-CHANGE-VALIDATION-001.md)
 - [FEAT-CLI-001](./FEAT-CLI-001.md)
 - [FEAT-CONTRACT-001](./FEAT-CONTRACT-001.md)

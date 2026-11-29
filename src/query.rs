@@ -95,6 +95,7 @@ pub struct ShowResult {
 pub struct GraphResult {
     pub snapshot_id: String,
     pub inventory_profile: String,
+    pub assessment_status: String,
     pub inventory_completeness: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inventory_error: Option<String>,
@@ -271,6 +272,11 @@ pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) ->
     GraphResult {
         snapshot_id: snapshot_id.to_owned(),
         inventory_profile: workspace.config.inventory.active_profile.clone(),
+        assessment_status: if index.assessment_is_partial() {
+            "partial".into()
+        } else {
+            "complete".into()
+        },
         inventory_completeness: if index.inventory_error.is_some() {
             "partial".into()
         } else {
@@ -735,6 +741,11 @@ fn verification_status_for(
         .any(|claim| claim.assessment.status == VerificationAssessmentStatus::Invalid)
     {
         "invalid"
+    } else if claims
+        .clone()
+        .any(|claim| claim.assessment.status == VerificationAssessmentStatus::Unknown)
+    {
+        "unknown"
     } else if claims
         .any(|claim| claim.assessment.status == VerificationAssessmentStatus::CatalogOnly)
     {

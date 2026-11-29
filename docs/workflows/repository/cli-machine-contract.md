@@ -34,13 +34,15 @@ Non-JSON text and YAML output keep their human-oriented forms.
 
 `report graph` is the one shared exchange projection for editors, docs, and
 coverage tooling. Its data includes the snapshot ID, active inventory profile
-and completeness, canonical specification items and relations, exact
+assessment status and inventory completeness, canonical specification items and relations, exact
 inventory identities with repository-relative paths and UTF-8 byte spans, and
 the proof obligations and exact owner assessments. `artifacts[].adapter` is
-the resolved provider identity. Proof assessment reasons describe static
-resolution; they never mean a test ran or passed. Consumer tools join this
-projection with their own execution or coverage data and do not parse
-authoring YAML.
+the resolved provider identity. Inventory can be complete while assessment is
+partial when an ownership scope exceeds its expansion limit. Proof assessment
+statuses distinguish eligible, invalid, catalog-only, and unknown conditional
+evidence; reasons describe static resolution and never mean a test ran or
+passed. Consumer tools join this projection with their own execution or
+coverage data and do not parse authoring YAML.
 
 Proof ownership is part of `report graph`; there is no independent
 `report proofs` output with a second evaluation. `report pr` identifies

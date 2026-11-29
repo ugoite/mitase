@@ -172,6 +172,11 @@ requirements:
         governed_by: [POL-GRAPH-001#rule.default]
         implements: spec:FEAT-SPEC-MODEL-001#target.digest-format
         verifies: crates/mitase-spec-model/src/lib.rs#test=tests::sha256_digests_use_the_canonical_lowercase_representation
+  REQ-AUTHORING-001:
+    statement: Normative authoring values must contain meaningful statement text before entering the semantic graph.
+    governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+    implements: spec:FEAT-AUTHORING-001#target.authoring-normalize
+    verifies: crates/mitase-authoring/src/lib.rs#test=tests::normative_statements_must_contain_non_whitespace_text
   REQ-PROJECT-CONFIG-001:
     statement: Project configuration preserves explicit inventory, ownership limits, and severity settings while rejecting unknown fields.
     governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
@@ -211,6 +216,28 @@ requirements:
         governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
         implements: spec:FEAT-OWNERSHIP-001#target.ownership-ref
         verifies: crates/mitase-workspace/src/lib.rs#test=tests::planned_features_do_not_own_active_artifacts
+      ownership-conflicts:
+        statement: Distinct Features cannot claim canonical ownership of one active artifact through exact and scoped relations.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+        implements:
+        - spec:FEAT-OWNERSHIP-001#target.ownership-conflicts
+        - spec:FEAT-OWNERSHIP-001#target.ownership-conflict-diagnostic
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::cross_feature_ownership_conflicts_are_fixed_graph_errors
+      ownership-scope-limit:
+        statement: An ownership scope above its expansion limit contributes no partial owners and marks the assessment partial.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.scope-completeness
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe
+      zero-obligation-scope:
+        statement: Active production code without an applicable current Criterion is reported while empty and planned-only workspaces remain valid.
+        governed_by: [POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.scope-completeness
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid
+      conditional-proof:
+        statement: A conditionally reachable native test remains unknown evidence rather than an invalid or eligible proof owner.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference
   REQ-GRAPH-INDEX-001:
     statement: The workspace index loads configured specification roots and derives exact graph and target relations.
     governed_by: [POL-GRAPH-001#rule.default]
@@ -228,10 +255,18 @@ requirements:
     implements: spec:FEAT-CONTRACT-001#target.contract-model
     verifies: crates/mitase-spec-model/src/lib.rs#test=tests::binding_level_relations_and_non_target_contract_refs_are_rejected
   REQ-CLI-001:
-    statement: The CLI exposes canonical workspace validation and deterministic read-only specification discovery through stable commands.
     governed_by: [POL-AUTHORITY-001#rule.repository-meaning, POL-EVIDENCE-001#rule.default]
-    implements: spec:FEAT-CLI-001#target.cli-run
-    verifies: tests/cli.rs#test=current_workspace_check_uses_the_cli_v2_envelope
+    criteria:
+      cli-contract:
+        statement: The CLI exposes canonical workspace validation and deterministic read-only specification discovery through stable commands.
+        implements: spec:FEAT-CLI-001#target.cli-run
+        verifies: tests/cli.rs#test=current_workspace_check_uses_the_cli_v2_envelope
+      graph-assessment-status:
+        statement: The graph report separates complete inventory discovery from partial ownership assessment and reports the same aggregate status in its CLI envelope.
+        implements:
+        - spec:FEAT-CLI-001#target.graph-assessment
+        - spec:FEAT-CLI-001#target.assessment-status
+        verifies: tests/cli.rs#test=report_graph_reports_partial_ownership_status
   REQ-LSP-001:
     governed_by: [POL-GRAPH-001#rule.default]
     criteria:
@@ -280,6 +315,13 @@ requirements:
         implements: spec:FEAT-INIT-001#target.init-plan
         verifies: tests/cli.rs#test=initialized_workspace_passes_check_after_commit
 features:
+  FEAT-AUTHORING-001:
+    targets:
+      authoring-normalize: crates/mitase-authoring/src/lib.rs#symbol=AuthoringDocument
+    facets:
+      authoring:
+      - authoring-normalize
+    description: Parse sparse authoring and derive the semantic graph without admitting empty normative statements.
   FEAT-SPEC-MODEL-001:
     targets:
       spec-document: crates/mitase-spec-model/src/lib.rs#symbol=SemanticDocument
@@ -349,10 +391,18 @@ features:
   FEAT-OWNERSHIP-001:
     targets:
       ownership-ref: crates/mitase-workspace/src/lib.rs#symbol=OwnershipRef
+      ownership-conflicts: crates/mitase-workspace/src/lib.rs#symbol=OwnershipConflict
+      ownership-conflict-diagnostic: crates/mitase-validation/src/lib.rs#symbol=validate_ownership_conflicts
+      scope-completeness: crates/mitase-validation/src/lib.rs#symbol=validate_scope_completeness
+      proof-assessment: crates/mitase-validation/src/lib.rs#symbol=ProofAssessment
     facets:
       ownership:
       - ownership-ref
-    description: Resolve ownership scopes and target claims without path-only inference.
+      - ownership-conflicts
+      - ownership-conflict-diagnostic
+      - scope-completeness
+      - proof-assessment
+    description: Resolve unique canonical owners, surface incomplete scope, and assess proof applicability without path-only inference.
   FEAT-CHANGE-VALIDATION-001:
     targets:
       change-validate: crates/mitase-validation/src/lib.rs#symbol=validate
@@ -372,9 +422,13 @@ features:
   FEAT-CLI-001:
     targets:
       cli-run: src/lib.rs#symbol=run
+      graph-assessment: src/query.rs#symbol=GraphResult
+      assessment-status: src/lib.rs#symbol=assessment_status
     facets:
       cli:
       - cli-run
+      - graph-assessment
+      - assessment-status
     owns:
     - src/lib.rs#module=lib::Cli
     - src/lib.rs#module=lib::ValidationInputs

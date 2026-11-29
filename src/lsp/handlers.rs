@@ -770,6 +770,13 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
+    fn source_line(source: &str, marker: &str) -> u32 {
+        source
+            .lines()
+            .position(|line| line.contains(marker))
+            .unwrap_or_else(|| panic!("source marker {marker:?} is present")) as u32
+    }
+
     #[test]
     fn test_find_spec_id_at_position() {
         let line = "// FEAT-AUTH-001 implements authentication";
@@ -819,6 +826,7 @@ mod tests {
     fn handle_definition_resolves_v3_items_criteria_and_feature_targets() {
         let workspace = fixture_path("current");
         let specification = workspace.join("docs/mitase/specification.yaml");
+        let specification_source = fs::read_to_string(&specification).expect("spec source");
         let tempdir = tempdir().expect("tempdir");
         let reference_path = tempdir.path().join("references.md");
         let reference = concat!(
@@ -835,7 +843,10 @@ mod tests {
         )
         .expect("criterion definition");
         assert_eq!(anchor.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(anchor.range.start.line, 237);
+        assert_eq!(
+            anchor.range.start.line,
+            source_line(&specification_source, "lsp-navigation:")
+        );
 
         let target = definition_location(
             &workspace,
@@ -844,12 +855,18 @@ mod tests {
         )
         .expect("feature target definition");
         assert_eq!(target.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(target.range.start.line, 386);
+        assert_eq!(
+            target.range.start.line,
+            source_line(&specification_source, "lsp-server:")
+        );
 
         let item = definition_location(&workspace, &reference_path, "FEAT-LSP-001")
             .expect("feature item definition");
         assert_eq!(item.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(item.range.start.line, 384);
+        assert_eq!(
+            item.range.start.line,
+            source_line(&specification_source, "FEAT-LSP-001:")
+        );
     }
 
     #[test]

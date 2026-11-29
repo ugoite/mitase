@@ -16,9 +16,17 @@ Expose workspace validation and deterministic read-only specification discovery.
 ## Authored Relations
 
 - **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.assessment-status
+  - **targets**:
+    - REQ-CLI-001#criterion.graph-assessment-status
+- **relation**: satisfies
   - **source**: FEAT-CLI-001#binding.facet-cli/target.cli-run
   - **targets**:
-    - REQ-CLI-001#criterion.default
+    - REQ-CLI-001#criterion.cli-contract
+- **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
+  - **targets**:
+    - REQ-CLI-001#criterion.graph-assessment-status
 
 ## Bindings
 
@@ -69,9 +77,21 @@ Expose workspace validation and deterministic read-only specification discovery.
   - **role**: implementation
   - **targets**:
     - **adapter**: rust
+      - **artifact**: rust:src/lib.rs::lib::assessment_status
+      - **claims**:
+        - **criterion**: REQ-CLI-001#criterion.graph-assessment-status
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CLI-001#binding.facet-cli/target.assessment-status
+      - **lifecycle**: present
+      - **path**: src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: assessment_status
+    - **adapter**: rust
       - **artifact**: rust:src/lib.rs::lib::run
       - **claims**:
-        - **criterion**: REQ-CLI-001#criterion.default
+        - **criterion**: REQ-CLI-001#criterion.cli-contract
           - **kind**: satisfies
       - **current**: True
       - **id**: FEAT-CLI-001#binding.facet-cli/target.cli-run
@@ -80,6 +100,18 @@ Expose workspace validation and deterministic read-only specification discovery.
       - **selector**:
         - **kind**: symbol
         - **name**: run
+    - **adapter**: rust
+      - **artifact**: rust:src/query.rs::query::GraphResult
+      - **claims**:
+        - **criterion**: REQ-CLI-001#criterion.graph-assessment-status
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
+      - **lifecycle**: present
+      - **path**: src/query.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: GraphResult
 
 ## Status
 

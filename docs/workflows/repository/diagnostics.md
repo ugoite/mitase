@@ -55,6 +55,14 @@ are withheld for that snapshot because an incomplete inventory cannot establish
 that a reference is absent; fix the reported source/provider failure and rerun
 validation.
 
+`MITASE-SCOPE-001` reports active production code with no applicable current
+Criterion. Empty repositories, support-only workspaces, and planned-only
+workspaces remain valid. `MITASE-SCOPE-002` reports an ownership scope whose
+expansion exceeds its configured limit; the affected assessment is partial,
+and the preset controls its severity. `MITASE-PROOF-005` reports proof
+evidence whose applicability is unknown, such as a conditionally reachable
+native test. Unknown evidence is not counted as an owner.
+
 ## Specification quality diagnostics
 
 Quality diagnostics (`MITASE-QUALITY-*`) report structurally unnatural but

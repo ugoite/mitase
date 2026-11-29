@@ -9,33 +9,97 @@ description: "Requirement from the canonical semantic graph."
 
 ## Anchors
 
+- REQ-RESOLUTION-001#criterion.conditional-proof
 - REQ-RESOLUTION-001#criterion.exact-identity
+- REQ-RESOLUTION-001#criterion.ownership-conflicts
 - REQ-RESOLUTION-001#criterion.ownership-resolution
+- REQ-RESOLUTION-001#criterion.ownership-scope-limit
+- REQ-RESOLUTION-001#criterion.zero-obligation-scope
+- REQ-RESOLUTION-001#binding.proof-conditional-proof-default
 - REQ-RESOLUTION-001#binding.proof-exact-identity-default
+- REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
 - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
+- REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default
+- REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default
 
 ## Authored Relations
 
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+    - POL-RELATION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - POL-RESOLUTION-001#rule.default
 - **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **targets**:
+    - POL-AUTHORITY-001#rule.repository-meaning
+    - POL-EVIDENCE-001#rule.default
+- **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - POL-AUTHORITY-001#rule.repository-meaning
     - POL-EVIDENCE-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **targets**:
+    - POL-AUTHORITY-001#rule.repository-meaning
+    - POL-EVIDENCE-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.conditional-proof/proof.default
 - **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.exact-identity/proof.default
 - **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.ownership-conflicts/proof.default
+- **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-resolution/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.ownership-scope-limit/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.zero-obligation-scope/proof.default
 
 ## Bindings
 
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference
 - **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default
   - **owns**:
@@ -58,6 +122,27 @@ description: "Requirement from the canonical semantic graph."
         - **kind**: test
         - **name**: tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous
 - **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::cross_feature_ownership_conflicts_are_fixed_graph_errors@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::cross_feature_ownership_conflicts_are_fixed_graph_errors
+- **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
   - **owns**:
     - (empty list)
@@ -78,9 +163,59 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::planned_features_do_not_own_active_artifacts
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid
 
 ## Criteria
 
+- **id**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: A conditionally reachable native test remains unknown evidence rather than an invalid or eligible proof owner.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.exact-identity
   - **implementation_targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
@@ -89,6 +224,15 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflicts
+  - **kind**: behavior
+  - **statement**: Distinct Features cannot claim canonical ownership of one active artifact through exact and scoped relations.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
@@ -97,41 +241,123 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+  - **kind**: behavior
+  - **statement**: An ownership scope above its expansion limit contributes no partial owners and marks the assessment partial.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+  - **kind**: behavior
+  - **statement**: Active production code without an applicable current Criterion is reported while empty and planned-only workspaces remain valid.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
 
 ## Derived Relations
 
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflicts
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
 - **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+- **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
 - **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflicts
+- **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
 - **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+- **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
 
 ## Status
 
@@ -139,6 +365,16 @@ description: "Requirement from the canonical semantic graph."
 
 ## Verification Claims
 
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
@@ -151,6 +387,16 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
 - **assessment**:
     - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
+- **assessment**:
+    - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
       - **id**: default
     - **status**: valid
@@ -159,3 +405,23 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
     - **id**: default
   - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1

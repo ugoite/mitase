@@ -1,13 +1,13 @@
 ---
 title: "FEAT-OWNERSHIP-001"
-description: "Resolve ownership scopes and target claims without path-only inference."
+description: "Resolve unique canonical owners, surface incomplete scope, and assess proof applicability without path-only inference."
 ---
 
 # FEAT-OWNERSHIP-001
 
 > Feature · `docs/mitase/specification.yaml`
 
-Resolve ownership scopes and target claims without path-only inference.
+Resolve unique canonical owners, surface incomplete scope, and assess proof applicability without path-only inference.
 
 ## Anchors
 
@@ -16,9 +16,29 @@ Resolve ownership scopes and target claims without path-only inference.
 ## Authored Relations
 
 - **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.ownership-conflicts
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflicts
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.ownership-conflicts
+- **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-resolution
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.conditional-proof
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.ownership-scope-limit
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.zero-obligation-scope
 
 ## Bindings
 
@@ -29,6 +49,30 @@ Resolve ownership scopes and target claims without path-only inference.
   - **responsibility**: (empty)
   - **role**: implementation
   - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate_ownership_conflicts
+      - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: validate_ownership_conflicts
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::OwnershipConflict
+      - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflicts
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: OwnershipConflict
     - **adapter**: rust
       - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::OwnershipRef
       - **claims**:
@@ -41,6 +85,32 @@ Resolve ownership scopes and target claims without path-only inference.
       - **selector**:
         - **kind**: symbol
         - **name**: OwnershipRef
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::ProofAssessment
+      - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: ProofAssessment
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate_scope_completeness
+      - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: validate_scope_completeness
 
 ## Status
 

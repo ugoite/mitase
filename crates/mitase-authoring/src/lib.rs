@@ -673,6 +673,10 @@ impl AuthoringDocument {
             };
             let mut criteria = Vec::new();
             for (criterion_id, value) in criterion_inputs {
+                ensure_nonempty_statement(
+                    &value.statement,
+                    format!("requirement {id} criterion {criterion_id}"),
+                )?;
                 let local = local_id(&criterion_id)?;
                 let anchor = SpecAnchor {
                     item: requirement_id.clone(),
@@ -990,6 +994,10 @@ impl AuthoringDocument {
             let principles = principle_inputs
                 .iter()
                 .map(|(principle_id, principle)| {
+                    ensure_nonempty_statement(
+                        &principle.statement,
+                        format!("philosophy {id} principle {principle_id}"),
+                    )?;
                     Ok(Principle {
                         id: local_id(principle_id)?,
                         statement: principle.statement.clone(),
@@ -1073,6 +1081,10 @@ impl AuthoringDocument {
             let rules = rule_inputs
                 .iter()
                 .map(|(rule_id, rule)| {
+                    ensure_nonempty_statement(
+                        &rule.statement,
+                        format!("policy {id} rule {rule_id}"),
+                    )?;
                     Ok(Rule {
                         id: local_id(rule_id)?,
                         level: rule.level,
@@ -1668,6 +1680,15 @@ fn local_id(value: &str) -> Result<LocalId, NormalizationError> {
         message: format!("invalid local ID {value}"),
     })
 }
+
+fn ensure_nonempty_statement(statement: &str, subject: String) -> Result<(), NormalizationError> {
+    if statement.trim().is_empty() {
+        return Err(NormalizationError::Invalid {
+            message: format!("{subject} statement must not be empty"),
+        });
+    }
+    Ok(())
+}
 fn safe_local_id(value: &str, prefix: &str) -> LocalId {
     let normalized = value
         .to_ascii_lowercase()
@@ -1821,6 +1842,25 @@ mod tests {
             assert!(
                 document.normalize().is_err(),
                 "single-item split form must be rejected: {source}"
+            );
+        }
+    }
+
+    #[test]
+    fn normative_statements_must_contain_non_whitespace_text() {
+        for source in [
+            "requirements: { REQ-EMPTY-001: { statement: '  ' } }\n",
+            "requirements:\n  REQ-EMPTY-001:\n    criteria:\n      one: { statement: '' }\n      two: { statement: A real guarantee. }\n",
+            "philosophies: { PHIL-EMPTY-001: { statement: '  ' } }\n",
+            "philosophies:\n  PHIL-EMPTY-001:\n    principles:\n      one: { statement: '' }\n      two: { statement: A distinct value. }\n",
+            "policies: { POL-EMPTY-001: { statement: '' } }\n",
+            "policies:\n  POL-EMPTY-001:\n    rules:\n      one: { statement: '  ' }\n      two: { statement: A distinct rule. }\n",
+        ] {
+            let document = AuthoringDocument::parse(source).unwrap();
+            let error = document.normalize().expect_err("empty norm is rejected");
+            assert!(
+                error.to_string().contains("statement must not be empty"),
+                "unexpected error for {source}: {error}"
             );
         }
     }

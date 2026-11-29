@@ -48,6 +48,8 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
     assert_eq!(graph["status"], "complete");
+    assert_eq!(graph["data"]["assessment_status"], "complete");
+    assert_eq!(graph["data"]["inventory_completeness"], "complete");
     assert!(graph["data"]["snapshot_id"].is_string());
     assert!(graph["data"]["artifacts"].is_array());
     assert!(
@@ -71,6 +73,53 @@ fn graph_report_contains_the_canonical_proof_assessment() {
             .iter()
             .all(|entry| entry["assessment"]["proofs"].is_array())
     );
+}
+
+#[test]
+fn report_graph_reports_partial_ownership_status() {
+    let temp = tempdir().unwrap();
+    fs::create_dir_all(temp.path().join("docs/mitase")).unwrap();
+    fs::create_dir_all(temp.path().join("src")).unwrap();
+    fs::write(
+        temp.path().join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\n",
+            "validation:\n  preset: strict\n  limits:\n    max_ownership_scope_units: 1\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("src/lib.rs"),
+        "pub fn api() {}\npub fn helper() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("docs/mitase/specification.yaml"),
+        concat!(
+            "features:\n",
+            "  FEAT-STATUS-001:\n",
+            "    targets: { api: src/lib.rs#symbol=api }\n",
+            "    owns: [src/lib.rs#module=*]\n",
+        ),
+    )
+    .unwrap();
+    initialize_fixture_git(temp.path());
+
+    let output = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph"])
+        .arg(temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "partial");
+    assert_eq!(report["data"]["assessment_status"], "partial");
+    assert_eq!(report["data"]["inventory_completeness"], "complete");
 }
 
 #[test]
@@ -1114,10 +1163,15 @@ fn show_and_list_expose_deterministic_semantic_read_models() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from(["items".to_string(), "unverified_criteria".to_string()])
     );
-    assert_eq!(list["data"]["items"][0]["kind"], "feature");
-    assert_eq!(list["data"]["items"][0]["id"], "FEAT-CHANGE-VALIDATION-001");
-    assert_eq!(list["data"]["items"][0]["namespace"], "specification");
-    assert_eq!(list["data"]["items"][0]["category"], "Features");
+    let change_validation = list["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "FEAT-CHANGE-VALIDATION-001")
+        .expect("change validation feature");
+    assert_eq!(change_validation["kind"], "feature");
+    assert_eq!(change_validation["namespace"], "specification");
+    assert_eq!(change_validation["category"], "Features");
 
     let filtered = Command::cargo_bin("mitase")
         .unwrap()
