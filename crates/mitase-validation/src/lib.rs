@@ -4406,11 +4406,7 @@ requirements:
         let source_path = tempdir.path().join("api/login.rs");
         let mut source = fs::read_to_string(&source_path).unwrap();
         source.push_str("\npub fn ungoverned() {}\n");
-        fs::write(
-            &source_path,
-            source,
-        )
-        .unwrap();
+        fs::write(&source_path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
         assert!(index.artifact_units.iter().any(|unit| {
