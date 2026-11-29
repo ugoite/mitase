@@ -26,7 +26,7 @@ requirements:
           - id: core-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_core_creation }
+            selector: { kind: test, name: test_core_creation }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
@@ -34,7 +34,7 @@ requirements:
           - id: core-recovery-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_core_recovery }
+            selector: { kind: test, name: test_core_recovery }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.recovery
@@ -42,7 +42,7 @@ requirements:
           - id: frontend-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_frontend_creation }
+            selector: { kind: test, name: test_frontend_creation }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
@@ -50,7 +50,7 @@ requirements:
           - id: mcp-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_mcp_save }
+            selector: { kind: test, name: test_mcp_save }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation
@@ -58,7 +58,7 @@ requirements:
           - id: batch-creation-case
             adapter: rust
             path: crates/facet-tests/tests/test_facet.rs
-            selector: { kind: symbol, name: test_batch_tool }
+            selector: { kind: test, name: test_batch_tool }
             claims:
               - kind: verifies
                 criterion: REQ-FACET-001#criterion.creation

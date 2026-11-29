@@ -22,7 +22,7 @@ requirements:
           - id: case
             adapter: rust
             path: tests/login.rs
-            selector: { kind: symbol, name: invalid_credentials }
+            selector: { kind: test, name: invalid_credentials }
             claims:
               - kind: verifies
                 criterion: REQ-AUTH-001#criterion.invalid-credentials

@@ -59,6 +59,7 @@ pub enum VerificationAssessmentReason {
     CatalogPlanned,
     CatalogAbsent,
     NotCurrentExactTarget,
+    NotNativeTest,
     CriterionNotFound,
     MissingCriterionClaim,
     MultipleCriterionClaims,
@@ -2605,6 +2606,13 @@ fn target_satisfies_index(
         })
 }
 
+fn is_native_test_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool {
+    index.target_to_artifact.contains_key(reference)
+        && index
+            .target(reference)
+            .is_some_and(|target| matches!(&target.selector, Selector::Test { .. }))
+}
+
 fn current_verification_covers(
     ctx: &ValidationContext<'_>,
     verification: &BoundTargetRef,
@@ -2617,7 +2625,7 @@ fn current_verification_covers(
 }
 
 /// Assess one declared verification relationship without running the linked
-/// test or checker. Catalog-only claims remain visible for planned or absent items,
+/// native test. Catalog-only claims remain visible for planned or absent items,
 /// while invalid claims describe why a current relationship is not trusted.
 pub fn assess_verification_claim(
     index: &SpecIndex,
@@ -2678,6 +2686,13 @@ pub fn assess_verification_claim(
         return base(
             VerificationAssessmentStatus::Invalid,
             Some(VerificationAssessmentReason::NotCurrentExactTarget),
+            Vec::new(),
+        );
+    }
+    if !is_native_test_target(index, verification) {
+        return base(
+            VerificationAssessmentStatus::Invalid,
+            Some(VerificationAssessmentReason::NotNativeTest),
             Vec::new(),
         );
     }
@@ -3009,6 +3024,18 @@ fn validate_targets(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                     );
                     continue;
                 }
+                if !is_native_test_target(ctx.index, &reference) {
+                    push(
+                        out,
+                        "MITASE-VERIFICATION-002",
+                        format!(
+                            "verification target {reference} must resolve to an exact current native test"
+                        ),
+                        target.path.to_string_lossy(),
+                        Some(anchor.clone()),
+                    );
+                    continue;
+                }
                 if covers.is_empty() {
                     push(
                         out,
@@ -3252,7 +3279,7 @@ mod tests {
         implementation_lifecycle: Option<&str>,
         verification_lifecycle: Option<&str>,
         verification_criterion: &str,
-        guide: &str,
+        proof_source: &str,
         reverse_binding_order: bool,
     ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
         let tempdir = tempdir().expect("tempdir");
@@ -3289,10 +3316,9 @@ mod tests {
         .expect("manifest");
         fs::write(
             tempdir.path().join("src/lib.rs"),
-            "pub fn implementation() {}\n",
+            format!("pub fn implementation() {{}}\n{proof_source}"),
         )
-        .expect("implementation");
-        fs::write(tempdir.path().join("docs/guide.md"), guide).expect("verification artifact");
+        .expect("implementation and proof test");
         let implementation_lifecycle = implementation_lifecycle
             .map(|value| format!("            lifecycle: {value}\n"))
             .unwrap_or_default();
@@ -3358,11 +3384,11 @@ features:
         responsibility: Declare the proof relationship.
         targets:
           - id: proof
-            adapter: markdown
-            path: docs/guide.md
+            adapter: rust
+            path: src/lib.rs
             selector:
-              kind: heading
-              value: Proof
+              kind: test
+              name: tests::proof
 {verification_lifecycle}            claims:
               - kind: verifies
                 criterion: {verification_criterion}
@@ -3392,7 +3418,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         assert!(verification_diagnostics(&result).is_empty());
@@ -3420,13 +3446,56 @@ features:
     }
 
     #[test]
+    fn verification_claim_rejects_non_test_exact_artifacts() {
+        let (tempdir, _, _, _) = verification_fixture(
+            "implemented",
+            None,
+            None,
+            "REQ-TEST-001#criterion.acceptance",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
+            false,
+        );
+        let feature_path = tempdir.path().join("spec/feature.yaml");
+        let feature = fs::read_to_string(&feature_path).expect("feature source");
+        let feature = feature.replace(
+            "            adapter: rust\n            path: src/lib.rs\n            selector:\n              kind: test\n              name: tests::proof\n",
+            "            adapter: markdown\n            path: docs/guide.md\n            selector:\n              kind: heading\n              value: Proof\n",
+        );
+        fs::write(&feature_path, feature).expect("non-test proof relation");
+        fs::write(tempdir.path().join("docs/guide.md"), "# Proof\n")
+            .expect("exact documentation target");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("must resolve to an exact current native test")
+        }));
+
+        let proof: BoundTargetRef = "FEAT-TEST-001#binding.verification/target.proof"
+            .parse()
+            .expect("proof target");
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance"
+            .parse()
+            .expect("criterion");
+        let assessment = assess_verification_claim(&index, &proof, &criterion);
+        assert_eq!(assessment.status, VerificationAssessmentStatus::Invalid);
+        assert_eq!(
+            assessment.reason,
+            Some(VerificationAssessmentReason::NotNativeTest)
+        );
+    }
+
+    #[test]
     fn verification_claim_indexing_is_order_independent() {
         let (_tempdir, _workspace, index, result) = verification_fixture(
             "implemented",
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             true,
         );
         assert!(verification_diagnostics(&result).is_empty());
@@ -3452,7 +3521,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.other",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         assert!(
@@ -3479,12 +3548,12 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n## Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-TARGET-002"
-                && diagnostic.message.contains("heading Proof is ambiguous")
+                && diagnostic.message.contains("ambiguous")
         }));
         assert!(
             verification_diagnostics(&result)
@@ -3510,7 +3579,7 @@ features:
             None,
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         let implementation: BoundTargetRef =
@@ -3545,7 +3614,7 @@ features:
             None,
             Some("absent"),
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         assert!(
@@ -3572,7 +3641,7 @@ features:
             Some("absent"),
             None,
             "REQ-TEST-001#criterion.acceptance",
-            "# Proof\n",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn proof() {}\n}\n",
             false,
         );
         assert!(verification_diagnostics(&result).iter().any(|diagnostic| {
