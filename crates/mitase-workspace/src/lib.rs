@@ -5,10 +5,12 @@ use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
     ArtifactUnit, ArtifactUnitKind, InventoryContext, InventoryRegistry, TestResolution,
-    discover_tests_in_path, explicit_marker_units, literal_marker_spans, resolve_test_from_tests,
-    resolve_test_in_path,
+    discover_tests_in_path, explicit_marker_units, literal_marker_spans,
+    resolve_test_from_tests_with_qualifiers,
 };
-use mitase_project_model::{CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig};
+use mitase_project_model::{
+    CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig, is_legacy_config_source,
+};
 use mitase_spec_model::format_sha256;
 use mitase_spec_model::*;
 use sha2::{Digest, Sha256};
@@ -179,8 +181,13 @@ pub struct SpecIndex {
     pub item_paths: BTreeMap<SpecId, PathBuf>,
     pub path_to_targets: BTreeMap<String, Vec<BoundTargetRef>>,
     pub criterion_status: BTreeMap<SpecAnchor, ItemStatus>,
+    /// Whether each Criterion applies to the workspace's active inventory
+    /// profile. Conditional Criteria remain in the catalog when false.
+    pub criterion_applicability: BTreeMap<SpecAnchor, bool>,
     pub artifact_units: Vec<ArtifactUnit>,
     pub artifact_owners: BTreeMap<String, Vec<OwnershipRef>>,
+    /// Scope expansion is atomic: an over-limit scope contributes no owners.
+    pub ownership_scope_limits: Vec<OwnershipScopeLimit>,
     /// Authored exact target identities, including planned items and targets
     /// whose lifecycle is absent. This is catalog context, not current proof
     /// evidence.
@@ -212,6 +219,14 @@ pub struct SpecIndex {
     pub inventory_error: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnershipScopeLimit {
+    pub binding: SpecAnchor,
+    pub scope_id: mitase_spec_model::LocalId,
+    pub matched_units: usize,
+    pub limit: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OwnershipRef {
     pub binding: SpecAnchor,
@@ -236,11 +251,11 @@ impl SpecWorkspace {
         let mut effective_config = match EffectiveProjectConfig::from_source(&root, &config_source)
         {
             Ok(config) => config,
-            Err(_) if is_obsolete_pre_release_config(&config_source) => {
+            Err(_) if is_legacy_config_source(&config_source) => {
                 return Err(frontend_error(
                     FrontendDiagnostic::error(
                         "MITASE-CONFIG-001",
-                        "configuration uses an obsolete pre-release mitase/config/v2 shape",
+                        "configuration uses an obsolete pre-release or v0.2 schema",
                         config_path.to_string_lossy(),
                     )
                     .with_span(1, 1, 1, 1)
@@ -750,16 +765,17 @@ fn declared_schema(source: &str) -> Option<String> {
         })
 }
 
-fn is_obsolete_pre_release_config(source: &str) -> bool {
-    ["version:", "spec:", "validate:"]
-        .iter()
-        .any(|field| source.lines().any(|line| line.starts_with(field)))
-}
-
 impl SpecIndex {
     pub fn build(workspace: &SpecWorkspace) -> Result<Self> {
         let mut out = Self::default();
         let mut ids = BTreeSet::new();
+        let profile_ids = workspace
+            .config
+            .inventory
+            .profiles
+            .iter()
+            .map(|profile| profile.id.as_str())
+            .collect::<BTreeSet<_>>();
         for loaded in &workspace.documents {
             match &loaded.document {
                 SemanticDocument::Philosophies { philosophies, .. } => {
@@ -804,13 +820,30 @@ impl SpecIndex {
                         out.item_status.insert(item.id.clone(), item.status);
                         out.item_paths.insert(item.id.clone(), loaded.path.clone());
                         for criterion in &item.criteria {
+                            for profile in &criterion.when {
+                                if !profile_ids.contains(profile.as_str()) {
+                                    bail!(
+                                        "criterion {}#criterion.{} references unknown inventory profile {profile}",
+                                        item.id,
+                                        criterion.id
+                                    );
+                                }
+                            }
                             let anchor = out.insert(
                                 item.id.clone(),
                                 LocalAnchorKind::Criterion,
                                 criterion.id.clone(),
                                 AnchorValue::Criterion(criterion.clone()),
                             )?;
-                            out.criterion_status.insert(anchor.clone(), item.status);
+                            out.criterion_status
+                                .insert(anchor.clone(), criterion.status);
+                            out.criterion_applicability.insert(
+                                anchor.clone(),
+                                criterion.when.is_empty()
+                                    || criterion.when.iter().any(|profile| {
+                                        profile == &workspace.config.inventory.active_profile
+                                    }),
+                            );
                             out.criteria_to_rules
                                 .insert(anchor, criterion.governed_by.clone());
                         }
@@ -1072,29 +1105,40 @@ impl SpecIndex {
                 continue;
             }
             for scope in &binding.owns {
-                for unit in &out.artifact_units {
-                    if scope_matches(scope, unit) {
-                        let exact_owner_exists = out
-                            .artifact_owners
-                            .get(&unit.identity)
-                            .is_some_and(|owners| {
-                                owners.iter().any(|owner| owner.target_id.is_some())
-                            });
-                        // Exact target ownership has an explicit precedence rule.
-                        // Overlapping scopes belonging to different bindings remain
-                        // visible as multiple OwnershipRefs and are ambiguous.
-                        if exact_owner_exists {
-                            continue;
-                        }
-                        out.artifact_owners
-                            .entry(unit.identity.clone())
-                            .or_default()
-                            .push(OwnershipRef {
-                                binding: binding_anchor.clone(),
-                                scope_id: scope.id.clone(),
-                                target_id: None,
-                            });
+                let matches = out
+                    .artifact_units
+                    .iter()
+                    .filter(|unit| scope_matches(scope, unit))
+                    .collect::<Vec<_>>();
+                let limit = workspace.config.validation.limits.max_ownership_scope_units;
+                if matches.len() > limit {
+                    out.ownership_scope_limits.push(OwnershipScopeLimit {
+                        binding: binding_anchor.clone(),
+                        scope_id: scope.id.clone(),
+                        matched_units: matches.len(),
+                        limit,
+                    });
+                    continue;
+                }
+                for unit in matches {
+                    let exact_owner_exists = out
+                        .artifact_owners
+                        .get(&unit.identity)
+                        .is_some_and(|owners| owners.iter().any(|owner| owner.target_id.is_some()));
+                    // Exact target ownership has an explicit precedence rule.
+                    // Overlapping scopes belonging to different bindings remain
+                    // visible as multiple OwnershipRefs and are ambiguous.
+                    if exact_owner_exists {
+                        continue;
                     }
+                    out.artifact_owners
+                        .entry(unit.identity.clone())
+                        .or_default()
+                        .push(OwnershipRef {
+                            binding: binding_anchor.clone(),
+                            scope_id: scope.id.clone(),
+                            target_id: None,
+                        });
                 }
             }
         }
@@ -1152,6 +1196,15 @@ impl SpecIndex {
             values.dedup();
         }
         Ok(out)
+    }
+
+    pub fn criterion_is_current(&self, anchor: &SpecAnchor) -> bool {
+        self.criterion_status.get(anchor) == Some(&ItemStatus::Implemented)
+            && self
+                .criterion_applicability
+                .get(anchor)
+                .copied()
+                .unwrap_or(true)
     }
 
     fn insert(
@@ -1242,10 +1295,16 @@ fn artifact_unit_matches_selector(unit: &ArtifactUnit, selector: &Selector) -> b
                 && !identity.starts_with("test::")
                 && symbol_identity_matches(identity, name)
         }
-        Selector::Test { name } => {
+        Selector::Test { name, qualifiers } => {
             unit.kind == ArtifactUnitKind::Symbol
                 && unit.exposure == mitase_inventory::ArtifactExposure::Test
-                && structured_identity_matches(identity, "test::", name)
+                && unit.native_test.as_ref().is_some_and(|native| {
+                    native.name == *name
+                        && (qualifiers.suite.is_empty() || native.suite == qualifiers.suite)
+                        && (qualifiers.project.is_none() || native.project == qualifiers.project)
+                        && (qualifiers.harness.is_none()
+                            || native.harness.as_deref() == qualifiers.harness.as_deref())
+                })
         }
         Selector::Operation { method, path } => {
             unit.kind == ArtifactUnitKind::Operation
@@ -1598,86 +1657,6 @@ pub struct ResolvedTarget {
     pub excerpt: String,
     pub excerpt_hash: String,
 }
-pub fn resolve_target(root: &Path, target: &ArtifactTarget) -> ArtifactResolution {
-    resolve_target_with_adapters(root, target, std::slice::from_ref(&target.adapter))
-}
-
-pub fn resolve_target_in_workspace(
-    workspace: &SpecWorkspace,
-    target: &ArtifactTarget,
-) -> ArtifactResolution {
-    if supported_selector_kinds(&target.adapter).is_empty() {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!("unknown adapter {}", target.adapter),
-            vec![],
-        ));
-    }
-    if !selector_supports_adapter(&target.adapter, &target.selector) {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!(
-                "adapter {} does not support {} selectors",
-                target.adapter,
-                selector_kind(&target.selector).as_str()
-            ),
-            vec![],
-        ));
-    }
-    if !workspace
-        .config
-        .inventory
-        .profiles
-        .iter()
-        .find(|profile| profile.id == workspace.config.inventory.active_profile)
-        .is_some_and(|profile| profile.providers.contains_key(&target.adapter))
-    {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!("adapter {} is disabled", target.adapter),
-            vec![],
-        ));
-    }
-    let canonical_root = match workspace.root.canonicalize() {
-        Ok(root) => root,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(
-                target,
-                format!("workspace root could not be canonicalized: {error}"),
-                vec![],
-            ));
-        }
-    };
-    let path = workspace.root.join(target.path.as_path());
-    let canonical_path = path
-        .canonicalize()
-        .with_context(|| format!("target path does not exist: {}", target.path.display()));
-    let canonical_path = match canonical_path {
-        Ok(path) => path,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(target, error.to_string(), vec![]));
-        }
-    };
-    if !canonical_path.starts_with(&canonical_root) {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            "target path escapes workspace through a symlink".into(),
-            vec![],
-        ));
-    }
-    let units = match discover_workspace_inventory(workspace) {
-        Ok(units) => units,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(
-                target,
-                format!("inventory could not resolve target: {error}"),
-                vec![],
-            ));
-        }
-    };
-    resolve_target_against_inventory(workspace, target, &units)
-}
-
 /// Resolve an active semantic inventory unit to its exact source range. The
 /// inventory may keep coarse spans (notably OpenAPI operations and JSON
 /// pointer nodes), so callers receive the exact source range rather than a
@@ -1825,6 +1804,7 @@ pub fn resolve_artifact_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> 
         adapter: unit.adapter.clone(),
         path: unit.path.clone(),
         selector,
+        provider: None,
         lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
         claims: vec![],
     };
@@ -1858,17 +1838,14 @@ fn resolve_test_unit_with(
     unit: &ArtifactUnit,
     parsed: Option<(&[u8], &[TestResolution])>,
 ) -> ArtifactResolution {
-    let raw_name =
-        match unit_semantic_identity(unit).and_then(|identity| identity.strip_prefix("test::")) {
-            Some(name) if !name.is_empty() => name,
-            _ => {
-                return ArtifactResolution::Unresolved(failure_for_unit(
-                    unit,
-                    format!("test identity is malformed: {}", unit.identity),
-                    vec![],
-                ));
-            }
-        };
+    let Some(native) = unit.native_test.as_ref() else {
+        return ArtifactResolution::Unresolved(failure_for_unit(
+            unit,
+            format!("test identity is malformed: {}", unit.identity),
+            vec![],
+        ));
+    };
+    let name = native.name.as_str();
     let content = match parsed
         .map(|(content, _)| Ok(content.to_vec()))
         .unwrap_or_else(|| workspace.read_bytes(&workspace.root.join(unit.path.as_path())))
@@ -1882,23 +1859,53 @@ fn resolve_test_unit_with(
             ));
         }
     };
-    let name = raw_name
-        .rsplit_once('@')
-        .filter(|(_, occurrence)| {
-            !occurrence.is_empty() && occurrence.chars().all(|c| c.is_ascii_digit())
-        })
-        .map_or(raw_name, |(base, _)| base);
     let target = ArtifactTarget {
         id: LocalId::from("semantic-test"),
         adapter: unit.adapter.clone(),
         path: unit.path.clone(),
         selector: Selector::Test {
             name: name.to_owned(),
+            // The inventory unit already contains the exact native owner
+            // identity. These qualifiers select that unit in the workspace
+            // index; replaying them against a source-only parser would lose
+            // metadata that is intentionally external to the file.
+            qualifiers: Default::default(),
         },
+        provider: None,
         lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
         claims: vec![],
     };
-    match resolve_target_from_content_with_tests(&target, content, parsed.map(|(_, tests)| tests)) {
+    let mut tests = if let Some((_, tests)) = parsed {
+        tests.to_vec()
+    } else {
+        match discover_tests_in_path(
+            &target.adapter,
+            &target.path,
+            &String::from_utf8_lossy(&content),
+        ) {
+            Ok(tests) => tests,
+            Err(error) => {
+                return ArtifactResolution::Unresolved(failure_for_unit(
+                    unit,
+                    format!("discover native test identity: {error}"),
+                    vec![],
+                ));
+            }
+        }
+    };
+    let Some(test) = tests.iter_mut().find(|test| test.identity == name) else {
+        return ArtifactResolution::Unresolved(failure_for_unit(
+            unit,
+            format!("native test identity {name} disappeared from source"),
+            vec![],
+        ));
+    };
+    {
+        test.harness = native.harness.clone();
+        test.suite = native.suite.clone();
+        test.project = native.project.clone();
+    }
+    match resolve_target_from_content_with_tests(&target, content, Some(&tests)) {
         Ok(mut resolved) => {
             resolved.identity = unit.identity.clone();
             ArtifactResolution::Resolved(resolved)
@@ -1935,6 +1942,7 @@ fn resolve_text_symbol_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> A
         selector: Selector::Symbol {
             name: name.to_owned(),
         },
+        provider: None,
         lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
         claims: vec![],
     };
@@ -2024,6 +2032,7 @@ fn matching_inventory_unit<'a>(
     target: &ArtifactTarget,
     units: impl Iterator<Item = &'a ArtifactUnit>,
 ) -> std::result::Result<&'a ArtifactUnit, Box<ArtifactResolution>> {
+    let units = units.collect::<Vec<_>>();
     if !selector_supports_adapter(&target.adapter, &target.selector) {
         return Err(Box::new(ArtifactResolution::Unsupported(failure(
             target,
@@ -2049,7 +2058,76 @@ fn matching_inventory_unit<'a>(
             vec![],
         ))));
     }
+    let canonical_root = match workspace.root.canonicalize() {
+        Ok(root) => root,
+        Err(error) => {
+            return Err(Box::new(ArtifactResolution::Unresolved(failure(
+                target,
+                format!("workspace root could not be canonicalized: {error}"),
+                vec![],
+            ))));
+        }
+    };
+    if let Ok(canonical_path) = workspace.root.join(target.path.as_path()).canonicalize()
+        && !canonical_path.starts_with(&canonical_root)
+    {
+        return Err(Box::new(ArtifactResolution::Unsupported(failure(
+            target,
+            "target path escapes workspace through a symlink".into(),
+            vec![],
+        ))));
+    }
+    if target.provider.is_some() {
+        let provider_candidates = units
+            .iter()
+            .filter(|unit| {
+                unit.path == target.path
+                    && matches!(
+                        unit.reachability,
+                        mitase_inventory::ArtifactReachability::Active
+                    )
+                    && artifact_unit_matches_selector(unit, &target.selector)
+            })
+            .count();
+        if provider_candidates <= 1 {
+            return Err(Box::new(ArtifactResolution::Unresolved(failure(
+                target,
+                "provider qualifier does not disambiguate this artifact".into(),
+                vec![],
+            ))));
+        }
+    }
+    if let Selector::Test { name, qualifiers } = &target.selector
+        && (!qualifiers.suite.is_empty()
+            || qualifiers.project.is_some()
+            || qualifiers.harness.is_some())
+    {
+        let unqualified = Selector::Test {
+            name: name.clone(),
+            qualifiers: Default::default(),
+        };
+        let candidates = units
+            .iter()
+            .filter(|unit| {
+                unit.adapter == target.adapter
+                    && unit.path == target.path
+                    && matches!(
+                        unit.reachability,
+                        mitase_inventory::ArtifactReachability::Active
+                    )
+                    && artifact_unit_matches_selector(unit, &unqualified)
+            })
+            .count();
+        if candidates <= 1 {
+            return Err(Box::new(ArtifactResolution::Unresolved(failure(
+                target,
+                "native test qualifier does not disambiguate this test".into(),
+                vec![],
+            ))));
+        }
+    }
     let matches = units
+        .into_iter()
         .filter(|unit| {
             unit.adapter == target.adapter
                 && unit.path == target.path
@@ -2072,79 +2150,6 @@ fn matching_inventory_unit<'a>(
             ambiguous_message(target, matches.len()),
             matches.iter().map(|unit| unit.identity.clone()).collect(),
         )))),
-    }
-}
-
-pub fn resolve_target_with_adapters(
-    root: &Path,
-    target: &ArtifactTarget,
-    enabled: &[String],
-) -> ArtifactResolution {
-    if supported_selector_kinds(&target.adapter).is_empty() {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!("unknown adapter {}", target.adapter),
-            vec![],
-        ));
-    }
-    if !selector_supports_adapter(&target.adapter, &target.selector) {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!(
-                "adapter {} does not support {} selectors",
-                target.adapter,
-                selector_kind(&target.selector).as_str()
-            ),
-            vec![],
-        ));
-    }
-    if !enabled.contains(&target.adapter) {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            format!("adapter {} is disabled", target.adapter),
-            vec![],
-        ));
-    }
-    let canonical_root = match root.canonicalize() {
-        Ok(root) => root,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(
-                target,
-                format!("workspace root could not be canonicalized: {error}"),
-                vec![],
-            ));
-        }
-    };
-    let path = root.join(target.path.as_path());
-    let canonical_path = path
-        .canonicalize()
-        .with_context(|| format!("target path does not exist: {}", target.path.display()));
-    let canonical_path = match canonical_path {
-        Ok(path) => path,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(target, error.to_string(), vec![]));
-        }
-    };
-    if !canonical_path.starts_with(&canonical_root) {
-        return ArtifactResolution::Unsupported(failure(
-            target,
-            "target path escapes workspace through a symlink".into(),
-            vec![],
-        ));
-    }
-    let content = match fs::read(&canonical_path) {
-        Ok(content) => content,
-        Err(error) => {
-            return ArtifactResolution::Unresolved(failure(
-                target,
-                format!("read target: {error}"),
-                vec![],
-            ));
-        }
-    };
-    match resolve_target_from_content(target, content) {
-        Ok(resolved) => ArtifactResolution::Resolved(resolved),
-        Err(error) => classify_content_error(target, error),
     }
 }
 
@@ -2195,10 +2200,15 @@ fn resolve_target_from_content_with_tests(
                     hash_bytes(excerpt.as_bytes()),
                 )
             }
-            Selector::Test { name } => {
+            Selector::Test { name, qualifiers } => {
                 let resolved = match tests {
-                    Some(tests) => resolve_test_from_tests(tests, name)?,
-                    None => resolve_test_in_path(&target.adapter, &target.path, &text, name)?,
+                    Some(tests) => {
+                        resolve_test_from_tests_with_qualifiers(tests, name, qualifiers)?
+                    }
+                    None => {
+                        let tests = discover_tests_in_path(&target.adapter, &target.path, &text)?;
+                        resolve_test_from_tests_with_qualifiers(&tests, name, qualifiers)?
+                    }
                 };
                 let start = resolved.byte_start;
                 let end = resolved.byte_end;
@@ -2409,7 +2419,7 @@ fn artifact_unit_kind_selector(kind: &ArtifactUnitKind) -> SelectorKind {
 fn unresolved_message(target: &ArtifactTarget) -> String {
     match &target.selector {
         Selector::Symbol { name } => format!("symbol {name} not found"),
-        Selector::Test { name } => format!("test {name} not found"),
+        Selector::Test { name, .. } => format!("test {name} not found"),
         Selector::Operation { method, path } => {
             format!("operation {} {path} not found", method.to_ascii_uppercase())
         }
@@ -2423,7 +2433,7 @@ fn unresolved_message(target: &ArtifactTarget) -> String {
 fn ambiguous_message(target: &ArtifactTarget, matches: usize) -> String {
     let subject = match &target.selector {
         Selector::Symbol { name } => format!("symbol {name}"),
-        Selector::Test { name } => format!("test {name}"),
+        Selector::Test { name, .. } => format!("test {name}"),
         Selector::Operation { method, path } => {
             format!("operation {} {path}", method.to_ascii_uppercase())
         }
@@ -2449,7 +2459,7 @@ fn target_identity(target: &ArtifactTarget, text: &str, byte_start: usize) -> St
     match &target.selector {
         Selector::File => format!("{}:{path}", target.adapter),
         Selector::Symbol { name } => format!("{}:{path}::{name}", target.adapter),
-        Selector::Test { name } => format!("{}:{path}::test::{name}", target.adapter),
+        Selector::Test { name, .. } => format!("{}:{path}::test::{name}", target.adapter),
         Selector::Operation {
             method,
             path: route,
@@ -2846,80 +2856,16 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
-    fn write_workspace(root: &Path) {
-        fs::create_dir_all(root.join("src")).expect("src dir");
-        fs::write(
-            root.join("src/doc.md"),
-            concat!(
-                "# Shared\n",
-                "marker: ::dup::\n",
-                "## Shared\n",
-                "marker: ::dup::\n",
-            ),
-        )
-        .expect("doc");
-    }
-
     fn target(adapter: &str, path: &str, selector: Selector) -> mitase_spec_model::ArtifactTarget {
         mitase_spec_model::ArtifactTarget {
             id: "doc".into(),
             adapter: adapter.into(),
             path: RepoPath::new(path).expect("path"),
             selector,
+            provider: None,
             lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
             claims: vec![],
         }
-    }
-
-    #[test]
-    fn heading_selectors_reject_ambiguity() {
-        let tempdir = tempdir().expect("tempdir");
-        write_workspace(tempdir.path());
-        let result = resolve_target_with_adapters(
-            tempdir.path(),
-            &target(
-                "markdown",
-                "src/doc.md",
-                Selector::Heading {
-                    value: "Shared".into(),
-                },
-            ),
-            &["markdown".into()],
-        );
-        assert!(matches!(result, ArtifactResolution::Ambiguous(_)));
-        assert!(
-            result
-                .message()
-                .is_some_and(|message| message.contains("heading Shared is ambiguous"))
-        );
-    }
-
-    #[test]
-    fn marker_selectors_reject_ambiguity() {
-        let tempdir = tempdir().expect("tempdir");
-        fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
-        fs::write(
-            tempdir.path().join("src/doc.html"),
-            r#"<main data-page="one"></main><aside data-page="one"></aside>"#,
-        )
-        .expect("html");
-        let result = resolve_target_with_adapters(
-            tempdir.path(),
-            &target(
-                "html",
-                "src/doc.html",
-                Selector::Marker {
-                    value: "data-page=\"one\"".into(),
-                },
-            ),
-            &["html".into()],
-        );
-        assert!(matches!(result, ArtifactResolution::Ambiguous(_)));
-        assert!(
-            result
-                .message()
-                .is_some_and(|message| message.contains("marker data-page=\"one\" is ambiguous"))
-        );
     }
 
     #[test]
@@ -2952,8 +2898,18 @@ mod tests {
     }
 
     #[test]
-    fn json_openapi_operations_resolve_to_their_exact_escaped_pointer_span() {
+    fn inventory_resolves_json_openapi_operations_to_exact_source_spans() {
         let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        openapi: { roots: [openapi.json] }\n",
+            ),
+        )
+        .expect("config");
         let source = concat!(
             "{\n",
             "  \"paths\": {\n",
@@ -2967,19 +2923,20 @@ mod tests {
             "  }\n",
             "}\n",
         );
-        fs::write(tempdir.path().join("openapi.json"), source).expect("openapi");
-        let target = ArtifactTarget {
-            id: "operation".into(),
-            adapter: "openapi".into(),
-            path: RepoPath::new("openapi.json").expect("repo path"),
-            selector: Selector::Operation {
+        fs::write(tempdir.path().join("openapi.json"), source).expect("OpenAPI JSON");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let target = target(
+            "openapi",
+            "openapi.json",
+            Selector::Operation {
                 method: "GET".into(),
                 path: "/users/~current".into(),
             },
-            lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
-            claims: vec![],
-        };
-        let resolved = resolve_target(tempdir.path(), &target).expect("exact JSON operation");
+        );
+        let resolution =
+            resolve_target_against_inventory(&workspace, &target, &index.artifact_units);
+        let resolved = resolution.resolved().expect("exact JSON operation");
         assert!(resolved.excerpt.contains("current"));
         assert!(!resolved.excerpt.contains("other method"));
         assert!(!resolved.excerpt.contains("other path"));
@@ -2988,7 +2945,7 @@ mod tests {
     }
 
     #[test]
-    fn selector_matrix_and_resolution_outcomes_are_explicit() {
+    fn selector_support_matrix_is_explicit() {
         assert!(selector_supports_adapter(
             "rust",
             &Selector::Symbol { name: "run".into() }
@@ -3022,82 +2979,16 @@ mod tests {
             "typescript",
             &Selector::Test {
                 name: "keyword-first".into(),
+                qualifiers: Default::default(),
             }
         ));
         assert!(!selector_supports_adapter(
             "markdown",
             &Selector::Test {
                 name: "keyword-first".into(),
+                qualifiers: Default::default(),
             }
         ));
-
-        let tempdir = tempdir().expect("tempdir");
-        fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
-        fs::write(tempdir.path().join("src/lib.rs"), "fn run() {}\n").expect("source");
-        let resolved = resolve_target(
-            tempdir.path(),
-            &target(
-                "rust",
-                "src/lib.rs",
-                Selector::Symbol { name: "run".into() },
-            ),
-        );
-        assert!(matches!(resolved, ArtifactResolution::Resolved(_)));
-        let identity = resolved.resolved().expect("resolved").identity.clone();
-
-        fs::write(tempdir.path().join("src/lib.rs"), "\nfn run() {}\n").expect("moved source");
-        let moved = resolve_target(
-            tempdir.path(),
-            &target(
-                "rust",
-                "src/lib.rs",
-                Selector::Symbol { name: "run".into() },
-            ),
-        );
-        assert_eq!(moved.resolved().expect("resolved").identity, identity);
-
-        let unresolved = resolve_target(
-            tempdir.path(),
-            &target(
-                "rust",
-                "src/lib.rs",
-                Selector::Symbol {
-                    name: "missing".into(),
-                },
-            ),
-        );
-        assert!(matches!(unresolved, ArtifactResolution::Unresolved(_)));
-
-        fs::write(
-            tempdir.path().join("src/doc.md"),
-            "# Shared\ntext\n## Shared\nmore\n",
-        )
-        .expect("markdown");
-        let ambiguous = resolve_target_with_adapters(
-            tempdir.path(),
-            &target(
-                "markdown",
-                "src/doc.md",
-                Selector::Heading {
-                    value: "Shared".into(),
-                },
-            ),
-            &["markdown".into()],
-        );
-        assert!(matches!(ambiguous, ArtifactResolution::Ambiguous(_)));
-
-        let unsupported = resolve_target_with_adapters(
-            tempdir.path(),
-            &target(
-                "openapi",
-                "src/lib.rs",
-                Selector::JsonPointer {
-                    value: "/paths".into(),
-                },
-            ),
-            &["openapi".into()],
-        );
-        assert!(matches!(unsupported, ArtifactResolution::Unsupported(_)));
     }
 
     #[test]
@@ -3137,6 +3028,7 @@ mod tests {
                 "native.test.tsx",
                 Selector::Test {
                     name: "日本語".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target(
@@ -3144,6 +3036,7 @@ mod tests {
                 "native.rs",
                 Selector::Test {
                     name: "suite::first".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target(
@@ -3151,6 +3044,7 @@ mod tests {
                 "native.test.tsx",
                 Selector::Test {
                     name: "duplicate".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target(
@@ -3158,6 +3052,7 @@ mod tests {
                 "native.rs",
                 Selector::Test {
                     name: "second".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target(
@@ -3165,6 +3060,7 @@ mod tests {
                 "native.rs",
                 Selector::Test {
                     name: "missing".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target(
@@ -3172,6 +3068,7 @@ mod tests {
                 "native.rs",
                 Selector::Test {
                     name: "second".into(),
+                    qualifiers: Default::default(),
                 },
             ),
             target("rust", "native.rs", Selector::File),
@@ -3189,8 +3086,16 @@ mod tests {
             batch
         };
         let results = compare(&index.artifact_units);
-        assert!(matches!(results[0], ArtifactResolution::Resolved(_)));
-        assert!(matches!(results[1], ArtifactResolution::Resolved(_)));
+        assert!(
+            matches!(results[0], ArtifactResolution::Resolved(_)),
+            "{:?}",
+            results[0]
+        );
+        assert!(
+            matches!(results[1], ArtifactResolution::Resolved(_)),
+            "{:?}",
+            results[1]
+        );
         assert!(matches!(results[2], ArtifactResolution::Ambiguous(_)));
         assert!(matches!(results[4], ArtifactResolution::Unresolved(_)));
         assert!(matches!(results[5], ArtifactResolution::Unsupported(_)));
@@ -3295,7 +3200,17 @@ mod tests {
     #[test]
     fn test_selectors_resolve_native_javascript_tests_without_helper_symbols() {
         let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
         fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        typescript: { roots: [src/search.test.tsx] }\n",
+            ),
+        )
+        .expect("config");
         fs::write(
             tempdir.path().join("package.json"),
             r#"{"scripts":{"test":"vitest run"},"devDependencies":{"vitest":"3.0.0"}}"#,
@@ -3307,21 +3222,22 @@ mod tests {
         )
         .expect("test source");
 
-        let resolved = resolve_target(
-            tempdir.path(),
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let resolved = resolve_target_against_inventory(
+            &workspace,
             &target(
                 "typescript",
                 "src/search.test.tsx",
                 Selector::Test {
                     name: "keyword-first".into(),
+                    qualifiers: Default::default(),
                 },
             ),
+            &index.artifact_units,
         );
         let resolved = resolved.resolved().expect("native test resolves");
-        assert_eq!(
-            resolved.identity,
-            "typescript:src/search.test.tsx::test::keyword-first"
-        );
+        assert!(resolved.identity.contains("::test::keyword-first@0"));
         assert!(resolved.excerpt.contains("expect(true).toBe(true)"));
 
         fs::write(
@@ -3329,53 +3245,143 @@ mod tests {
             "import { it } from 'vitest';\nit(\"duplicate\", () => {});\nit(\"duplicate\", () => {});\n",
         )
         .expect("duplicate test source");
-        let ambiguous = resolve_target(
-            tempdir.path(),
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("updated workspace");
+        let index = workspace.index().expect("updated index");
+        let ambiguous = resolve_target_against_inventory(
+            &workspace,
             &target(
                 "typescript",
                 "src/search.test.tsx",
                 Selector::Test {
                     name: "duplicate".into(),
+                    qualifiers: Default::default(),
                 },
             ),
+            &index.artifact_units,
         );
         assert!(matches!(ambiguous, ArtifactResolution::Ambiguous(_)));
     }
 
     #[test]
+    fn rust_harness_qualifier_selects_a_shared_test_owner_exactly() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).unwrap();
+        fs::create_dir_all(tempdir.path().join("src")).unwrap();
+        fs::create_dir_all(tempdir.path().join("tests")).unwrap();
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        rust: { mode: test }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"harness-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[[test]]\nname = \"integration\"\npath = \"tests/integration.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "#[cfg(test)]\nmod shared;\n",
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("tests/integration.rs"),
+            "#[path = \"../src/shared.rs\"]\nmod shared;\n",
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("src/shared.rs"),
+            "#[test]\nfn same_test() {}\n",
+        )
+        .unwrap();
+
+        let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
+        let index = workspace.index().unwrap();
+        let unqualified = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "rust",
+                "src/shared.rs",
+                Selector::Test {
+                    name: "same_test".into(),
+                    qualifiers: Default::default(),
+                },
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(unqualified, ArtifactResolution::Ambiguous(_)));
+
+        let qualified = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "rust",
+                "src/shared.rs",
+                Selector::Test {
+                    name: "same_test".into(),
+                    qualifiers: mitase_spec_model::TestQualifiers {
+                        harness: Some("Cargo.toml::integration".into()),
+                        ..Default::default()
+                    },
+                },
+            ),
+            &index.artifact_units,
+        );
+        let resolved = qualified.resolved().expect("qualified test owner resolves");
+        assert!(
+            resolved
+                .identity
+                .ends_with("::harness::Cargo.toml::integration")
+        );
+    }
+
+    #[test]
     fn inventory_headings_are_exact_and_duplicate_titles_are_ambiguous() {
         let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
         fs::create_dir_all(tempdir.path().join("docs")).expect("docs dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        markdown: { roots: [docs/guide.md] }\n",
+            ),
+        )
+        .expect("config");
         fs::write(
             tempdir.path().join("docs/guide.md"),
             "# Shared\ntext\n## Shared\nmore\n",
         )
         .expect("markdown");
-        let profile = mitase_project_model::InventoryProfile {
-            id: "default".into(),
-            providers: BTreeMap::from([(
-                "markdown".into(),
-                serde_yaml::from_str("{ roots: [docs/guide.md] }").unwrap(),
-            )]),
-        };
-        let units = InventoryRegistry::discover(
-            &InventoryContext {
-                workspace_root: tempdir.path().into(),
-                profile: "default".into(),
-                settings: serde_yaml::Value::Null,
-                excludes: vec![],
-                overlays: BTreeMap::new(),
-            },
-            &profile,
-        )
-        .expect("inventory");
-        let headings = units
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let headings = index
+            .artifact_units
             .iter()
             .filter(|unit| unit.kind == ArtifactUnitKind::Heading)
             .collect::<Vec<_>>();
         assert_eq!(headings.len(), 2);
         assert_ne!(headings[0].identity, headings[1].identity);
         assert!(headings.iter().all(|unit| unit.identity.contains("Shared")));
+        let resolution = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "markdown",
+                "docs/guide.md",
+                Selector::Heading {
+                    value: "Shared".into(),
+                },
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(resolution, ArtifactResolution::Ambiguous(_)));
     }
 
     #[test]
@@ -3429,14 +3435,10 @@ mod tests {
             concat!(
                 "philosophies:\n",
                 "  PHIL-AUTHORING-001:\n",
-                "    principles:\n",
-                "      exact-meaning:\n",
-                "        statement: Meaning is authored once.\n",
+                "    statement: Meaning is authored once.\n",
                 "policies:\n",
                 "  POL-AUTHORING-001:\n",
-                "    rules:\n",
-                "      exact-link:\n",
-                "        statement: Exact relationships must resolve.\n",
+                "    statement: Exact relationships must resolve.\n",
                 "requirements:\n",
                 "  REQ-AUTHORING-001:\n",
                 "    statement: The sparse document normalizes into a graph.\n",
@@ -3542,7 +3544,8 @@ mod tests {
             .flat_map(|binding| &binding.targets)
             .find(|target| target.path == RepoPath::new("src/OrderSummary.cs").unwrap())
             .expect("feature marker target");
-        let resolution = resolve_target_in_workspace(&workspace, feature_target);
+        let resolution =
+            resolve_target_against_inventory(&workspace, feature_target, &index.artifact_units);
         assert!(
             resolution.resolved().is_some(),
             "target={feature_target:?}; source={:?}; resolution={}",
@@ -3590,7 +3593,7 @@ mod tests {
             .find(|target| target.path == RepoPath::new("src/OrderSummary.cs").unwrap())
             .expect("feature marker target");
         assert!(matches!(
-            resolve_target_in_workspace(&workspace, marker),
+            resolve_target_against_inventory(&workspace, marker, &index.artifact_units),
             ArtifactResolution::Ambiguous(_)
         ));
     }
@@ -3767,7 +3770,7 @@ mod tests {
                 "      providers: { python: { roots: [src] } }\n",
                 "validation:\n",
                 "  preset: standard\n",
-                "  readiness: { target: off, limits: { max_ownership_scope_units: 64 } }\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
                 "  changed: { require_owned_changes: false }\n",
             ),
         )
@@ -3780,11 +3783,55 @@ mod tests {
                 name: "Service::submit".into(),
             },
         );
-        let resolution = resolve_target_in_workspace(&workspace, &target);
+        let index = workspace.index().expect("index");
+        let resolution =
+            resolve_target_against_inventory(&workspace, &target, &index.artifact_units);
         let resolved = resolution.resolved().expect("resolved symbol");
         assert_eq!(resolved.identity, "python:src/service.py::Service::submit");
         assert!(resolved.excerpt.contains("return True"));
         assert_eq!(resolved.line_start, 2);
         assert_eq!(resolved.line_end, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inventory_resolution_rejects_symlink_targets_outside_the_workspace() {
+        let workspace_temp = tempdir().expect("tempdir");
+        let outside = tempdir().expect("outside directory");
+        fs::create_dir_all(workspace_temp.path().join("docs/mitase")).unwrap();
+        fs::create_dir_all(workspace_temp.path().join("src")).unwrap();
+        fs::write(
+            workspace_temp.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        rust: { roots: [src/outside.rs] }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(outside.path().join("outside.rs"), "pub fn api() {}\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("outside.rs"),
+            workspace_temp.path().join("src/outside.rs"),
+        )
+        .unwrap();
+
+        let workspace = SpecWorkspace::load(workspace_temp.path()).unwrap();
+        let index = workspace.index().unwrap();
+        let resolution = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "rust",
+                "src/outside.rs",
+                Selector::Symbol { name: "api".into() },
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(resolution, ArtifactResolution::Unsupported(_)));
+        assert!(
+            resolution
+                .message()
+                .is_some_and(|message| message.contains("escapes workspace through a symlink"))
+        );
     }
 }

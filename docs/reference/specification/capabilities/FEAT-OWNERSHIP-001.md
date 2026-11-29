@@ -9,10 +9,6 @@ description: "Resolve ownership scopes and target claims without path-only infer
 
 Resolve ownership scopes and target claims without path-only inference.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-OWNERSHIP-001#binding.facet-ownership
@@ -26,22 +22,26 @@ Resolve ownership scopes and target claims without path-only inference.
 
 ## Bindings
 
-- **id**: FEAT-OWNERSHIP-001#binding.facet-ownership
-  - **role**: implementation
-  - **facet**: ownership
-  - **responsibility**: (empty)
+- **facet**: ownership
+  - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::OwnershipRef
+      - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
+      - **lifecycle**: present
       - **path**: crates/mitase-workspace/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: OwnershipRef
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::OwnershipRef
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
+
+## Status
+
+- implemented

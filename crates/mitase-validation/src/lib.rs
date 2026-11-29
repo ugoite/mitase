@@ -1,14 +1,15 @@
 #![forbid(unsafe_code)]
 pub mod pr_context;
 mod quality;
-mod readiness;
 use anyhow::{Context, Result, bail};
 use mitase_diagnostics::{
-    Diagnostic, DiagnosticSubject, Evidence, RelationRef, ValidationPhase, ValidationResult,
+    Diagnostic, DiagnosticSubject, Evidence, RelationRef, Severity, ValidationPhase,
+    ValidationResult,
 };
 use mitase_inventory::ArtifactUnitKind;
 use mitase_project_model::{
-    EffectiveProjectConfig, ProjectConfig, ReadinessLevel, ValidationPreset,
+    EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
+    is_legacy_config_source,
 };
 use mitase_spec_model::{
     ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, LocalAnchorKind,
@@ -18,10 +19,6 @@ use mitase_workspace::{
     AnchorValue, ArtifactResolution, ResolutionFailure, ResolvedTarget, SpecIndex, SpecWorkspace,
     map_target_resolutions, resolve_target_against_inventory, selector_supports_adapter,
     selector_supports_editable,
-};
-pub use readiness::{
-    ReadinessAxis, ReadinessAxisId, ReadinessReport, ReadinessSubject,
-    evaluate as evaluate_readiness, required_axes,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -121,7 +118,6 @@ pub struct ProofAssessment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProofReport {
-    pub schema_version: &'static str,
     pub obligations: Vec<ProofReportEntry>,
     pub claims: Vec<VerificationAssessment>,
 }
@@ -133,8 +129,11 @@ pub struct ProofReportEntry {
     pub assessment: CriterionProofAssessment,
 }
 
-pub fn build_proof_report(workspace: &SpecWorkspace, index: &SpecIndex) -> ProofReport {
-    let assessment = ProofAssessment::evaluate(index);
+pub fn build_proof_report_from_assessment(
+    workspace: &SpecWorkspace,
+    index: &SpecIndex,
+    assessment: &ProofAssessment,
+) -> ProofReport {
     let obligations = assessment
         .obligations
         .values()
@@ -158,7 +157,6 @@ pub fn build_proof_report(workspace: &SpecWorkspace, index: &SpecIndex) -> Proof
         .flat_map(|claims| claims.values().cloned())
         .collect();
     ProofReport {
-        schema_version: "mitase/cli/v2",
         obligations,
         claims,
     }
@@ -184,7 +182,7 @@ impl ProofAssessment {
         let obligations = index
             .criterion_status
             .iter()
-            .filter(|(_, status)| **status == ItemStatus::Implemented)
+            .filter(|(criterion, _)| index.criterion_is_current(criterion))
             .map(|(criterion, _)| {
                 let mut implementations = index
                     .criteria_to_implementation_targets
@@ -305,24 +303,23 @@ impl ProofAssessment {
 pub enum OverridePolicy {
     FixedError,
     Suppressible,
+    Advisory,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct RuleMetadata {
     pub id: &'static str,
     pub title: &'static str,
-    pub default_error: bool,
+    pub strict_error: bool,
     pub override_policy: OverridePolicy,
-    pub presets: &'static [ValidationPreset],
 }
 macro_rules! metadata {
     ($id:literal) => {
         RuleMetadata {
             id: $id,
             title: $id,
-            default_error: true,
+            strict_error: false,
             override_policy: OverridePolicy::Suppressible,
-            presets: &[ValidationPreset::Standard, ValidationPreset::Strict],
         }
     };
 }
@@ -331,9 +328,8 @@ macro_rules! strict_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            default_error: true,
+            strict_error: true,
             override_policy: OverridePolicy::Suppressible,
-            presets: &[ValidationPreset::Strict],
         }
     };
 }
@@ -342,9 +338,8 @@ macro_rules! fixed_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            default_error: true,
+            strict_error: false,
             override_policy: OverridePolicy::FixedError,
-            presets: &[ValidationPreset::Standard, ValidationPreset::Strict],
         }
     };
 }
@@ -356,9 +351,8 @@ macro_rules! advisory_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            default_error: false,
-            override_policy: OverridePolicy::Suppressible,
-            presets: &[ValidationPreset::Standard, ValidationPreset::Strict],
+            strict_error: false,
+            override_policy: OverridePolicy::Advisory,
         }
     };
 }
@@ -367,9 +361,8 @@ macro_rules! graduated_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            default_error: false,
+            strict_error: true,
             override_policy: OverridePolicy::Suppressible,
-            presets: &[ValidationPreset::Standard, ValidationPreset::Strict],
         }
     };
 }
@@ -417,12 +410,17 @@ pub static RULES: &[RuleMetadata] = &[
     strict_metadata!("MITASE-CHANGE-003"),
     strict_metadata!("MITASE-CHANGE-004"),
     strict_metadata!("MITASE-CHANGE-005"),
-    fixed_metadata!("MITASE-READINESS-001"),
+    fixed_metadata!("MITASE-BASELINE-001"),
+    fixed_metadata!("MITASE-CONFIG-RULE-001"),
+    fixed_metadata!("MITASE-CONFIG-RULE-002"),
+    fixed_metadata!("MITASE-CLI-001"),
+    fixed_metadata!("MITASE-SCOPE-001"),
     fixed_metadata!("MITASE-VERIFICATION-001"),
     fixed_metadata!("MITASE-VERIFICATION-002"),
     graduated_metadata!("MITASE-PROOF-001"),
     graduated_metadata!("MITASE-PROOF-002"),
     graduated_metadata!("MITASE-PROOF-003"),
+    fixed_metadata!("MITASE-PROOF-004"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -434,9 +432,10 @@ pub static RULES: &[RuleMetadata] = &[
 /// intentionally kept beside the validator so no caller needs to infer
 /// semantics from a rule-id string.
 pub fn phase_for_rule(rule: &str) -> ValidationPhase {
-    if rule.starts_with("MITASE-READINESS-") {
-        ValidationPhase::Readiness
-    } else if rule.starts_with("MITASE-CHANGE-") || rule == "MITASE-OPERATION-001" {
+    if rule.starts_with("MITASE-CHANGE-")
+        || rule == "MITASE-BASELINE-001"
+        || rule == "MITASE-OPERATION-001"
+    {
         ValidationPhase::Scope
     } else if [
         "MITASE-BINDING-",
@@ -465,8 +464,10 @@ pub fn phase_for_rule(rule: &str) -> ValidationPhase {
     .any(|prefix| rule.starts_with(prefix))
     {
         ValidationPhase::Graph
-    } else {
+    } else if rule.starts_with("MITASE-CONFIG-") || rule.starts_with("MITASE-SCHEMA-") {
         ValidationPhase::Config
+    } else {
+        ValidationPhase::Graph
     }
 }
 
@@ -731,9 +732,9 @@ pub struct ValidationContext<'a> {
     pub index: &'a SpecIndex,
     pub changed_files: Option<&'a [ChangedFile]>,
     pub reported_changed_files: Option<&'a [ChangedFile]>,
-    pub preset: ValidationPreset,
     pub revision: Option<&'a str>,
     pub change_base_revision: Option<&'a str>,
+    pub baseline: Option<&'a BaselineResolution>,
 }
 
 pub trait ValidationRule {
@@ -742,19 +743,6 @@ pub trait ValidationRule {
 }
 
 pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
-    validate_inner(ctx, false)
-}
-
-/// Validate a canonical workspace and enforce its configured readiness target.
-pub fn validate_workspace(ctx: &ValidationContext<'_>) -> ValidationResult {
-    validate_inner(ctx, true)
-}
-
-pub fn validate_without_readiness(ctx: &ValidationContext<'_>) -> ValidationResult {
-    validate_inner(ctx, false)
-}
-
-fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> ValidationResult {
     let proof_assessment = ProofAssessment::evaluate(ctx.index);
     let mut diagnostics = Vec::new();
     let start = diagnostics.len();
@@ -778,39 +766,38 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
-    diagnostics.retain_mut(|diagnostic| {
-        if !is_fixed_error_rule(&diagnostic.rule_id)
-            && rule_metadata(&diagnostic.rule_id)
-                .is_some_and(|metadata| !metadata.presets.contains(&ctx.preset))
-        {
-            return false;
-        }
-        true
-    });
+    resolve_diagnostic_severities(ctx, &mut diagnostics);
+    for scope in &ctx.index.ownership_scope_limits {
+        let path = ctx
+            .index
+            .item_paths
+            .get(&scope.binding.item)
+            .and_then(|path| workspace_relative_display(path, &ctx.workspace.root))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workspace".into());
+        let mut diagnostic = Diagnostic::error(
+            "MITASE-SCOPE-001",
+            format!(
+                "ownership scope {} matched {} active units, above the configured limit {}",
+                scope.scope_id, scope.matched_units, scope.limit
+            ),
+            path,
+        );
+        diagnostic.set_subject_anchor(&scope.binding);
+        diagnostic.evidence.push(Evidence {
+            kind: "matched-units".into(),
+            value: scope.matched_units.to_string(),
+        });
+        diagnostic.evidence.push(Evidence {
+            kind: "configured-limit".into(),
+            value: scope.limit.to_string(),
+        });
+        diagnostics.push(diagnostic);
+    }
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
     });
-    let readiness = include_readiness
-        .then(|| readiness::evaluate_with_assessment(ctx.workspace, ctx.index, &proof_assessment));
-    if let Some(report) = &readiness {
-        if readiness_required(ctx.config.validation.readiness.target)
-            && !report.meets_configured(ctx.config)
-        {
-            diagnostics.push(mitase_diagnostics::Diagnostic::error(
-                "MITASE-READINESS-001",
-                "workspace does not meet the configured readiness target",
-                "mitase.yaml",
-            ));
-        }
-    }
-    ValidationResult {
-        diagnostics,
-        readiness: readiness.and_then(|report| serde_json::to_value(report).ok()),
-    }
-}
-
-fn readiness_required(level: ReadinessLevel) -> bool {
-    !matches!(level, ReadinessLevel::Off)
+    ValidationResult { diagnostics }
 }
 
 fn set_phase(diagnostics: &mut [Diagnostic], phase: ValidationPhase) {
@@ -838,15 +825,62 @@ fn validate_config(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
             None,
         );
     }
+    for (rule, severity) in &ctx.config.validation.rules {
+        let Some(metadata) = rule_metadata(rule) else {
+            push(
+                out,
+                "MITASE-CONFIG-RULE-001",
+                format!("validation.rules references unknown diagnostic {rule}"),
+                "mitase.yaml",
+                None,
+            );
+            continue;
+        };
+        let forbidden = match metadata.override_policy {
+            OverridePolicy::FixedError => *severity != ValidationSeverity::Error,
+            OverridePolicy::Advisory => *severity == ValidationSeverity::Error,
+            OverridePolicy::Suppressible => false,
+        };
+        if forbidden {
+            push(
+                out,
+                "MITASE-CONFIG-RULE-002",
+                format!("validation.rules cannot set {rule} to {severity:?}"),
+                "mitase.yaml",
+                None,
+            );
+        }
+    }
+}
+
+fn resolve_diagnostic_severities(ctx: &ValidationContext<'_>, diagnostics: &mut [Diagnostic]) {
+    for diagnostic in diagnostics {
+        if let Some(metadata) = rule_metadata(&diagnostic.rule_id) {
+            if metadata.strict_error {
+                diagnostic.severity = match ctx.config.validation.preset {
+                    ValidationPreset::Standard => Severity::Warning,
+                    ValidationPreset::Strict => Severity::Error,
+                };
+            }
+        }
+        if let Some(severity) = ctx
+            .config
+            .validation
+            .rules
+            .get(&diagnostic.rule_id)
+            .copied()
+        {
+            diagnostic.severity = match severity {
+                ValidationSeverity::Error => Severity::Error,
+                ValidationSeverity::Warning => Severity::Warning,
+                ValidationSeverity::Info => Severity::Info,
+            };
+        }
+    }
 }
 
 fn rule_metadata(rule_id: &str) -> Option<&'static RuleMetadata> {
     RULES.iter().find(|metadata| metadata.id == rule_id)
-}
-
-fn is_fixed_error_rule(rule_id: &str) -> bool {
-    rule_metadata(rule_id)
-        .is_some_and(|metadata| matches!(metadata.override_policy, OverridePolicy::FixedError))
 }
 
 fn requires_change_ownership(
@@ -866,10 +900,47 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
     let Some(files) = ctx.changed_files else {
         return;
     };
-    let baseline = ctx
-        .change_base_revision
-        .or(ctx.revision)
-        .and_then(|revision| load_workspace_at_revision(&ctx.workspace.root, revision));
+    let fallback_baseline = if ctx.baseline.is_none() {
+        ctx.change_base_revision
+            .or(ctx.revision)
+            .map(|revision| load_workspace_at_revision(&ctx.workspace.root, revision))
+    } else {
+        None
+    };
+    let baseline_resolution = ctx.baseline.or_else(|| {
+        fallback_baseline
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+    });
+    if let Some(Err(error)) = &fallback_baseline {
+        push(
+            out,
+            "MITASE-BASELINE-001",
+            format!("could not read selected change baseline: {error:#}"),
+            "mitase.yaml",
+            None,
+        );
+    }
+    let baseline = match baseline_resolution {
+        Some(BaselineResolution::Available(baseline)) => Some(baseline.as_ref()),
+        Some(BaselineResolution::Legacy) => {
+            let revision = ctx
+                .change_base_revision
+                .or(ctx.revision)
+                .unwrap_or("selected base");
+            push(
+                out,
+                "MITASE-BASELINE-001",
+                format!(
+                    "change baseline {revision} uses an unsupported pre-v1 Mitase configuration"
+                ),
+                "mitase.yaml",
+                None,
+            );
+            None
+        }
+        None => None,
+    };
     let changed_spec_documents = files
         .iter()
         .flat_map(|file| file.old_path.iter().chain(file.new_path.iter()))
@@ -1000,6 +1071,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                     },
                     digest: "deleted".into(),
                     structural_digest: "deleted".into(),
+                    native_test: None,
                 },
                 // A deleted file may not be present in a reconstructed
                 // baseline inventory when another provider fails. It still
@@ -1128,7 +1200,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
             }
         }
     }
-    validate_changed_spec_impact(ctx, &changed_spec_documents, files, out);
+    validate_changed_spec_impact(ctx, &changed_spec_documents, files, baseline, out);
 }
 
 fn semantic_change_adapter(adapter: &str) -> bool {
@@ -1142,15 +1214,12 @@ fn validate_changed_spec_impact(
     ctx: &ValidationContext<'_>,
     changed_spec_documents: &BTreeSet<RepoPath>,
     changed_files: &[ChangedFile],
+    baseline: Option<&BaselineWorkspace>,
     out: &mut Vec<Diagnostic>,
 ) {
     if changed_spec_documents.is_empty() {
         return;
     }
-    let baseline = ctx
-        .change_base_revision
-        .or(ctx.revision)
-        .and_then(|revision| load_workspace_at_revision(&ctx.workspace.root, revision));
 
     for anchor in changed_anchors_for_documents(
         changed_spec_documents,
@@ -1372,28 +1441,27 @@ fn binding_targets_changed_across_indexes(
         })
 }
 
-struct BaselineWorkspace {
+pub enum BaselineResolution {
+    Available(Box<BaselineWorkspace>),
+    Legacy,
+}
+
+pub struct BaselineWorkspace {
     _tempdir: TempDir,
-    workspace: SpecWorkspace,
-    index: SpecIndex,
+    pub workspace: SpecWorkspace,
+    pub index: SpecIndex,
 }
 
-fn load_workspace_at_revision(root: &Path, revision: &str) -> Option<BaselineWorkspace> {
-    match try_load_workspace_at_revision(root, revision) {
-        Ok(workspace) => Some(workspace),
-        Err(error) => {
-            if std::env::var_os("MITASE_DEBUG_BASELINE").is_some() {
-                eprintln!("could not load validation baseline {revision}: {error:#}");
-            }
-            None
-        }
-    }
-}
-
-fn try_load_workspace_at_revision(root: &Path, revision: &str) -> Result<BaselineWorkspace> {
+/// Load one exact repository snapshot for change or PR comparison.
+/// Recognized pre-v1 config schemas are reported as a distinct, unavailable
+/// semantic baseline; all other read/parse failures remain operational errors.
+pub fn load_workspace_at_revision(root: &Path, revision: &str) -> Result<BaselineResolution> {
     let mitase_config = git_show(root, revision, Path::new("mitase.yaml"))
         .map_err(anyhow::Error::msg)
         .context("read baseline mitase.yaml")?;
+    if is_legacy_config_source(&mitase_config) {
+        return Ok(BaselineResolution::Legacy);
+    }
     let tempdir = tempfile::Builder::new()
         .prefix("mitase-baseline-")
         .tempdir()
@@ -1416,51 +1484,22 @@ fn try_load_workspace_at_revision(root: &Path, revision: &str) -> Result<Baselin
         }
         fs::write(destination, contents).context("write baseline file")?;
     }
-    // Resolve the historical snapshot as current strict config input so its
-    // omitted convention-backed fields receive the same defaults as a normal
-    // workspace load. The snapshot files are present first, allowing provider
-    // discovery to use the baseline revision itself.
-    let config = parse_baseline_config(&mitase_config, workspace_dir)?;
-    let normalized_config = serde_yaml::to_string(&config).context("serialize baseline config")?;
+    // Resolve the exact v0.3 config against files from this tree so provider
+    // defaults use the baseline revision itself. No old fields are scrubbed.
+    let config = EffectiveProjectConfig::from_source(workspace_dir, &mitase_config)
+        .map_err(anyhow::Error::msg)
+        .context("parse baseline v0.3 config")?;
+    let normalized_config =
+        serde_yaml::to_string(&config.config).context("serialize effective baseline config")?;
     fs::write(workspace_dir.join("mitase.yaml"), normalized_config)
         .context("write normalized baseline config")?;
     let workspace = SpecWorkspace::load(workspace_dir).context("load baseline workspace")?;
     let index = workspace.index().context("index baseline workspace")?;
-    Ok(BaselineWorkspace {
+    Ok(BaselineResolution::Available(Box::new(BaselineWorkspace {
         _tempdir: tempdir,
         workspace,
         index,
-    })
-}
-
-fn parse_baseline_config(source: &str, root: &Path) -> Result<ProjectConfig> {
-    let mut value: serde_yaml::Value =
-        serde_yaml::from_str(source).context("parse baseline mitase.yaml as YAML")?;
-    let Some(config_mapping) = value.as_mapping_mut() else {
-        bail!("baseline mitase.yaml must be a mapping");
-    };
-    config_mapping.remove(serde_yaml::Value::String("work".into()));
-    if let Some(serde_yaml::Value::Mapping(validation)) =
-        config_mapping.get_mut(serde_yaml::Value::String("validation".into()))
-    {
-        if let Some(serde_yaml::Value::Mapping(readiness)) =
-            validation.get_mut(serde_yaml::Value::String("readiness".into()))
-            && let Some(serde_yaml::Value::Mapping(limits)) =
-                readiness.get_mut(serde_yaml::Value::String("limits".into()))
-        {
-            limits.remove(serde_yaml::Value::String("max_targets_per_binding".into()));
-            limits.remove(serde_yaml::Value::String("max_slices_per_origin".into()));
-        }
-        if let Some(serde_yaml::Value::Mapping(changed)) =
-            validation.get_mut(serde_yaml::Value::String("changed".into()))
-        {
-            changed.remove(serde_yaml::Value::String("require_plan".into()));
-        }
-    }
-    let source = serde_yaml::to_string(&value).context("serialize baseline config input")?;
-    EffectiveProjectConfig::from_source(root, &source)
-        .map(|effective| effective.config)
-        .map_err(anyhow::Error::msg)
+    })))
 }
 
 fn git_show(root: &Path, revision: &str, relative: &Path) -> Result<String, String> {
@@ -1934,9 +1973,7 @@ fn validate_document_shapes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnosti
                                 continue;
                             }
                             for (criterion, _) in acceptance {
-                                if ctx.index.criterion_status.get(&criterion)
-                                    != Some(&ItemStatus::Implemented)
-                                {
+                                if !ctx.index.criterion_is_current(&criterion) {
                                     push(
                                         out,
                                         "MITASE-FEATURE-002",
@@ -2009,17 +2046,14 @@ fn push(
 }
 
 fn push_proof_diagnostic(
-    ctx: &ValidationContext<'_>,
+    _ctx: &ValidationContext<'_>,
     out: &mut Vec<Diagnostic>,
     rule: &str,
     message: impl Into<String>,
     path: impl Into<String>,
     criterion: SpecAnchor,
 ) {
-    let mut diagnostic = match ctx.preset {
-        ValidationPreset::Standard => Diagnostic::warning(rule, message, path),
-        ValidationPreset::Strict => Diagnostic::error(rule, message, path),
-    };
+    let mut diagnostic = Diagnostic::warning(rule, message, path);
     diagnostic.help =
         Some("add one exact implementation relation and one eligible native test owner".into());
     diagnostic.set_subject_anchor(&criterion);
@@ -2169,6 +2203,81 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 }
             }
             AnchorValue::Criterion(criterion) => {
+                if criterion.proofs.len() > 1 {
+                    let mut scopes = BTreeSet::new();
+                    let mut observations = BTreeSet::new();
+                    let implementations = ctx
+                        .index
+                        .all_criteria_to_implementation_targets
+                        .get(anchor)
+                        .cloned()
+                        .unwrap_or_default();
+                    for proof in &criterion.proofs {
+                        if let Some(scope) = &proof.scope {
+                            let is_criterion_boundary = implementations.contains(scope);
+                            let is_contract_boundary =
+                                ctx.index.contracts.values().any(|contract| {
+                                    contract.guarantees.contains(anchor)
+                                        && (contract.source == *scope
+                                            || contract
+                                                .participants
+                                                .iter()
+                                                .any(|participant| participant.target == *scope))
+                                });
+                            if !is_criterion_boundary && !is_contract_boundary {
+                                push(
+                                    out,
+                                    "MITASE-PROOF-004",
+                                    format!(
+                                        "explicit proof {} scope {} is outside the criterion's implementation and contract boundaries",
+                                        proof.id, scope
+                                    ),
+                                    &path,
+                                    Some(anchor.clone()),
+                                );
+                            }
+                            if !scopes.insert(scope.clone()) {
+                                push(
+                                    out,
+                                    "MITASE-PROOF-004",
+                                    format!(
+                                        "explicit proof scope {scope} is repeated within criterion {anchor}"
+                                    ),
+                                    &path,
+                                    Some(anchor.clone()),
+                                );
+                            }
+                        } else if let Some(observation) = &proof.observation {
+                            let normalized = observation
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                                .to_lowercase();
+                            if !observations.insert(normalized) {
+                                push(
+                                    out,
+                                    "MITASE-PROOF-004",
+                                    format!(
+                                        "explicit proof observation is repeated within criterion {anchor}"
+                                    ),
+                                    &path,
+                                    Some(anchor.clone()),
+                                );
+                            }
+                        } else {
+                            push(
+                                out,
+                                "MITASE-PROOF-004",
+                                format!(
+                                    "explicit proof {} has no independent scope or observation",
+                                    proof.id
+                                ),
+                                &path,
+                                Some(anchor.clone()),
+                            );
+                        }
+                    }
+                }
                 // An empty governing relation is the explicit seed form used
                 // by the v2 short authoring contract. When rules are present,
                 // every authored relation is still checked below.
@@ -2799,7 +2908,7 @@ fn validate_targets(
                         );
                     }
                 }
-                Selector::Test { name } if name.trim().is_empty() => {
+                Selector::Test { name, .. } if name.trim().is_empty() => {
                     push(
                         out,
                         "MITASE-TARGET-001",
@@ -3097,15 +3206,15 @@ mod tests {
     }
 
     fn validate_loaded_workspace(workspace: &SpecWorkspace, index: &SpecIndex) -> ValidationResult {
-        validate_without_readiness(&ValidationContext {
+        validate(&ValidationContext {
             config: &workspace.config,
             workspace,
             index,
             changed_files: None,
             reported_changed_files: None,
-            preset: workspace.config.validation.preset,
             revision: None,
             change_base_revision: None,
+            baseline: None,
         })
     }
 
@@ -3167,16 +3276,19 @@ mod tests {
             .limits
             .max_nonblank_lines = 1;
 
+        let mut observed_ids = Vec::new();
         for preset in [ValidationPreset::Standard, ValidationPreset::Strict] {
+            let mut config = workspace.config.clone();
+            config.validation.preset = preset;
             let result = validate(&ValidationContext {
-                config: &workspace.config,
+                config: &config,
                 workspace: &workspace,
                 index: &index,
                 changed_files: None,
                 reported_changed_files: None,
-                preset,
                 revision: None,
                 change_base_revision: None,
+                baseline: None,
             });
             let diagnostics = result
                 .diagnostics
@@ -3189,6 +3301,12 @@ mod tests {
                     .map(|diagnostic| diagnostic.rule_id.as_str())
                     .collect::<Vec<_>>(),
                 ["MITASE-AUTHORING-005"]
+            );
+            observed_ids.push(
+                diagnostics
+                    .iter()
+                    .map(|diagnostic| diagnostic.rule_id.clone())
+                    .collect::<Vec<_>>(),
             );
             for diagnostic in diagnostics {
                 assert_eq!(diagnostic.phase, ValidationPhase::Graph);
@@ -3203,6 +3321,7 @@ mod tests {
                 assert!(diagnostic.help.as_deref().unwrap().contains("mitase.yaml"));
             }
         }
+        assert_eq!(observed_ids[0], observed_ids[1]);
 
         workspace
             .config
@@ -3278,7 +3397,7 @@ mod tests {
 ",
                 "  preset: standard
 ",
-                "  readiness: { target: off, limits: { max_ownership_scope_units: 64 } }
+                "  limits: { max_ownership_scope_units: 64 }
 ",
                 "  changed: { require_owned_changes: false }
 ",
@@ -3394,7 +3513,7 @@ fn proof() { assert!(true); }
     #[test]
     fn explicit_proofs_are_independent_and_one_test_can_own_both() {
         let (_tempdir, _workspace, index, result) = split_verification_fixture(
-            "          local:\n            verifies: tests/proof.rs#test=proof\n          released:\n            verifies: tests/proof.rs#test=proof\n",
+            "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released:\n            observation: The shipped command reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n",
             "#[test]\nfn proof() { assert!(true); }\n",
         );
         let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
@@ -3412,7 +3531,7 @@ fn proof() { assert!(true); }
     #[test]
     fn explicit_proof_without_owner_is_not_hidden_by_another_proof_owner() {
         let (_tempdir, _workspace, index, result) = split_verification_fixture(
-            "          local:\n            verifies: tests/proof.rs#test=proof\n          released-cli: {}\n",
+            "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released-cli:\n            observation: The shipped command reopens the stored value.\n",
             "#[test]\nfn proof() { assert!(true); }\n",
         );
         let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
@@ -3601,9 +3720,7 @@ fn proof() { assert!(true); }
                 "        rust: { roots: [docs] }\n",
                 "validation:\n",
                 "  preset: standard\n",
-                "  readiness:\n",
-                "    target: off\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: false\n",
             ),
@@ -3648,9 +3765,7 @@ fn proof() { assert!(true); }
                 "      providers: { html: {} }\n",
                 "validation:\n",
                 "  preset: standard\n",
-                "  readiness:\n",
-                "    target: off\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: false\n",
             ),
@@ -3701,9 +3816,7 @@ fn proof() { assert!(true); }
             current_dir.path().join("spec/specification.yaml"),
             r#"requirements:
   REQ-AUTH-001:
-    criteria:
-      replacement:
-        statement: Keep the replacement behavior while removing the old criterion.
+    statement: Keep the replacement behavior while removing the old criterion.
 "#,
         )
         .unwrap();
@@ -3720,13 +3833,7 @@ fn proof() { assert!(true); }
             Some(&baseline_index),
             LocalAnchorKind::Criterion,
         );
-        assert!(
-            anchors.contains(
-                &"REQ-AUTH-001#criterion.invalid-credentials"
-                    .parse()
-                    .unwrap()
-            )
-        );
+        assert!(anchors.contains(&"REQ-AUTH-001#criterion.default".parse().unwrap()));
     }
 
     #[test]
@@ -3784,9 +3891,7 @@ fn proof() { assert!(true); }
                 .iter()
                 .any(|diagnostic| { diagnostic.rule_id == "MITASE-VERIFICATION-002" })
         );
-        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.invalid-credentials"
-            .parse()
-            .expect("criterion");
+        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.default".parse().expect("criterion");
         let assessment = ProofAssessment::evaluate(&index);
         let obligation = assessment
             .obligation(&criterion)
@@ -3795,7 +3900,7 @@ fn proof() { assert!(true); }
     }
 
     #[test]
-    fn duplicate_exact_owner_is_a_repository_wide_readiness_blocker() {
+    fn duplicate_exact_owner_does_not_create_a_second_canonical_feature() {
         let (tempdir, _, _) = load_fixture_workspace();
         let path = tempdir.path().join("spec/specification.yaml");
         let source = fs::read_to_string(&path).unwrap().replace(
@@ -3805,10 +3910,19 @@ fn proof() { assert!(true); }
         fs::write(path, source).unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
         let index = workspace.index().unwrap();
-        let report = evaluate_readiness(&workspace, &index);
-        assert!(report.ownership.blockers.iter().any(|blocker| {
-            blocker.contains("typescript:web/login.ts") && blocker.contains("has 2 owners")
-        }));
+        let owners = index
+            .artifact_owners
+            .get("typescript:web/login.ts::submitLogin")
+            .expect("implementation artifact has owner refs");
+        assert_eq!(
+            owners
+                .iter()
+                .map(|owner| owner.binding.item.clone())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            1,
+            "multiple target refs in one feature do not invent multiple canonical owners"
+        );
     }
 
     #[test]
@@ -3821,22 +3935,14 @@ fn proof() { assert!(true); }
         );
         fs::write(path, source).unwrap();
         let mut workspace = SpecWorkspace::load(tempdir.path()).unwrap();
-        workspace
-            .config
-            .validation
-            .readiness
-            .limits
-            .max_ownership_scope_units = 0;
+        workspace.config.validation.limits.max_ownership_scope_units = 1;
         let index = workspace.index().unwrap();
-        let report = evaluate_readiness(&workspace, &index);
-        assert!(
-            report.ownership.blockers.iter().any(|blocker| {
-                blocker.contains("ownership-scope:FEAT-AUTH-001#binding.implementation/scope-1")
-                    && blocker.contains("max_ownership_scope_units")
-            }),
-            "{:?}",
-            report.ownership.blockers
-        );
+        assert_eq!(index.ownership_scope_limits.len(), 1);
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-SCOPE-001"
+                && diagnostic.message.contains("above the configured limit 1")
+        }));
     }
 
     #[test]
@@ -3847,15 +3953,13 @@ fn proof() { assert!(true); }
         let (feature_source, _) = source
             .split_once("    contracts:\n")
             .expect("fixture contract section");
-        let feature_source = feature_source.replace(
-            "        contract: spec:FEAT-AUTH-001#contract.login-http\n",
-            "",
-        );
+        let feature_source =
+            feature_source.replace("    contract: spec:FEAT-AUTH-001#contract.login-http\n", "");
         fs::write(&feature_path, feature_source).expect("remove explicit fixture contract");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let index = workspace.index().expect("index");
-        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.invalid-credentials"
+        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.default"
             .parse()
             .expect("criterion anchor");
         let implementations = index
@@ -3895,7 +3999,7 @@ fn proof() { assert!(true); }
     }
 
     #[test]
-    fn language_public_visibility_does_not_create_a_readiness_obligation() {
+    fn language_public_visibility_does_not_create_a_specification_obligation() {
         let tempdir = tempdir().unwrap();
         copy_dir(&fixture_root(), tempdir.path());
         let source_path = tempdir.path().join("api/login.rs");
@@ -3908,15 +4012,11 @@ fn proof() { assert!(true); }
             unit.identity.ends_with("::ungoverned")
                 && unit.exposure == mitase_inventory::ArtifactExposure::Public
         }));
-        let report = evaluate_readiness(&workspace, &index);
         assert!(
-            !report
-                .seedability
-                .subjects
-                .iter()
-                .any(|subject| subject.id.contains("ungoverned")),
-            "language visibility must not invent a readiness subject: {:?}",
-            report.seedability.subjects
+            !index
+                .anchors
+                .keys()
+                .any(|anchor| anchor.item.to_string() == "ungoverned")
         );
     }
 
@@ -3946,9 +4046,9 @@ fn proof() { assert!(true); }
             index: &index,
             changed_files: Some(&changed_files),
             reported_changed_files: None,
-            preset: workspace.config.validation.preset,
             revision: None,
             change_base_revision: Some(&baseline),
+            baseline: None,
         });
         assert!(
             result
@@ -3980,9 +4080,7 @@ fn proof() { assert!(true); }
                 "        rust: {}\n",
                 "validation:\n",
                 "  preset: standard\n",
-                "  readiness:\n",
-                "    target: off\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
                 "  changed:\n",
                 "    require_owned_changes: true\n",
             ),
@@ -4016,9 +4114,9 @@ fn proof() { assert!(true); }
             index: &index,
             changed_files: Some(&changed_files),
             reported_changed_files: None,
-            preset: workspace.config.validation.preset,
             revision: None,
             change_base_revision: Some(&baseline),
+            baseline: None,
         });
         assert!(
             !result.diagnostics.iter().any(|diagnostic| {
@@ -4061,9 +4159,9 @@ fn proof() { assert!(true); }
             index: &index,
             changed_files: Some(&changed_files),
             reported_changed_files: None,
-            preset: workspace.config.validation.preset,
             revision: None,
             change_base_revision: Some(&baseline),
+            baseline: None,
         });
         assert!(
             !result.diagnostics.iter().any(|diagnostic| {
@@ -4087,9 +4185,9 @@ fn proof() { assert!(true); }
             index: &index,
             changed_files: None,
             reported_changed_files: None,
-            preset: workspace.config.validation.preset,
             revision: None,
             change_base_revision: None,
+            baseline: None,
         });
         assert!(
             result
@@ -4259,9 +4357,7 @@ fn proof() { assert!(true); }
                 "        markdown: { roots: [docs] }\n",
                 "validation:\n",
                 "  preset: standard\n",
-                "  readiness:\n",
-                "    target: off\n",
-                "    limits: { max_ownership_scope_units: 64 }\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
                 "  changed: { require_owned_changes: false }\n",
             ),
         )
@@ -4280,12 +4376,12 @@ fn proof() { assert!(true); }
         write_quality_workspace_base(tempdir.path(), "pub fn implementation() {}\n");
         fs::write(
             tempdir.path().join("spec/philosophy.yaml"),
-            "philosophies:\n  PHIL-QUALITY-001:\n    description: Each layer carries its own meaning.\n    principles:\n      distinct-meaning:\n        statement: Each layer preserves meaning its neighbors do not express.\n        applies_to: [product]\n",
+            "philosophies:\n  PHIL-QUALITY-001:\n    statement: Each layer preserves meaning its neighbors do not express.\n    applies_to: [product]\n",
         )
         .expect("philosophy fixture");
         fs::write(
             tempdir.path().join("spec/policy.yaml"),
-            "policies:\n  POL-QUALITY-001:\n    description: Dashboard failures expose one generic response to every caller in every region.\n    rules:\n      generic-response:\n        statement: Dashboard failures expose one generic response to every caller in every region.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n      japanese-response:\n        statement: ダッシュボードの失敗はすべての呼び出し元に対して汎用的な応答を返すものとする\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n      short-rule:\n        statement: Must be secure.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n  POL-QUALITY-002:\n    description: Contributors rotate credentials on a documented schedule.\n    rules:\n      rotation:\n        statement: Credentials must rotate before the documented expiry window closes.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n  POL-QUALITY-003:\n    rules:\n      undescribed:\n        statement: Every release records its provenance in the release manifest for audit purposes.\n        governed_by: [PHIL-QUALITY-001#principle.distinct-meaning]\n        applies_to: [implementation]\n",
+            "policies:\n  POL-QUALITY-001:\n    description: Dashboard failures expose one generic response to every caller in every region.\n    rules:\n      generic-response:\n        statement: Dashboard failures expose one generic response to every caller in every region.\n        governed_by: [PHIL-QUALITY-001#principle.default]\n        applies_to: [implementation]\n      japanese-response:\n        statement: ダッシュボードの失敗はすべての呼び出し元に対して汎用的な応答を返すものとする\n        governed_by: [PHIL-QUALITY-001#principle.default]\n        applies_to: [implementation]\n      short-rule:\n        statement: Must be secure.\n        governed_by: [PHIL-QUALITY-001#principle.default]\n        applies_to: [implementation]\n  POL-QUALITY-002:\n    description: Contributors rotate credentials on a documented schedule.\n    statement: Credentials must rotate before the documented expiry window closes.\n    governed_by: [PHIL-QUALITY-001#principle.default]\n    applies_to: [implementation]\n  POL-QUALITY-003:\n    statement: Every release records its provenance in the release manifest for audit purposes.\n    governed_by: [PHIL-QUALITY-001#principle.default]\n    applies_to: [implementation]\n",
         )
         .expect("policy fixture");
         fs::write(
@@ -4329,7 +4425,7 @@ fn proof() { assert!(true); }
         );
         fs::write(
             tempdir.path().join("spec/philosophy.yaml"),
-            "philosophies:\n  PHIL-Q-001:\n    principles:\n      graph-meaning:\n        statement: Implementation groups reveal requirement cohesion.\n",
+            "philosophies:\n  PHIL-Q-001:\n    statement: Implementation groups reveal requirement cohesion.\n",
         )
         .expect("philosophy fixture");
         fs::write(
@@ -4340,10 +4436,10 @@ fn proof() { assert!(true); }
                 "    rules:\n",
                 "      common:\n",
                 "        statement: Shared widget decisions must pass through the documented widget review before release.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
+                "        governed_by: [PHIL-Q-001#principle.default]\n",
                 "      other:\n",
                 "        statement: Widget telemetry must use the documented channel with sampling enabled.\n",
-                "        governed_by: [PHIL-Q-001#principle.graph-meaning]\n",
+                "        governed_by: [PHIL-Q-001#principle.default]\n",
             ),
         )
         .expect("policy fixture");
@@ -4376,13 +4472,23 @@ fn proof() { assert!(true); }
             if status == "planned" {
                 requirements.push_str("    status: planned\n");
             }
-            requirements.push_str("    criteria:\n");
-            for (criterion, statement, relation) in rows {
-                requirements.push_str(&format!(
-                    "      {criterion}:\n        statement: {statement}\n"
-                ));
+            if rows.len() == 1 {
+                let (_, statement, relation) = rows.into_iter().next().expect("one row");
+                requirements.push_str(&format!("    statement: {statement}\n"));
                 if let Some(relation) = relation {
-                    requirements.push_str(&format!("        {relation}\n"));
+                    for field in relation.lines() {
+                        requirements.push_str(&format!("    {}\n", field.trim()));
+                    }
+                }
+            } else {
+                requirements.push_str("    criteria:\n");
+                for (criterion, statement, relation) in rows {
+                    requirements.push_str(&format!(
+                        "      {criterion}:\n        statement: {statement}\n"
+                    ));
+                    if let Some(relation) = relation {
+                        requirements.push_str(&format!("        {relation}\n"));
+                    }
                 }
             }
         };
@@ -4460,65 +4566,45 @@ fn proof() { assert!(true); }
             concat!(
                 "requirements:\n",
                 "  REQ-Q-010:\n",
-                "    criteria:\n",
-                "      dup-a:\n",
-                "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
+                "    governed_by: [POL-Q-001#rule.common]\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q-011:\n",
-                "    criteria:\n",
-                "      dup-b:\n",
-                "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
+                "    governed_by: [POL-Q-001#rule.common]\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q-012:\n",
-                "    criteria:\n",
-                "      text-twin:\n",
-                "        statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
-                "        governed_by: [POL-Q-001#rule.other]\n",
-                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
+                "    governed_by: [POL-Q-001#rule.other]\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q-013:\n",
-                "    criteria:\n",
-                "      twin-a:\n",
-                "        statement: Widget exports must include the originating form label for every retained entry.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    statement: Widget exports must include the originating form label for every retained entry.\n",
+                "    governed_by: [POL-Q-001#rule.common]\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q-014:\n",
-                "    criteria:\n",
-                "      twin-b:\n",
-                "        statement: Widget exports must include a distinct color for every retained entry.\n",
-                "        governed_by: [POL-Q-001#rule.common]\n",
-                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    statement: Widget exports must include a distinct color for every retained entry.\n",
+                "    governed_by: [POL-Q-001#rule.common]\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q2-001:\n",
-                "    criteria:\n",
-                "      solo-c:\n",
-                "        statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
-                "        governed_by: [POL-Q2-001#rule.solo]\n",
-                "        implements: spec:FEAT-Q2#target.solo\n",
+                "    statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
+                "    governed_by: [POL-Q2-001#rule.solo]\n",
+                "    implements: spec:FEAT-Q2#target.solo\n",
                 "  REQ-Q2-002:\n",
-                "    criteria:\n",
-                "      guarded-c:\n",
-                "        statement: A secure vault boundary must protect the repository token at all times.\n",
-                "        governed_by: [POL-Q2-001#rule.guarded]\n",
-                "        implements: spec:FEAT-Q2#target.guarded\n",
+                "    statement: A secure vault boundary must protect the repository token at all times.\n",
+                "    governed_by: [POL-Q2-001#rule.guarded]\n",
+                "    implements: spec:FEAT-Q2#target.guarded\n",
                 "  REQ-Q2-003:\n",
-                "    criteria:\n",
-                "      coin-c:\n",
-                "        statement: A secure and careful handling process must protect all user data everywhere.\n",
-                "        governed_by: [POL-Q2-001#rule.coincidental]\n",
-                "        implements: spec:FEAT-Q2#target.coin\n",
+                "    statement: A secure and careful handling process must protect all user data everywhere.\n",
+                "    governed_by: [POL-Q2-001#rule.coincidental]\n",
+                "    implements: spec:FEAT-Q2#target.coin\n",
                 "  REQ-Q2-004:\n",
-                "    criteria:\n",
-                "      multi-a:\n",
-                "        statement: Widget labels must support the glossary in every published release.\n",
-                "        governed_by: [POL-Q2-001#rule.multi]\n",
-                "        implements: spec:FEAT-Q2#target.multi\n",
+                "    statement: Widget labels must support the glossary in every published release.\n",
+                "    governed_by: [POL-Q2-001#rule.multi]\n",
+                "    implements: spec:FEAT-Q2#target.multi\n",
                 "  REQ-Q2-005:\n",
-                "    criteria:\n",
-                "      multi-b:\n",
-                "        statement: Widget labels must match the glossary for all shipped releases.\n",
-                "        governed_by: [POL-Q2-001#rule.multi]\n",
-                "        implements: spec:FEAT-Q2#target.multi\n",
+                "    statement: Widget labels must match the glossary for all shipped releases.\n",
+                "    governed_by: [POL-Q2-001#rule.multi]\n",
+                "    implements: spec:FEAT-Q2#target.multi\n",
             ),
         )
         .expect("duplicate requirements fixture");
@@ -4562,9 +4648,9 @@ fn proof() { assert!(true); }
                 index: &index,
                 changed_files: None,
                 reported_changed_files: None,
-                preset,
                 revision: None,
                 change_base_revision: None,
+                baseline: None,
             });
             let fragmented: Vec<&Diagnostic> = quality_diagnostics(&result)
                 .into_iter()
@@ -4646,14 +4732,14 @@ fn proof() { assert!(true); }
                 .subject
                 .as_ref()
                 .map(|subject| subject.value.as_str()),
-            Some("REQ-Q-010#criterion.dup-a")
+            Some("REQ-Q-010#criterion.default")
         );
         assert_eq!(
             finding
                 .reference
                 .as_ref()
                 .map(|reference| reference.value.as_str()),
-            Some("REQ-Q-011#criterion.dup-b")
+            Some("REQ-Q-011#criterion.default")
         );
         assert_eq!(finding.phase, ValidationPhase::Graph);
         assert_eq!(finding.severity, mitase_diagnostics::Severity::Warning);
@@ -4698,9 +4784,9 @@ fn proof() { assert!(true); }
                 index: &index,
                 changed_files: None,
                 reported_changed_files: None,
-                preset,
                 revision: None,
                 change_base_revision: None,
+                baseline: None,
             });
             let one_off: Vec<&Diagnostic> = quality_diagnostics(&result)
                 .into_iter()
@@ -4725,7 +4811,7 @@ fn proof() { assert!(true); }
                     .reference
                     .as_ref()
                     .map(|reference| reference.value.as_str()),
-                Some("REQ-Q2-001#criterion.solo-c")
+                Some("REQ-Q2-001#criterion.default")
             );
             assert_eq!(
                 finding
@@ -4830,9 +4916,9 @@ fn proof() { assert!(true); }
                 index: &index,
                 changed_files: None,
                 reported_changed_files: None,
-                preset,
                 revision: None,
                 change_base_revision: None,
+                baseline: None,
             });
             let diagnostics = quality_diagnostics(&result);
             let codes = diagnostics

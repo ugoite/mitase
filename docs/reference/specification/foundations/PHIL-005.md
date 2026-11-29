@@ -11,45 +11,45 @@ Mitase interprets and validates repository-owned meaning without owning reposito
 
 ## Anchors
 
-- PHIL-005#principle.authority-without-workflow-ownership
-- PHIL-005#binding.documents-authority-without-workflow-ownership
+- PHIL-005#principle.default
+- PHIL-005#binding.documents-default
 
 ## Authored Relations
 
 - **relation**: documents
-  - **source**: PHIL-005#binding.documents-authority-without-workflow-ownership/target.target-1
+  - **source**: PHIL-005#binding.documents-default/target.target-1
   - **targets**:
-    - PHIL-005#principle.authority-without-workflow-ownership
-
-## Derived Relations
-
-- **relation**: reverse-governed-by
-  - **source**: PHIL-005#principle.authority-without-workflow-ownership
-  - **targets**:
-    - POL-AUTHORITY-001#rule.bootstrap-metadata
-    - POL-AUTHORITY-001#rule.repository-meaning
-    - POL-EVIDENCE-001#rule.derived-state
-    - POL-RELATION-001#rule.typed-proof-path
-    - POL-RESOLUTION-001#rule.exact-resolution
+    - PHIL-005#principle.default
 
 ## Bindings
 
-- **id**: PHIL-005#binding.documents-authority-without-workflow-ownership
-  - **role**: documentation
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: PHIL-005#binding.documents-default
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: documentation
   - **targets**:
-    - **id**: PHIL-005#binding.documents-authority-without-workflow-ownership/target.target-1
-      - **adapter**: markdown
+    - **adapter**: markdown
+      - **artifact**: markdown:docs/understand/model/architecture.md::heading::Product boundary
+      - **claims**:
+        - **anchor**: PHIL-005#principle.default
+          - **kind**: documents
+      - **current**: True
+      - **id**: PHIL-005#binding.documents-default/target.target-1
+      - **lifecycle**: present
       - **path**: docs/understand/model/architecture.md
       - **selector**:
         - **kind**: heading
         - **value**: Product boundary
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: markdown:docs/understand/model/architecture.md::heading::Product boundary
-      - **claims**:
-        - **kind**: documents
-          - **anchor**: PHIL-005#principle.authority-without-workflow-ownership
+
+## Derived Relations
+
+- **relation**: reverse-governed-by
+  - **source**: PHIL-005#principle.default
+  - **targets**:
+    - POL-AUTHORITY-001#rule.bootstrap-metadata
+    - POL-AUTHORITY-001#rule.repository-meaning
+    - POL-EVIDENCE-001#rule.default
+    - POL-RELATION-001#rule.default
+    - POL-RESOLUTION-001#rule.default

@@ -213,8 +213,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "MITASE-AUTHORING-001",
             "mitase/normalization-result/v2",
             "mitase/authoring/v3",
-            "report proofs",
             "report graph",
+            'graph.get("operation") != "report graph"',
+            'data.get("proofs", {}).get("obligations")',
             "check-architecture.py",
         ):
             self.assertIn(required, script)

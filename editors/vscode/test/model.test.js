@@ -23,7 +23,10 @@ const proof = {
 };
 const graph = {
   schema_version: 'mitase/cli/v2',
-  items: [
+  operation: 'report graph',
+  status: 'complete',
+  diagnostics: [],
+  data: { items: [
     {
       id: 'PHIL-AUTH-001', kind: 'philosophy', title: 'Generic failures',
       source: 'spec/specification.yaml', criteria: [], bindings: [],
@@ -58,7 +61,7 @@ const graph = {
         { adapter: 'rust', path: 'api/login.rs', selector: { kind: 'symbol', name: 'login' }, claims: [{ kind: 'satisfies', criterion: proof.criterion }] }
       ] }]
     }
-  ]
+  ] }
 };
 
 async function createWorkspace() {

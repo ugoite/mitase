@@ -55,9 +55,10 @@ def load_graph() -> dict[str, Any]:
     )
     if result.returncode != 0:
         raise SystemExit(f"mitase report graph failed:\n{result.stderr}")
-    graph = json.loads(result.stdout)
-    if graph.get("schema_version") != "mitase/cli/v2":
-        raise SystemExit("mitase report graph did not emit mitase/cli/v2")
+    envelope = json.loads(result.stdout)
+    if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
+        raise SystemExit("mitase report graph did not emit the expected v2 envelope")
+    graph = envelope.get("data", {})
     if not isinstance(graph.get("items"), list):
         raise SystemExit("mitase report graph omitted its items")
     return graph

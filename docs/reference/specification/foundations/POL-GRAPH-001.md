@@ -11,38 +11,38 @@ The specification has one canonical semantic graph; reverse relations are indexe
 
 ## Anchors
 
-- POL-GRAPH-001#rule.canonical-graph
-- POL-GRAPH-001#binding.enforces-canonical-graph
+- POL-GRAPH-001#rule.default
+- POL-GRAPH-001#binding.enforces-default
 
 ## Authored Relations
 
 - **relation**: enforces
-  - **source**: POL-GRAPH-001#binding.enforces-canonical-graph/target.target-1
+  - **source**: POL-GRAPH-001#binding.enforces-default/target.target-1
   - **targets**:
-    - POL-GRAPH-001#rule.canonical-graph
+    - POL-GRAPH-001#rule.default
 - **relation**: governed-by
-  - **source**: POL-GRAPH-001#rule.canonical-graph
+  - **source**: POL-GRAPH-001#rule.default
   - **targets**:
     - PHIL-003#principle.durable-rules
 
 ## Bindings
 
-- **id**: POL-GRAPH-001#binding.enforces-canonical-graph
-  - **role**: enforcement
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: POL-GRAPH-001#binding.enforces-default
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: enforcement
   - **targets**:
-    - **id**: POL-GRAPH-001#binding.enforces-canonical-graph/target.target-1
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::SpecIndex
+      - **claims**:
+        - **kind**: enforces
+          - **rule**: POL-GRAPH-001#rule.default
+      - **current**: True
+      - **id**: POL-GRAPH-001#binding.enforces-default/target.target-1
+      - **lifecycle**: present
       - **path**: crates/mitase-workspace/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: SpecIndex
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::SpecIndex
-      - **claims**:
-        - **kind**: enforces
-          - **rule**: POL-GRAPH-001#rule.canonical-graph

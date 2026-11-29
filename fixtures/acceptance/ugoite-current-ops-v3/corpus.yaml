@@ -15,7 +15,7 @@ source:
     verification: crates/ugoite-cli/tests/test_cli_req_ops_006_config_helpers.rs
   selected:
     requirement: REQ-OPS-006
-    criterion: REQ-OPS-006#criterion.cli-surface
+    criterion: REQ-OPS-006#criterion.default
     feature: FEAT-OPS-001
     implementation_target: FEAT-OPS-001#binding.facet-cli/target.config
 expected:

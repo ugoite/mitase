@@ -9,10 +9,6 @@ description: "Discover active artifact units through profile-selected providers.
 
 Discover active artifact units through profile-selected providers.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-INVENTORY-001#binding.facet-inventory
@@ -38,51 +34,55 @@ Discover active artifact units through profile-selected providers.
 
 ## Bindings
 
-- **id**: FEAT-INVENTORY-001#binding.facet-inventory
-  - **role**: implementation
-  - **facet**: inventory
-  - **responsibility**: (empty)
+- **facet**: inventory
+  - **id**: FEAT-INVENTORY-001#binding.facet-inventory
   - **owns**:
-    - **id**: scope-1
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-1
       - **path**: crates/mitase-inventory/src/lib.rs
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-2
-      - **adapter**: declared
+    - **adapter**: declared
+      - **id**: scope-2
       - **path**: crates/mitase-inventory/Cargo.toml
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::lib::InventoryRegistry
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery
+          - **kind**: satisfies
+        - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+      - **lifecycle**: present
       - **path**: crates/mitase-inventory/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: InventoryRegistry
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::lib::InventoryRegistry
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::lib::semantic_diff
       - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery
-        - **kind**: satisfies
-          - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
-    - **id**: FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
-      - **adapter**: rust
+        - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff
+          - **kind**: satisfies
+        - **criterion**: REQ-INVENTORY-001#criterion.stable-identity
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
+      - **lifecycle**: present
       - **path**: crates/mitase-inventory/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: semantic_diff
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::lib::semantic_diff
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff
-        - **kind**: satisfies
-          - **criterion**: REQ-INVENTORY-001#criterion.stable-identity
+
+## Status
+
+- implemented

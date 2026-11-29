@@ -1,30 +1,26 @@
 philosophies:
   PHIL-GOONLY-001:
-    principles:
-      exact-ownership:
-        statement: Go delivery stays traceable through explicit implementation and verification files.
-        applies_to:
-        - code
-        - work
+    statement: Go delivery stays traceable through explicit implementation and verification files.
+    applies_to:
+    - code
+    - work
 policies:
   POL-GOONLY-001:
-    rules:
-      traceable-delivery:
-        statement: Go delivery stays traceable through explicit implementation and verification files.
-        level: must
-        governed_by:
-        - PHIL-GOONLY-001#principle.exact-ownership
-        applies_to:
-        - implementation
-        - verification
-        - documentation
-        enforced_by:
-        - go/app.go#marker=func%20GoFeatureImpl%28%29%20string%20%7B
+    statement: Go delivery stays traceable through explicit implementation and verification files.
+    level: must
+    governed_by:
+    - PHIL-GOONLY-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - go/app.go#marker=func%20GoFeatureImpl%28%29%20string%20%7B
 requirements:
   REQ-GOONLY-001:
     statement: The Go sample exposes one implementation file and one test file.
     governed_by:
-    - POL-GOONLY-001#rule.traceable-delivery
+    - POL-GOONLY-001#rule.default
     implements: spec:FEAT-GOONLY-001#target.target-1
 features:
   FEAT-GOONLY-001:

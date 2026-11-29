@@ -303,11 +303,11 @@ impl LspHandlers {
                 index: &index,
                 changed_files: None,
                 reported_changed_files: None,
-                preset: workspace.config.validation.preset,
                 revision: revision.as_deref(),
                 change_base_revision: None,
+                baseline: None,
             };
-            let mut result = mitase_validation::validate_workspace(&context);
+            let mut result = mitase_validation::validate(&context);
             result.diagnostics.splice(
                 0..0,
                 workspace
@@ -835,7 +835,7 @@ mod tests {
         )
         .expect("criterion definition");
         assert_eq!(anchor.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(anchor.range.start.line, 259);
+        assert_eq!(anchor.range.start.line, 237);
 
         let target = definition_location(
             &workspace,
@@ -844,12 +844,12 @@ mod tests {
         )
         .expect("feature target definition");
         assert_eq!(target.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(target.range.start.line, 418);
+        assert_eq!(target.range.start.line, 386);
 
         let item = definition_location(&workspace, &reference_path, "FEAT-LSP-001")
             .expect("feature item definition");
         assert_eq!(item.uri, path_to_uri(&specification).expect("spec URI"));
-        assert_eq!(item.range.start.line, 416);
+        assert_eq!(item.range.start.line, 384);
     }
 
     #[test]

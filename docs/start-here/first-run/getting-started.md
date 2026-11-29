@@ -31,7 +31,6 @@ specification-only apart from this bootstrap step:
 - `init`
 - `validate`
 - `check`
-- `readiness report`
 - `config effective`
 - `normalize`
 - `query`
@@ -39,7 +38,6 @@ specification-only apart from this bootstrap step:
 - `list`
 - `report pr`
 - `report graph`
-- `report proofs`
 - `report facets`
 
 Execution and delivery tooling is external to the Mitase CLI. See the

@@ -50,18 +50,10 @@ mitase validate workspace .
 mitase check .
 ```
 
-## 3. Raise maturity deliberately
+## 3. Inspect the current obligations
 
-Readiness reports inventory and maturity over the same canonical graph and
-Proof assessment:
-
-```bash
-mitase readiness report . --format json
-```
-
-Use a repository-wide readiness target only when the additional maturity floor
-has independent value for the whole current specification. Readiness cannot
-hide an unimplemented or unowned current obligation; `strict` checks them all.
+`mitase check` validates every current obligation. Use `mitase report graph`
+when a machine consumer needs the resolved artifacts and Proof ownership.
 
 ## 4. Expand without duplicating inventory
 

@@ -1,30 +1,26 @@
 philosophies:
   PHIL-TEAMSCALE-001:
-    principles:
-      exact-ownership:
-        statement: Larger workspaces still keep bounded implementation and verification ownership.
-        applies_to:
-        - code
-        - work
+    statement: Larger workspaces still keep bounded implementation and verification ownership.
+    applies_to:
+    - code
+    - work
 policies:
   POL-TEAMSCALE-001:
-    rules:
-      traceable-delivery:
-        statement: Larger workspaces still keep bounded implementation and verification ownership.
-        level: must
-        governed_by:
-        - PHIL-TEAMSCALE-001#principle.exact-ownership
-        applies_to:
-        - implementation
-        - verification
-        - documentation
-        enforced_by:
-        - src/auth/login.rs#marker=pub%20fn%20legacy_login_flow%28%29%20%7B%7D
+    statement: Larger workspaces still keep bounded implementation and verification ownership.
+    level: must
+    governed_by:
+    - PHIL-TEAMSCALE-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/auth/login.rs#marker=pub%20fn%20legacy_login_flow%28%29%20%7B%7D
 requirements:
   REQ-TEAMSCALE-001:
     statement: Team-scale sample files remain explicitly grouped under one delivery slice.
     governed_by:
-    - POL-TEAMSCALE-001#rule.traceable-delivery
+    - POL-TEAMSCALE-001#rule.default
     implements:
     - spec:FEAT-TEAMSCALE-001#target.target-1
     - spec:FEAT-TEAMSCALE-001#target.target-2

@@ -82,6 +82,33 @@ impl RepoPath {
         if value.as_os_str().is_empty() || value.is_absolute() {
             return Err("repository path must be non-empty and relative".into());
         }
+        let text = value
+            .to_str()
+            .ok_or_else(|| "repository paths must be valid UTF-8".to_owned())?;
+        if text.contains('\\') {
+            return Err("repository path must use forward-slash separators".into());
+        }
+        if text
+            .as_bytes()
+            .get(1)
+            .is_some_and(|separator| *separator == b':')
+            && text.as_bytes()[0].is_ascii_alphabetic()
+        {
+            return Err("repository path must not contain a drive prefix".into());
+        }
+        if text.chars().any(char::is_control) {
+            return Err("repository path must not contain control characters".into());
+        }
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("%2f") || lower.contains("%5c") {
+            return Err("repository path must not contain encoded separators".into());
+        }
+        if text
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        {
+            return Err("repository path must not contain empty, dot, or parent segments".into());
+        }
         if value
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
@@ -89,10 +116,6 @@ impl RepoPath {
             return Err(
                 "repository path must not contain root, prefix, dot, or parent components".into(),
             );
-        }
-        let text = value.to_string_lossy();
-        if text.contains('\\') {
-            return Err("repository path must use forward-slash separators".into());
         }
         Ok(Self(value))
     }
@@ -286,12 +309,44 @@ pub enum OwnershipSelector {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ExactSelector {
     File,
-    Symbol { name: String },
-    Test { name: String },
-    Operation { method: String, path: String },
-    Heading { value: String },
-    JsonPointer { value: String },
-    Marker { value: String },
+    Symbol {
+        name: String,
+    },
+    Test {
+        name: String,
+        #[serde(default, skip_serializing_if = "TestQualifiers::is_empty")]
+        qualifiers: TestQualifiers,
+    },
+    Operation {
+        method: String,
+        path: String,
+    },
+    Heading {
+        value: String,
+    },
+    JsonPointer {
+        value: String,
+    },
+    Marker {
+        value: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestQualifiers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suite: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<RepoPath>,
+}
+
+impl TestQualifiers {
+    fn is_empty(&self) -> bool {
+        self.harness.is_none() && self.suite.is_empty() && self.project.is_none()
+    }
 }
 
 /// `Selector` used to be the public name for artifact selection.  Keep the
@@ -328,6 +383,9 @@ pub struct ArtifactTarget {
     pub adapter: String,
     pub path: RepoPath,
     pub selector: ExactSelector,
+    /// An explicit inventory provider choice for otherwise ambiguous source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// The state this target must have once its owning item is implemented.
     ///
     /// `Absent` keeps a removed target in the specification as an explicit
@@ -438,9 +496,16 @@ pub enum CriterionKind {
 #[serde(deny_unknown_fields)]
 pub struct Criterion {
     pub id: LocalId,
+    #[serde(default)]
+    pub status: ItemStatus,
     pub kind: CriterionKind,
     pub statement: String,
     pub governed_by: Vec<SpecAnchor>,
+    /// Inventory profiles to which this guarantee applies. Empty means every
+    /// configured profile. This narrows applicability without removing the
+    /// criterion from the catalog.
+    #[serde(default)]
+    pub when: Vec<String>,
     /// The independent proof obligations declared for this criterion. A
     /// single implicit `default` proof is derived unless the authoring source
     /// explicitly splits the criterion into named proof scopes.
@@ -452,6 +517,12 @@ pub struct Criterion {
 #[serde(deny_unknown_fields)]
 pub struct Proof {
     pub id: LocalId,
+    /// Optional reason an otherwise implicit proof boundary is independent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation: Option<String>,
+    /// Optional exact target that scopes this proof within the criterion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<BoundTargetRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -460,6 +531,11 @@ pub enum ItemStatus {
     Planned,
     Implemented,
     Deprecated,
+}
+impl Default for ItemStatus {
+    fn default() -> Self {
+        Self::Implemented
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -614,6 +690,9 @@ mod tests {
         assert!(serde_yaml::from_str::<LocalId>("Bad_ID").is_err());
         assert!(serde_yaml::from_str::<RepoPath>("../outside").is_err());
         assert!(serde_yaml::from_str::<RepoPath>("/absolute").is_err());
+        for path in ["C:/drive/file.rs", "a//b.rs", "a/./b.rs", "a/%2F/b.rs"] {
+            assert!(RepoPath::new(path).is_err(), "accepted unsafe path {path}");
+        }
     }
 
     #[test]
@@ -633,7 +712,7 @@ mod tests {
         );
         assert!(matches!(
             serde_yaml::from_str::<ExactSelector>("kind: test\nname: keyword-first\n").unwrap(),
-            ExactSelector::Test { name } if name == "keyword-first"
+            ExactSelector::Test { name, .. } if name == "keyword-first"
         ));
     }
 

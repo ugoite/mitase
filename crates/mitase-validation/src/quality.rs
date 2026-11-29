@@ -755,7 +755,7 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
         let mitase_workspace::AnchorValue::Criterion(criterion) = value else {
             continue;
         };
-        if index.criterion_status.get(anchor) != Some(&ItemStatus::Implemented) {
+        if !index.criterion_is_current(anchor) {
             continue;
         }
         let normalized = normalize_statement(&criterion.statement);
@@ -1086,11 +1086,15 @@ mod tests {
                 anchor.clone(),
                 mitase_workspace::AnchorValue::Criterion(Criterion {
                     id: "dup".into(),
+                    status: ItemStatus::Implemented,
                     kind: CriterionKind::Behavior,
                     statement: statement.into(),
                     governed_by: vec![rule.clone()],
+                    when: Vec::new(),
                     proofs: vec![mitase_spec_model::Proof {
                         id: mitase_spec_model::LocalId("default".into()),
+                        observation: None,
+                        scope: None,
                     }],
                 }),
             );

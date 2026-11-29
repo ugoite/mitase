@@ -103,9 +103,10 @@ def main() -> int:
     output_path = Path(sys.argv[2]).resolve()
     graph_path = Path(sys.argv[3]).resolve()
     lcov = load_lcov(lcov_path)
-    graph = json.loads(graph_path.read_text(encoding="utf-8"))
-    if graph.get("schema_version") != "mitase/cli/v2":
-        raise SystemExit("coverage summary requires the canonical mitase/cli/v2 graph")
+    envelope = json.loads(graph_path.read_text(encoding="utf-8"))
+    if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
+        raise SystemExit("coverage summary requires the canonical v2 graph envelope")
+    graph = envelope.get("data", {})
 
     items = graph.get("items", [])
     requirements = {

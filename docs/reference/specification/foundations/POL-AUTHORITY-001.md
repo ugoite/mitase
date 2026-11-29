@@ -29,49 +29,49 @@ Mitase may report whether repository-owned declarations and evidence agree, but 
 - **relation**: governed-by
   - **source**: POL-AUTHORITY-001#rule.bootstrap-metadata
   - **targets**:
-    - PHIL-005#principle.authority-without-workflow-ownership
+    - PHIL-005#principle.default
 - **relation**: governed-by
   - **source**: POL-AUTHORITY-001#rule.repository-meaning
   - **targets**:
-    - PHIL-005#principle.authority-without-workflow-ownership
+    - PHIL-005#principle.default
 
 ## Bindings
 
-- **id**: POL-AUTHORITY-001#binding.enforces-bootstrap-metadata
-  - **role**: enforcement
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: POL-AUTHORITY-001#binding.enforces-bootstrap-metadata
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: enforcement
   - **targets**:
-    - **id**: POL-AUTHORITY-001#binding.enforces-bootstrap-metadata/target.target-1
-      - **adapter**: rust
-      - **path**: src/init.rs
-      - **selector**:
-        - **kind**: symbol
-        - **name**: plan_init
-      - **lifecycle**: present
-      - **current**: True
+    - **adapter**: rust
       - **artifact**: rust:src/init.rs::init::plan_init
       - **claims**:
         - **kind**: enforces
           - **rule**: POL-AUTHORITY-001#rule.bootstrap-metadata
-- **id**: POL-AUTHORITY-001#binding.enforces-repository-meaning
-  - **role**: enforcement
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: POL-AUTHORITY-001#binding.enforces-repository-meaning/target.target-1
-      - **adapter**: rust
-      - **path**: crates/mitase-validation/src/lib.rs
+      - **current**: True
+      - **id**: POL-AUTHORITY-001#binding.enforces-bootstrap-metadata/target.target-1
+      - **lifecycle**: present
+      - **path**: src/init.rs
       - **selector**:
         - **kind**: symbol
-        - **name**: validate
-      - **lifecycle**: present
-      - **current**: True
+        - **name**: plan_init
+- **facet**: (empty)
+  - **id**: POL-AUTHORITY-001#binding.enforces-repository-meaning
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: enforcement
+  - **targets**:
+    - **adapter**: rust
       - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate
       - **claims**:
         - **kind**: enforces
           - **rule**: POL-AUTHORITY-001#rule.repository-meaning
+      - **current**: True
+      - **id**: POL-AUTHORITY-001#binding.enforces-repository-meaning/target.target-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: validate

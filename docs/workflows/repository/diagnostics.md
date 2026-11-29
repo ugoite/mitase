@@ -20,8 +20,7 @@ mitase validate workspace . --format json
 Each item in `diagnostics` contains these fields:
 
 - `code`: stable validation rule code.
-- `phase`: validation phase (`config`, `graph`, `targets`, `scope`, or
-  `readiness`).
+- `phase`: validation phase (`config`, `graph`, `targets`, or `scope`).
 - `severity`: `error`, `warning`, or `info`.
 - `reason`: the human-readable explanation.
 - `primary`: the primary repository span. `path`, `line`, `column`,

@@ -11,39 +11,39 @@ Implemented and verified status must remain explainable from the repository evid
 
 ## Anchors
 
-- POL-EVIDENCE-001#rule.derived-state
-- POL-EVIDENCE-001#binding.enforces-derived-state
+- POL-EVIDENCE-001#rule.default
+- POL-EVIDENCE-001#binding.enforces-default
 
 ## Authored Relations
 
 - **relation**: enforces
-  - **source**: POL-EVIDENCE-001#binding.enforces-derived-state/target.target-1
+  - **source**: POL-EVIDENCE-001#binding.enforces-default/target.target-1
   - **targets**:
-    - POL-EVIDENCE-001#rule.derived-state
+    - POL-EVIDENCE-001#rule.default
 - **relation**: governed-by
-  - **source**: POL-EVIDENCE-001#rule.derived-state
+  - **source**: POL-EVIDENCE-001#rule.default
   - **targets**:
-    - PHIL-005#principle.authority-without-workflow-ownership
-    - PHIL-006#principle.resolved-evidence
+    - PHIL-005#principle.default
+    - PHIL-006#principle.default
 
 ## Bindings
 
-- **id**: POL-EVIDENCE-001#binding.enforces-derived-state
-  - **role**: enforcement
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: POL-EVIDENCE-001#binding.enforces-default
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: enforcement
   - **targets**:
-    - **id**: POL-EVIDENCE-001#binding.enforces-derived-state/target.target-1
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate
+      - **claims**:
+        - **kind**: enforces
+          - **rule**: POL-EVIDENCE-001#rule.default
+      - **current**: True
+      - **id**: POL-EVIDENCE-001#binding.enforces-default/target.target-1
+      - **lifecycle**: present
       - **path**: crates/mitase-validation/src/lib.rs
       - **selector**:
         - **kind**: symbol
-        - **name**: validate_workspace
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate_workspace
-      - **claims**:
-        - **kind**: enforces
-          - **rule**: POL-EVIDENCE-001#rule.derived-state
+        - **name**: validate

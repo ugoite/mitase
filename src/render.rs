@@ -301,10 +301,7 @@ mod tests {
     use crate::output::ColorPolicy;
 
     fn result_with(diagnostics: Vec<Diagnostic>) -> ValidationResult {
-        ValidationResult {
-            diagnostics,
-            readiness: None,
-        }
+        ValidationResult { diagnostics }
     }
 
     #[test]

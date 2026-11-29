@@ -7,25 +7,10 @@ description: "Requirement from the canonical semantic graph."
 
 > Requirement · `docs/mitase/specification.yaml`
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - REQ-PROJECT-CONFIG-001#criterion.default
 - REQ-PROJECT-CONFIG-001#binding.proof-default-default
-
-## Criteria
-
-- **id**: REQ-PROJECT-CONFIG-001#criterion.default
-  - **kind**: behavior
-  - **statement**: Project configuration preserves explicit inventory, readiness, and verification settings while rejecting unknown fields.
-  - **implementation_targets**:
-    - FEAT-PROJECT-CONFIG-001#binding.facet-configuration/target.project-config
-  - **verification_targets**:
-    - REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
-  - **verification**: declared
 
 ## Authored Relations
 
@@ -37,6 +22,41 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
   - **targets**:
     - REQ-PROJECT-CONFIG-001#criterion.default/proof.default
+
+## Bindings
+
+- **facet**: (empty)
+  - **id**: REQ-PROJECT-CONFIG-001#binding.proof-default-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::test::tests::project_config_preserves_scope_limits_and_rejects_retired_readiness@0::harness::crates/mitase-project-model/Cargo.toml::mitase_project_model
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-project-model/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::project_config_preserves_scope_limits_and_rejects_retired_readiness
+
+## Criteria
+
+- **id**: REQ-PROJECT-CONFIG-001#criterion.default
+  - **implementation_targets**:
+    - FEAT-PROJECT-CONFIG-001#binding.facet-configuration/target.project-config
+  - **kind**: behavior
+  - **statement**: Project configuration preserves explicit inventory, ownership limits, and severity settings while rejecting unknown fields.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
 
 ## Derived Relations
 
@@ -57,39 +77,19 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
 
-## Bindings
+## Status
 
-- **id**: REQ-PROJECT-CONFIG-001#binding.proof-default-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-project-model/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::project_config_preserves_readiness_configuration
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::test::tests::project_config_preserves_readiness_configuration@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
-            - **id**: default
+- implemented
 
 ## Verification Claims
 
-- **verification**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
-    - **id**: default
-  - **assessment**:
-    - **status**: valid
-    - **verification**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
       - **id**: default
+    - **status**: valid
+    - **verification**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
+    - **id**: default
+  - **verification**: REQ-PROJECT-CONFIG-001#binding.proof-default-default/target.owner-1

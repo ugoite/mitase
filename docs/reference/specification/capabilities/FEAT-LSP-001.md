@@ -9,10 +9,6 @@ description: "Serve canonical specification diagnostics, navigation, and hover i
 
 Serve canonical specification diagnostics, navigation, and hover information.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-LSP-001#binding.facet-lsp
@@ -30,24 +26,28 @@ Serve canonical specification diagnostics, navigation, and hover information.
 
 ## Bindings
 
-- **id**: FEAT-LSP-001#binding.facet-lsp
-  - **role**: implementation
-  - **facet**: lsp
-  - **responsibility**: (empty)
+- **facet**: lsp
+  - **id**: FEAT-LSP-001#binding.facet-lsp
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-LSP-001#binding.facet-lsp/target.lsp-server
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:src/lsp/mod.rs::mod::run_lsp_server
+      - **claims**:
+        - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
+          - **kind**: satisfies
+        - **criterion**: REQ-LSP-001#criterion.lsp-navigation
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-LSP-001#binding.facet-lsp/target.lsp-server
+      - **lifecycle**: present
       - **path**: src/lsp/mod.rs
       - **selector**:
         - **kind**: symbol
         - **name**: run_lsp_server
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:src/lsp/mod.rs::mod::run_lsp_server
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
-        - **kind**: satisfies
-          - **criterion**: REQ-LSP-001#criterion.lsp-navigation
+
+## Status
+
+- implemented

@@ -67,10 +67,15 @@ if sys.argv[1] in {"check", "validate"}:
         raise SystemExit(1)
     raise SystemExit(0)
 if sys.argv[1:3] == ["report", "graph"]:
-    print(json.dumps({"schema_version": "mitase/cli/v2", "items": [{"id": "REQ-TEST-001"}]}))
-    raise SystemExit(0)
-if sys.argv[1:3] == ["report", "proofs"]:
-    print(json.dumps({"schema_version": "mitase/cli/v2", "obligations": [{"criterion": "REQ-TEST-001#criterion.default", "assessment": {"proofs": []}}]}))
+    print(json.dumps({
+        "schema_version": "mitase/cli/v2", "operation": "report graph",
+        "status": "complete", "diagnostics": [],
+        "data": {
+            "items": [{"id": "REQ-TEST-001"}],
+            "artifacts": [{"identity": "rust:src/lib.rs::save", "span": {"byte_start": 0, "byte_end": 1}}],
+            "proofs": {"obligations": [{"criterion": "REQ-TEST-001#criterion.default", "assessment": {"proofs": []}}]},
+        },
+    }))
     raise SystemExit(0)
 if sys.argv[1] == "normalize":
     print(json.dumps({

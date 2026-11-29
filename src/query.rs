@@ -6,7 +6,7 @@ use mitase_spec_model::{
     LocalAnchorKind, SemanticDocument, SpecAnchor, SpecId, TargetClaim,
 };
 use mitase_validation::{
-    ProofAssessment, VerificationAssessment, VerificationAssessmentReason,
+    ProofAssessment, ProofReport, VerificationAssessment, VerificationAssessmentReason,
     VerificationAssessmentStatus,
 };
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
@@ -93,8 +93,14 @@ pub struct ShowResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphResult {
-    pub schema_version: &'static str,
+    pub snapshot_id: String,
+    pub inventory_profile: String,
+    pub inventory_completeness: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory_error: Option<String>,
     pub items: Vec<ShowResult>,
+    pub artifacts: Vec<mitase_inventory::ArtifactUnit>,
+    pub proofs: ProofReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -255,7 +261,7 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
 /// Project every canonical specification item from one resolved workspace
 /// snapshot. Editor and machine clients consume this projection instead of
 /// parsing authoring documents or rebuilding relationships.
-pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex) -> GraphResult {
+pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) -> GraphResult {
     let proof_assessment = ProofAssessment::evaluate(index);
     let mut items = item_records(workspace, index)
         .iter()
@@ -263,8 +269,21 @@ pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex) -> GraphResult {
         .collect::<Vec<_>>();
     items.sort_by(|left, right| left.id.cmp(&right.id));
     GraphResult {
-        schema_version: "mitase/cli/v2",
+        snapshot_id: snapshot_id.to_owned(),
+        inventory_profile: workspace.config.inventory.active_profile.clone(),
+        inventory_completeness: if index.inventory_error.is_some() {
+            "partial".into()
+        } else {
+            "complete".into()
+        },
+        inventory_error: index.inventory_error.clone(),
         items,
+        artifacts: index.artifact_units.clone(),
+        proofs: mitase_validation::build_proof_report_from_assessment(
+            workspace,
+            index,
+            &proof_assessment,
+        ),
     }
 }
 

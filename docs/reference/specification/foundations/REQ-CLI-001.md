@@ -7,25 +7,10 @@ description: "Requirement from the canonical semantic graph."
 
 > Requirement · `docs/mitase/specification.yaml`
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - REQ-CLI-001#criterion.default
 - REQ-CLI-001#binding.proof-default-default
-
-## Criteria
-
-- **id**: REQ-CLI-001#criterion.default
-  - **kind**: behavior
-  - **statement**: The CLI exposes canonical workspace validation, readiness reporting, and deterministic read-only specification discovery through stable commands.
-  - **implementation_targets**:
-    - FEAT-CLI-001#binding.facet-cli/target.cli-run
-  - **verification_targets**:
-    - REQ-CLI-001#binding.proof-default-default/target.owner-1
-  - **verification**: declared
 
 ## Authored Relations
 
@@ -33,11 +18,46 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#criterion.default
   - **targets**:
     - POL-AUTHORITY-001#rule.repository-meaning
-    - POL-EVIDENCE-001#rule.derived-state
+    - POL-EVIDENCE-001#rule.default
 - **relation**: verifies
   - **source**: REQ-CLI-001#binding.proof-default-default/target.owner-1
   - **targets**:
     - REQ-CLI-001#criterion.default/proof.default
+
+## Bindings
+
+- **facet**: (empty)
+  - **id**: REQ-CLI-001#binding.proof-default-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:tests/cli.rs::test::current_workspace_check_uses_the_cli_v2_envelope@0::harness::Cargo.toml::cli
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-CLI-001#criterion.default
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-CLI-001#binding.proof-default-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: tests/cli.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: current_workspace_check_uses_the_cli_v2_envelope
+
+## Criteria
+
+- **id**: REQ-CLI-001#criterion.default
+  - **implementation_targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.cli-run
+  - **kind**: behavior
+  - **statement**: The CLI exposes canonical workspace validation and deterministic read-only specification discovery through stable commands.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-CLI-001#binding.proof-default-default/target.owner-1
 
 ## Derived Relations
 
@@ -58,39 +78,19 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-CLI-001#binding.proof-default-default/target.owner-1
 
-## Bindings
+## Status
 
-- **id**: REQ-CLI-001#binding.proof-default-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-CLI-001#binding.proof-default-default/target.owner-1
-      - **adapter**: rust
-      - **path**: tests/cli.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: current_workspace_checks_and_reports_effective_readiness_target
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:tests/cli.rs::test::current_workspace_checks_and_reports_effective_readiness_target@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-CLI-001#criterion.default
-            - **id**: default
+- implemented
 
 ## Verification Claims
 
-- **verification**: REQ-CLI-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-CLI-001#criterion.default
-    - **id**: default
-  - **assessment**:
-    - **status**: valid
-    - **verification**: REQ-CLI-001#binding.proof-default-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-CLI-001#criterion.default
       - **id**: default
+    - **status**: valid
+    - **verification**: REQ-CLI-001#binding.proof-default-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-CLI-001#criterion.default
+    - **id**: default
+  - **verification**: REQ-CLI-001#binding.proof-default-default/target.owner-1

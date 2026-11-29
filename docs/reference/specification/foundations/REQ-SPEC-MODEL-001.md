@@ -7,10 +7,6 @@ description: "Requirement from the canonical semantic graph."
 
 > Requirement · `docs/mitase/specification.yaml`
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - REQ-SPEC-MODEL-001#criterion.digest-format
@@ -20,39 +16,12 @@ description: "Requirement from the canonical semantic graph."
 - REQ-SPEC-MODEL-001#binding.proof-spec-model-default
 - REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default
 
-## Criteria
-
-- **id**: REQ-SPEC-MODEL-001#criterion.digest-format
-  - **kind**: behavior
-  - **statement**: Canonical digests use the sha256 prefix and lowercase hexadecimal representation.
-  - **implementation_targets**:
-    - FEAT-SPEC-MODEL-001#binding.facet-model/target.digest-format
-  - **verification_targets**:
-    - REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
-  - **verification**: declared
-- **id**: REQ-SPEC-MODEL-001#criterion.spec-model
-  - **kind**: behavior
-  - **statement**: Semantic specification documents serialize their typed domain graph without authoring schema metadata.
-  - **implementation_targets**:
-    - FEAT-SPEC-MODEL-001#binding.facet-model/target.spec-document
-  - **verification_targets**:
-    - REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
-  - **verification**: declared
-- **id**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
-  - **kind**: behavior
-  - **statement**: Artifact target lifecycle defaults to present and supports explicit absence.
-  - **implementation_targets**:
-    - FEAT-SPEC-MODEL-001#binding.facet-model/target.target-lifecycle
-  - **verification_targets**:
-    - REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
-  - **verification**: declared
-
 ## Authored Relations
 
 - **relation**: governed-by
   - **source**: REQ-SPEC-MODEL-001#criterion.digest-format
   - **targets**:
-    - POL-GRAPH-001#rule.canonical-graph
+    - POL-GRAPH-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-SPEC-MODEL-001#criterion.spec-model
   - **targets**:
@@ -60,7 +29,7 @@ description: "Requirement from the canonical semantic graph."
 - **relation**: governed-by
   - **source**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
   - **targets**:
-    - POL-GRAPH-001#rule.canonical-graph
+    - POL-GRAPH-001#rule.default
 - **relation**: verifies
   - **source**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
   - **targets**:
@@ -73,6 +42,99 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
   - **targets**:
     - REQ-SPEC-MODEL-001#criterion.target-lifecycle/proof.default
+
+## Bindings
+
+- **facet**: (empty)
+  - **id**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::sha256_digests_use_the_canonical_lowercase_representation@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-SPEC-MODEL-001#criterion.digest-format
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-spec-model/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::sha256_digests_use_the_canonical_lowercase_representation
+- **facet**: (empty)
+  - **id**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::semantic_documents_serialize_without_a_schema_field@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-SPEC-MODEL-001#criterion.spec-model
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-spec-model/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::semantic_documents_serialize_without_a_schema_field
+- **facet**: (empty)
+  - **id**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-spec-model/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent
+
+## Criteria
+
+- **id**: REQ-SPEC-MODEL-001#criterion.digest-format
+  - **implementation_targets**:
+    - FEAT-SPEC-MODEL-001#binding.facet-model/target.digest-format
+  - **kind**: behavior
+  - **statement**: Canonical digests use the sha256 prefix and lowercase hexadecimal representation.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
+- **id**: REQ-SPEC-MODEL-001#criterion.spec-model
+  - **implementation_targets**:
+    - FEAT-SPEC-MODEL-001#binding.facet-model/target.spec-document
+  - **kind**: behavior
+  - **statement**: Semantic specification documents serialize their typed domain graph without authoring schema metadata.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
+- **id**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
+  - **implementation_targets**:
+    - FEAT-SPEC-MODEL-001#binding.facet-model/target.target-lifecycle
+  - **kind**: behavior
+  - **statement**: Artifact target lifecycle defaults to present and supports explicit absence.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
 
 ## Derived Relations
 
@@ -125,101 +187,39 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
 
-## Bindings
+## Status
 
-- **id**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-spec-model/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::sha256_digests_use_the_canonical_lowercase_representation
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::sha256_digests_use_the_canonical_lowercase_representation@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-SPEC-MODEL-001#criterion.digest-format
-            - **id**: default
-- **id**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-spec-model/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::semantic_documents_serialize_without_a_schema_field
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::semantic_documents_serialize_without_a_schema_field@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-SPEC-MODEL-001#criterion.spec-model
-            - **id**: default
-- **id**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-spec-model/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
-            - **id**: default
+- implemented
 
 ## Verification Claims
 
-- **verification**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-SPEC-MODEL-001#criterion.digest-format
-    - **id**: default
-  - **assessment**:
-    - **status**: valid
-    - **verification**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-SPEC-MODEL-001#criterion.digest-format
       - **id**: default
-- **verification**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-SPEC-MODEL-001#criterion.spec-model
-    - **id**: default
-  - **assessment**:
     - **status**: valid
-    - **verification**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
+    - **verification**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-SPEC-MODEL-001#criterion.digest-format
+    - **id**: default
+  - **verification**: REQ-SPEC-MODEL-001#binding.proof-digest-format-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-SPEC-MODEL-001#criterion.spec-model
       - **id**: default
-- **verification**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
-    - **id**: default
-  - **assessment**:
     - **status**: valid
-    - **verification**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
+    - **verification**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-SPEC-MODEL-001#criterion.spec-model
+    - **id**: default
+  - **verification**: REQ-SPEC-MODEL-001#binding.proof-spec-model-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
       - **id**: default
+    - **status**: valid
+    - **verification**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-SPEC-MODEL-001#criterion.target-lifecycle
+    - **id**: default
+  - **verification**: REQ-SPEC-MODEL-001#binding.proof-target-lifecycle-default/target.owner-1

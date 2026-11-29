@@ -476,7 +476,7 @@ mod tests {
                 workspace.join("docs/mitase/specification.yaml").display()
             )
         );
-        assert_eq!(result["range"]["start"]["line"], 418);
+        assert_eq!(result["range"]["start"]["line"], 386);
     }
 
     #[test]

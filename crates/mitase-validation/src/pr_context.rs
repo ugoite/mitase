@@ -87,13 +87,20 @@ pub struct EvidenceGap {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PrContextReport {
-    pub schema_version: String,
     pub contract_version: String,
+    pub semantic_base: SemanticBase,
     pub revision: RevisionContext,
     pub changed_artifacts: Vec<ChangedArtifact>,
     pub related_specifications: Vec<RelatedSpecification>,
     pub verification_evidence: Vec<VerificationEvidence>,
     pub evidence_gaps: Vec<EvidenceGap>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SemanticBase {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +110,7 @@ pub struct ChangedPath {
     pub status: ChangeKind,
 }
 
+#[derive(Clone, Copy)]
 pub struct PrContextSide<'a> {
     pub revision: &'a str,
     pub workspace: &'a SpecWorkspace,
@@ -117,16 +125,20 @@ struct SpecEntry {
 /// Build a deterministic report from two already-loaded repository snapshots.
 /// This function only reads indexes and never invokes a verifier.
 pub fn build_pr_context_report(
-    base: PrContextSide<'_>,
+    base: Option<PrContextSide<'_>>,
+    base_revision: &str,
     head: PrContextSide<'_>,
     changes: &[ChangedPath],
     semantic_changes: &[SemanticChange],
+    base_unavailable_reason: Option<&str>,
 ) -> PrContextReport {
-    let base_sha = base.revision.to_owned();
+    let base_sha = base_revision.to_owned();
     let head_sha = head.revision.to_owned();
-    let base_index = base.index;
+    let empty_base_index = SpecIndex::default();
+    let has_base = base.is_some();
+    let base_index = base.map_or(&empty_base_index, |base| base.index);
     let head_index = head.index;
-    let base = base.workspace;
+    let base_workspace = base.map(|base| base.workspace);
     let head = head.workspace;
     let base_proof_assessment = ProofAssessment::evaluate(base_index);
     let head_proof_assessment = ProofAssessment::evaluate(head_index);
@@ -173,7 +185,11 @@ pub fn build_pr_context_report(
             .collect();
         let mut owners = BTreeSet::new();
         let mut resolved_targets = BTreeSet::new();
-        for (side, index, side_name) in [(base, base_index, "base"), (head, head_index, "head")] {
+        let sides = base_workspace
+            .into_iter()
+            .map(|workspace| (workspace, base_index, "base"))
+            .chain(std::iter::once((head, head_index, "head")));
+        for (side, index, side_name) in sides {
             for path in &paths {
                 if let Some(targets) = index.path_to_targets.get(*path) {
                     for target in targets {
@@ -265,7 +281,7 @@ pub fn build_pr_context_report(
                 message: format!("{} current exact Binding targets match this changed artifact; ownership is ambiguous.", resolved_targets.len()),
             });
         }
-        let specification_change = [base, head].iter().any(|workspace| {
+        let specification_change = base_workspace.into_iter().chain([head]).any(|workspace| {
             workspace.config.workspace.spec_roots.iter().any(|root| {
                 let root = root.as_path().to_string_lossy();
                 change.path.starts_with(&format!("{root}/")) || change.path == root
@@ -280,22 +296,24 @@ pub fn build_pr_context_report(
                     .into(),
             });
         }
-        let base_declared = paths
-            .iter()
-            .any(|path| base_index.path_to_targets.contains_key(*path));
+        let base_declared = has_base
+            && paths
+                .iter()
+                .any(|path| base_index.path_to_targets.contains_key(*path));
         let head_declared = paths
             .iter()
             .any(|path| head_index.path_to_targets.contains_key(*path));
-        let base_bound = paths.iter().any(|path| {
-            base_index
-                .path_to_targets
-                .get(*path)
-                .is_some_and(|targets| {
-                    targets
-                        .iter()
-                        .any(|target| base_index.target_to_artifact.contains_key(target))
-                })
-        });
+        let base_bound = has_base
+            && paths.iter().any(|path| {
+                base_index
+                    .path_to_targets
+                    .get(*path)
+                    .is_some_and(|targets| {
+                        targets
+                            .iter()
+                            .any(|target| base_index.target_to_artifact.contains_key(target))
+                    })
+            });
         let head_bound = paths.iter().any(|path| {
             head_index
                 .path_to_targets
@@ -306,14 +324,22 @@ pub fn build_pr_context_report(
                         .any(|target| head_index.target_to_artifact.contains_key(target))
                 })
         });
-        let state = match (base_bound, head_bound, base_declared, head_declared) {
-            (true, true, _, _) => "bound-in-base-and-head",
-            (false, true, _, _) => "bound-in-head",
-            (true, false, _, _) => "bound-in-base",
-            (false, false, true, true) => "declared-but-unresolved-in-base-and-head",
-            (false, false, true, false) => "declared-but-unresolved-in-base",
-            (false, false, false, true) => "declared-but-unresolved-in-head",
-            (false, false, false, false) => "unbound",
+        let state = if !has_base {
+            match (head_bound, head_declared) {
+                (true, _) => "base-unavailable-bound-in-head",
+                (false, true) => "base-unavailable-declared-but-unresolved-in-head",
+                (false, false) => "base-unavailable",
+            }
+        } else {
+            match (base_bound, head_bound, base_declared, head_declared) {
+                (true, true, _, _) => "bound-in-base-and-head",
+                (false, true, _, _) => "bound-in-head",
+                (true, false, _, _) => "bound-in-base",
+                (false, false, true, true) => "declared-but-unresolved-in-base-and-head",
+                (false, false, true, false) => "declared-but-unresolved-in-base",
+                (false, false, false, true) => "declared-but-unresolved-in-head",
+                (false, false, false, false) => "unbound",
+            }
         }
         .to_owned();
         artifacts.push(ChangedArtifact {
@@ -392,7 +418,11 @@ pub fn build_pr_context_report(
 
     // Specification-only changes can remove a verification declaration
     // without touching any source artifact. Keep those Criteria in scope.
-    for (workspace, index) in [(base, base_index), (head, head_index)] {
+    for (workspace, index) in base_workspace
+        .into_iter()
+        .map(|workspace| (workspace, base_index))
+        .chain(std::iter::once((head, head_index)))
+    {
         for (item, document_path) in &index.item_paths {
             let document_path = document_path.to_string_lossy().replace('\\', "/");
             let Some(path) = changes.iter().find_map(|change| {
@@ -443,7 +473,11 @@ pub fn build_pr_context_report(
 
     // Follow the canonical reverse governance chain from directly changed
     // implementation bindings through Criterion, Policy, and Philosophy.
-    for index in [base_index, head_index] {
+    for index in base
+        .map(|base| base.index)
+        .into_iter()
+        .chain(std::iter::once(head_index))
+    {
         for (criterion, implementations) in &index.all_criteria_to_implementation_targets {
             if implementations.iter().any(|target| {
                 changes.iter().any(|change| {
@@ -460,7 +494,11 @@ pub fn build_pr_context_report(
         }
     }
     for criterion in &affected_criteria {
-        for (side, index, side_name) in [(base, base_index, "base"), (head, head_index, "head")] {
+        let sides = base
+            .map(|base| (base.workspace, base.index, "base"))
+            .into_iter()
+            .chain(std::iter::once((head, head_index, "head")));
+        for (side, index, side_name) in sides {
             let paths = criterion_paths.get(criterion).cloned().unwrap_or_default();
             let paths = if paths.is_empty() {
                 BTreeSet::from([String::new()])
@@ -516,13 +554,21 @@ pub fn build_pr_context_report(
         }
     }
 
-    for (side, index, label) in [(base, base_index, "base"), (head, head_index, "head")] {
+    for (side, index, label) in base
+        .map(|base| (base.workspace, base.index, "base"))
+        .into_iter()
+        .chain(std::iter::once((head, head_index, "head")))
+    {
         add_always_review(&mut related, &mut gaps, side, index, changes, label);
     }
 
     let mut verifications = BTreeMap::new();
     for criterion in affected_criteria {
-        let base_claims = claim_assessments(&base_proof_assessment, &criterion);
+        let base_claims = if has_base {
+            claim_assessments(&base_proof_assessment, &criterion)
+        } else {
+            BTreeMap::new()
+        };
         let head_claims = claim_assessments(&head_proof_assessment, &criterion);
         let claims: BTreeSet<_> = base_claims
             .keys()
@@ -580,8 +626,22 @@ pub fn build_pr_context_report(
         })
         .collect();
     PrContextReport {
-        schema_version: "mitase/cli/v2".into(),
         contract_version: PR_CONTEXT_REPORT_VERSION.into(),
+        semantic_base: if has_base {
+            SemanticBase {
+                status: "complete".into(),
+                reason: None,
+            }
+        } else {
+            SemanticBase {
+                status: "unavailable".into(),
+                reason: Some(
+                    base_unavailable_reason
+                        .unwrap_or("the selected base has no supported semantic snapshot")
+                        .into(),
+                ),
+            }
+        },
         revision: RevisionContext {
             base_sha,
             head_sha,

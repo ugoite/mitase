@@ -1,30 +1,26 @@
 philosophies:
   PHIL-CSHARPFALLBACK-001:
-    principles:
-      exact-ownership:
-        statement: Fallback ownership still needs explicit source, verification, and automation targets.
-        applies_to:
-        - code
-        - work
+    statement: Fallback ownership still needs explicit source, verification, and automation targets.
+    applies_to:
+    - code
+    - work
 policies:
   POL-CSHARPFALLBACK-001:
-    rules:
-      traceable-delivery:
-        statement: Fallback ownership still needs explicit source, verification, and automation targets.
-        level: must
-        governed_by:
-        - PHIL-CSHARPFALLBACK-001#principle.exact-ownership
-        applies_to:
-        - implementation
-        - verification
-        - documentation
-        enforced_by:
-        - src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary
+    statement: Fallback ownership still needs explicit source, verification, and automation targets.
+    level: must
+    governed_by:
+    - PHIL-CSHARPFALLBACK-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/OrderSummary.cs#marker=public%20sealed%20class%20OrderSummary
 requirements:
   REQ-CSHARPFALLBACK-001:
     statement: The C# sample remains reviewable through file-level bindings and a shell check.
     governed_by:
-    - POL-CSHARPFALLBACK-001#rule.traceable-delivery
+    - POL-CSHARPFALLBACK-001#rule.default
     implements:
     - spec:FEAT-CSHARPFALLBACK-001#target.target-1
     - spec:FEAT-CSHARPFALLBACK-001#target.target-2

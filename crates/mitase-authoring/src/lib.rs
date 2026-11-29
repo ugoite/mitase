@@ -5,12 +5,16 @@ use mitase_spec_model::{
     Contract, ContractKind, ContractParticipant, Criterion, CriterionKind, ExactSelector, Feature,
     ItemStatus, LocalAnchorKind, LocalId, OwnershipScope, OwnershipSelector, Philosophy, Policy,
     Principle, Priority, Proof, ProofRef, RepoPath, Requirement, Rule, RuleAppliesTo, RuleLevel,
-    SemanticDocument, SpecAnchor, SpecId, TargetClaim,
+    SemanticDocument, SpecAnchor, SpecId, TargetClaim, TestQualifiers,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, error::Error, fmt};
 
-type DeferredProofOwners = (SpecId, Criterion, Vec<(LocalId, Vec<String>)>);
+type DeferredProofOwners = (
+    SpecId,
+    Criterion,
+    Vec<(LocalId, Vec<String>, Option<String>, Option<BoundTargetRef>)>,
+);
 
 /// The source contract is selected by the collection keys. It has no
 /// per-document discriminator: the serialized semantic graph is derived.
@@ -40,6 +44,13 @@ struct Source {
 struct PhilosophyInput {
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    statement: Option<String>,
+    #[serde(default)]
+    applies_to: Vec<String>,
+    #[serde(default)]
+    documents: Vec<String>,
+    #[serde(default)]
     principles: BTreeMap<String, PrincipleInput>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -56,6 +67,21 @@ struct PrincipleInput {
 struct PolicyInput {
     #[serde(default)]
     description: String,
+    #[serde(default)]
+    statement: Option<String>,
+    #[serde(default = "default_rule_level")]
+    level: RuleLevel,
+    #[serde(default)]
+    governed_by: Vec<String>,
+    #[serde(default)]
+    applies_to: Vec<BindingRole>,
+    #[serde(default)]
+    documents: Vec<String>,
+    #[serde(default)]
+    enforced_by: Vec<String>,
+    #[serde(default)]
+    evidenced_by: Vec<String>,
+    #[serde(default)]
     rules: BTreeMap<String, RuleInput>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -98,6 +124,10 @@ struct RequirementInput {
     verifies: RefList,
     #[serde(default)]
     proofs: Option<BTreeMap<String, ProofInput>>,
+    #[serde(default)]
+    when: Vec<String>,
+    #[serde(default)]
+    contract: Option<String>,
     #[serde(default)]
     criteria: BTreeMap<String, CriterionInput>,
 }
@@ -143,6 +173,8 @@ impl DeclaredStatus {
 struct CriterionInput {
     statement: String,
     #[serde(default)]
+    status: Option<DeclaredStatus>,
+    #[serde(default)]
     kind: Option<CriterionKind>,
     #[serde(default)]
     governed_by: Vec<String>,
@@ -153,6 +185,8 @@ struct CriterionInput {
     #[serde(default)]
     proofs: Option<BTreeMap<String, ProofInput>>,
     #[serde(default)]
+    when: Vec<String>,
+    #[serde(default)]
     contract: Option<String>,
 }
 
@@ -161,6 +195,10 @@ struct CriterionInput {
 struct ProofInput {
     #[serde(default)]
     verifies: RefList,
+    #[serde(default)]
+    observation: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -328,6 +366,13 @@ impl AuthoringDocument {
             let mut alias_to_facet = BTreeMap::new();
             for (facet, aliases) in &input.facets {
                 for alias in aliases {
+                    if !input.targets.contains_key(alias) {
+                        return Err(NormalizationError::Invalid {
+                            message: format!(
+                                "feature {id} facet {facet} refers to unknown target alias {alias}"
+                            ),
+                        });
+                    }
                     if alias_to_facet
                         .insert(alias.clone(), facet.clone())
                         .is_some()
@@ -344,7 +389,7 @@ impl AuthoringDocument {
                 let target_id = local_id(alias)?;
                 let reference = target_input.reference();
                 let parsed = parse_artifact_ref(reference)?;
-                let (path, selector, adapter) = target_parts(&parsed)?;
+                let (path, selector, adapter, provider) = target_parts(&parsed)?;
                 let facet = alias_to_facet.get(alias).cloned().unwrap_or_default();
                 let role = if !target_input.generated_from()?.is_empty()
                     || matches!(target_input, TargetInput::Details(details) if !matches!(details.generated_from, RefList::None))
@@ -358,6 +403,7 @@ impl AuthoringDocument {
                     adapter,
                     path: path.clone(),
                     selector,
+                    provider,
                     lifecycle: target_input.lifecycle(),
                     claims: Vec::new(),
                 };
@@ -436,7 +482,7 @@ impl AuthoringDocument {
                         ),
                     })?;
                 let parsed = parse_artifact_ref(exposed_ref)?;
-                let (path, selector, adapter) = target_parts(&parsed)?;
+                let (path, selector, adapter, provider) = target_parts(&parsed)?;
                 let target = BoundTargetRef {
                     binding: SpecAnchor {
                         item: feature_id.clone(),
@@ -450,6 +496,7 @@ impl AuthoringDocument {
                     adapter,
                     path,
                     selector,
+                    provider,
                     lifecycle: Default::default(),
                     claims: vec![TargetClaim::Exposes { target }],
                 });
@@ -482,7 +529,7 @@ impl AuthoringDocument {
                     target_ref(&value.source, &feature_id, &feature_aliases)?
                 } else {
                     let parsed = parse_artifact_ref(&value.source)?;
-                    let (path, selector, adapter) = target_parts(&parsed)?;
+                    let (path, selector, adapter, provider) = target_parts(&parsed)?;
                     let binding_id = safe_local_id(&format!("contract-{contract_id}"), "source");
                     let target_id = LocalId("source".into());
                     bindings.push(ArtifactBinding {
@@ -496,6 +543,7 @@ impl AuthoringDocument {
                             adapter,
                             path,
                             selector,
+                            provider,
                             lifecycle: Default::default(),
                             claims: Vec::new(),
                         }],
@@ -585,12 +633,14 @@ impl AuthoringDocument {
                 }
                 let one = CriterionInput {
                     statement: statement.clone(),
+                    status: None,
                     kind: input.kind,
                     governed_by: input.governed_by.clone(),
                     implements: input.implements.clone(),
                     verifies: input.verifies.clone(),
                     proofs: input.proofs.clone(),
-                    contract: None,
+                    when: input.when.clone(),
+                    contract: input.contract.clone(),
                 };
                 (vec![("default".to_string(), one)], true)
             } else {
@@ -598,15 +648,17 @@ impl AuthoringDocument {
                     || !matches!(input.implements, RefList::None)
                     || !matches!(input.verifies, RefList::None)
                     || input.proofs.is_some()
+                    || !input.when.is_empty()
+                    || input.contract.is_some()
                 {
                     return Err(NormalizationError::Invalid {
                         message: format!("requirement {id} has criterion fields but no statement"),
                     });
                 }
-                if input.criteria.is_empty() {
+                if input.criteria.len() < 2 {
                     return Err(NormalizationError::Invalid {
                         message: format!(
-                            "requirement {id} must define a statement or at least one criterion"
+                            "requirement {id} must define statement or at least two independent criteria"
                         ),
                     });
                 }
@@ -634,20 +686,61 @@ impl AuthoringDocument {
                         ),
                     });
                 }
+                let criterion_status = value
+                    .status
+                    .unwrap_or(input.status.unwrap_or(DeclaredStatus::Current));
+                if input.status == Some(DeclaredStatus::Planned)
+                    && criterion_status == DeclaredStatus::Current
+                {
+                    return Err(NormalizationError::Invalid {
+                        message: format!(
+                            "planned requirement {id} cannot contain current criterion {criterion_id}"
+                        ),
+                    });
+                }
                 let proof_verifications = if let Some(proofs) = &value.proofs {
-                    if proofs.is_empty() {
+                    if proofs.len() < 2 {
                         return Err(NormalizationError::Invalid {
                             message: format!(
-                                "criterion {id}#{criterion_id} proofs must not be empty"
+                                "criterion {id}#{criterion_id} proofs require at least two independent boundaries"
                             ),
                         });
                     }
                     proofs
                         .iter()
                         .map(|(proof_id, proof)| {
+                            let observation = proof
+                                .observation
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned);
+                            if proof.observation.is_some() && observation.is_none() {
+                                return Err(NormalizationError::Invalid {
+                                    message: format!(
+                                        "proof {proof_id} observation must not be empty"
+                                    ),
+                                });
+                            }
+                            if observation.is_some() && proof.scope.is_some() {
+                                return Err(NormalizationError::Invalid {
+                                    message: format!(
+                                        "proof {proof_id} cannot combine observation and scope"
+                                    ),
+                                });
+                            }
+                            let scope = proof
+                                .scope
+                                .as_deref()
+                                .map(|reference| {
+                                    target_ref(reference, &requirement_id, &feature_aliases)
+                                })
+                                .transpose()?;
                             Ok((
                                 local_id(proof_id)?,
                                 proof.verifies.values("proof.verifies")?,
+                                observation,
+                                scope,
                             ))
                         })
                         .collect::<Result<Vec<_>, NormalizationError>>()?
@@ -655,12 +748,16 @@ impl AuthoringDocument {
                     vec![(
                         LocalId("default".into()),
                         value.verifies.values("verifies")?,
+                        None,
+                        None,
                     )]
                 };
                 let proofs = proof_verifications
                     .iter()
-                    .map(|(proof_id, _)| Proof {
+                    .map(|(proof_id, _, observation, scope)| Proof {
                         id: proof_id.clone(),
+                        observation: observation.clone(),
+                        scope: scope.clone(),
                     })
                     .collect();
                 let mut governed_by = input
@@ -677,9 +774,11 @@ impl AuthoringDocument {
                 );
                 let criterion = Criterion {
                     id: local,
+                    status: criterion_status.semantic(),
                     kind: value.kind.unwrap_or(CriterionKind::Behavior),
                     statement: value.statement.clone(),
                     governed_by,
+                    when: normalize_when(&value.when)?,
                     proofs,
                 };
                 if let Some(contract_ref) = &value.contract {
@@ -733,7 +832,7 @@ impl AuthoringDocument {
                                 ),
                             });
                         } else {
-                            let (path, selector, adapter) = target_parts(&parsed)?;
+                            let (path, selector, adapter, provider) = target_parts(&parsed)?;
                             let synthetic_id = structural_feature_id(&key);
                             let target_id = LocalId("implementation".into());
                             let feature = Feature {
@@ -752,6 +851,7 @@ impl AuthoringDocument {
                                         adapter,
                                         path,
                                         selector,
+                                        provider,
                                         lifecycle: Default::default(),
                                         claims: Vec::new(),
                                     }],
@@ -811,7 +911,7 @@ impl AuthoringDocument {
                 .iter_mut()
                 .find(|requirement| requirement.id == requirement_id)
                 .expect("requirement present");
-            for (proof_id, references) in proofs {
+            for (proof_id, references, _, _) in proofs {
                 if references.is_empty() {
                     continue;
                 }
@@ -820,12 +920,13 @@ impl AuthoringDocument {
                     .enumerate()
                     .map(|(index, reference)| {
                         let parsed = parse_artifact_ref(reference)?;
-                        let (path, selector, adapter) = target_parts(&parsed)?;
+                        let (path, selector, adapter, provider) = target_parts(&parsed)?;
                         Ok(ArtifactTarget {
                             id: LocalId(format!("owner-{}", index + 1)),
                             adapter,
                             path,
                             selector,
+                            provider,
                             lifecycle: Default::default(),
                             claims: vec![TargetClaim::Verifies {
                                 proof: ProofRef {
@@ -849,13 +950,44 @@ impl AuthoringDocument {
 
         for (id, input) in &self.source.philosophies {
             let philosophy_id = spec_id(id)?;
-            if input.principles.is_empty() {
-                return Err(NormalizationError::Invalid {
-                    message: format!("philosophy {id} must contain a principle"),
-                });
-            }
-            let principles = input
-                .principles
+            let principle_inputs = if let Some(statement) = &input.statement {
+                if !input.principles.is_empty() {
+                    return Err(NormalizationError::Invalid {
+                        message: format!(
+                            "philosophy {id} cannot combine statement with principles"
+                        ),
+                    });
+                }
+                vec![(
+                    "default".to_owned(),
+                    PrincipleInput {
+                        statement: statement.clone(),
+                        applies_to: input.applies_to.clone(),
+                        documents: input.documents.clone(),
+                    },
+                )]
+            } else {
+                if !input.applies_to.is_empty() || !input.documents.is_empty() {
+                    return Err(NormalizationError::Invalid {
+                        message: format!(
+                            "philosophy {id} direct principle fields require statement"
+                        ),
+                    });
+                }
+                if input.principles.len() < 2 {
+                    return Err(NormalizationError::Invalid {
+                        message: format!(
+                            "philosophy {id} must define statement or at least two independent principles"
+                        ),
+                    });
+                }
+                input
+                    .principles
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            };
+            let principles = principle_inputs
                 .iter()
                 .map(|(principle_id, principle)| {
                     Ok(Principle {
@@ -866,7 +998,7 @@ impl AuthoringDocument {
                 })
                 .collect::<Result<Vec<_>, NormalizationError>>()?;
             let mut bindings = Vec::new();
-            for (principle_id, principle) in &input.principles {
+            for (principle_id, principle) in &principle_inputs {
                 if !principle.documents.is_empty() {
                     let anchor = SpecAnchor {
                         item: philosophy_id.clone(),
@@ -895,13 +1027,50 @@ impl AuthoringDocument {
         }
         for (id, input) in &self.source.policies {
             let policy_id = spec_id(id)?;
-            if input.rules.is_empty() {
-                return Err(NormalizationError::Invalid {
-                    message: format!("policy {id} must contain a rule"),
-                });
-            }
-            let rules = input
-                .rules
+            let rule_inputs = if let Some(statement) = &input.statement {
+                if !input.rules.is_empty() {
+                    return Err(NormalizationError::Invalid {
+                        message: format!("policy {id} cannot combine statement with rules"),
+                    });
+                }
+                vec![(
+                    "default".to_owned(),
+                    RuleInput {
+                        statement: statement.clone(),
+                        level: input.level,
+                        governed_by: input.governed_by.clone(),
+                        applies_to: input.applies_to.clone(),
+                        documents: input.documents.clone(),
+                        enforced_by: input.enforced_by.clone(),
+                        evidenced_by: input.evidenced_by.clone(),
+                    },
+                )]
+            } else {
+                if input.level != RuleLevel::Must
+                    || !input.governed_by.is_empty()
+                    || !input.applies_to.is_empty()
+                    || !input.documents.is_empty()
+                    || !input.enforced_by.is_empty()
+                    || !input.evidenced_by.is_empty()
+                {
+                    return Err(NormalizationError::Invalid {
+                        message: format!("policy {id} direct rule fields require statement"),
+                    });
+                }
+                if input.rules.len() < 2 {
+                    return Err(NormalizationError::Invalid {
+                        message: format!(
+                            "policy {id} must define statement or at least two independent rules"
+                        ),
+                    });
+                }
+                input
+                    .rules
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            };
+            let rules = rule_inputs
                 .iter()
                 .map(|(rule_id, rule)| {
                     Ok(Rule {
@@ -921,7 +1090,7 @@ impl AuthoringDocument {
                 })
                 .collect::<Result<Vec<_>, NormalizationError>>()?;
             let mut bindings = Vec::new();
-            for (rule_id, rule) in &input.rules {
+            for (rule_id, rule) in &rule_inputs {
                 let anchor = SpecAnchor {
                     item: policy_id.clone(),
                     kind: LocalAnchorKind::Rule,
@@ -1020,12 +1189,13 @@ fn relation_binding(
         .enumerate()
         .map(|(index, reference)| {
             let parsed = parse_artifact_ref(reference)?;
-            let (path, selector, adapter) = target_parts(&parsed)?;
+            let (path, selector, adapter, provider) = target_parts(&parsed)?;
             Ok(ArtifactTarget {
                 id: LocalId(format!("target-{}", index + 1)),
                 adapter,
                 path,
                 selector,
+                provider,
                 lifecycle: Default::default(),
                 claims: vec![claim.clone()],
             })
@@ -1045,6 +1215,7 @@ fn relation_binding(
 struct ArtifactRef {
     path: RepoPath,
     selector: ExactSelector,
+    provider: Option<String>,
     canonical: String,
 }
 fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
@@ -1052,15 +1223,136 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
     let path = RepoPath::new(path).map_err(|message| NormalizationError::Invalid {
         message: format!("invalid artifact reference {value}: {message}"),
     })?;
-    let selector = if fragment == "file" {
-        ExactSelector::File
+    let mut fragments = fragment.split('&');
+    let selector_fragment = fragments.next().unwrap_or("file");
+    let mut qualifiers = BTreeMap::<&str, &str>::new();
+    let qualifier_fragments = fragments.collect::<Vec<_>>();
+    for (position, qualifier) in qualifier_fragments.iter().enumerate() {
+        let (key, raw_value) =
+            qualifier
+                .split_once('=')
+                .ok_or_else(|| NormalizationError::Invalid {
+                    message: format!("invalid artifact qualifier in {value}"),
+                })?;
+        if !matches!(key, "provider" | "harness" | "suite" | "project") {
+            return Err(NormalizationError::Invalid {
+                message: format!("unknown artifact qualifier {key} in {value}"),
+            });
+        }
+        if qualifiers.insert(key, raw_value).is_some() {
+            return Err(NormalizationError::Invalid {
+                message: format!("duplicate artifact qualifier {key} in {value}"),
+            });
+        }
+        if key == "provider" && position + 1 != qualifier_fragments.len() {
+            return Err(NormalizationError::Invalid {
+                message: format!("provider must be the final artifact qualifier in {value}"),
+            });
+        }
+    }
+    let provider = qualifiers
+        .get("provider")
+        .map(|raw| percent_decode(raw))
+        .transpose()?
+        .map(|provider| provider.trim().to_owned());
+    if provider.as_deref().is_some_and(str::is_empty) {
+        return Err(NormalizationError::Invalid {
+            message: "provider qualifier must not be empty".into(),
+        });
+    }
+    let test_qualifiers = if selector_fragment == "file" {
+        if qualifiers.keys().any(|key| *key != "provider") {
+            return Err(NormalizationError::Invalid {
+                message: format!("test qualifier used with file selector in {value}"),
+            });
+        }
+        TestQualifiers::default()
     } else {
-        let (kind, encoded) =
-            fragment
+        let (kind, _encoded) =
+            selector_fragment
                 .split_once('=')
                 .ok_or_else(|| NormalizationError::Invalid {
                     message: format!("invalid artifact selector in {value}"),
                 })?;
+        if kind != "test" && qualifiers.keys().any(|key| *key != "provider") {
+            return Err(NormalizationError::Invalid {
+                message: format!("native test qualifier used with {kind} selector in {value}"),
+            });
+        }
+        if kind == "test" {
+            let extension = path
+                .as_path()
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let is_rust = extension == "rs";
+            let is_js = matches!(
+                extension.as_str(),
+                "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
+            );
+            let has_harness = qualifiers.contains_key("harness");
+            let has_js_qualifier =
+                qualifiers.contains_key("suite") || qualifiers.contains_key("project");
+            if (has_harness && !is_rust) || (has_js_qualifier && !is_js) {
+                return Err(NormalizationError::Invalid {
+                    message: format!(
+                        "native test qualifier does not apply to {} in {value}",
+                        path.to_string_lossy()
+                    ),
+                });
+            }
+            if has_harness && has_js_qualifier {
+                return Err(NormalizationError::Invalid {
+                    message: format!(
+                        "Rust and JS/TS test qualifiers cannot be combined in {value}"
+                    ),
+                });
+            }
+            let harness = qualifiers
+                .get("harness")
+                .map(|raw| percent_decode(raw))
+                .transpose()?
+                .map(|decoded| normalize_harness_qualifier(&decoded))
+                .transpose()?;
+            let suite = qualifiers
+                .get("suite")
+                .map(|raw| {
+                    raw.split('/')
+                        .map(percent_decode)
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            if suite.iter().any(String::is_empty) {
+                return Err(NormalizationError::Invalid {
+                    message: "suite qualifier must contain non-empty literal names".into(),
+                });
+            }
+            let project = qualifiers
+                .get("project")
+                .map(|raw| {
+                    let decoded = percent_decode(raw)?;
+                    RepoPath::new(decoded).map_err(|message| NormalizationError::Invalid {
+                        message: format!("invalid test project path: {message}"),
+                    })
+                })
+                .transpose()?;
+            TestQualifiers {
+                harness,
+                suite,
+                project,
+            }
+        } else {
+            TestQualifiers::default()
+        }
+    };
+    let selector = if selector_fragment == "file" {
+        ExactSelector::File
+    } else {
+        let (kind, encoded) = selector_fragment
+            .split_once('=')
+            .expect("selector shape checked above");
         let decoded = percent_decode(encoded)?;
         if decoded.is_empty() && kind != "pointer" {
             return Err(NormalizationError::Invalid {
@@ -1069,7 +1361,10 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
         }
         match kind {
             "symbol" => ExactSelector::Symbol { name: decoded },
-            "test" => ExactSelector::Test { name: decoded },
+            "test" => ExactSelector::Test {
+                name: decoded,
+                qualifiers: test_qualifiers,
+            },
             "heading" => ExactSelector::Heading { value: decoded },
             "pointer" => ExactSelector::JsonPointer { value: decoded },
             "marker" => ExactSelector::Marker { value: decoded },
@@ -1092,16 +1387,21 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
             }
         }
     };
-    let canonical = format!("{}#{}", path.to_string_lossy(), selector_key(&selector));
+    let mut canonical = format!("{}#{}", path.to_string_lossy(), selector_key(&selector));
+    if let Some(provider) = &provider {
+        canonical.push_str("&provider=");
+        canonical.push_str(&percent_encode(provider));
+    }
     Ok(ArtifactRef {
         path,
         selector,
+        provider,
         canonical,
     })
 }
 fn target_parts(
     reference: &ArtifactRef,
-) -> Result<(RepoPath, ExactSelector, String), NormalizationError> {
+) -> Result<(RepoPath, ExactSelector, String, Option<String>), NormalizationError> {
     let extension = reference
         .path
         .as_path()
@@ -1134,22 +1434,80 @@ fn target_parts(
             _ => "declared",
         }
     };
+    let adapter = reference.provider.as_deref().unwrap_or(adapter);
     Ok((
         reference.path.clone(),
         reference.selector.clone(),
         adapter.into(),
+        reference.provider.clone(),
     ))
 }
 fn selector_key(selector: &ExactSelector) -> String {
     match selector {
         ExactSelector::File => "file".into(),
-        ExactSelector::Symbol { name } => format!("symbol={name}"),
-        ExactSelector::Test { name } => format!("test={name}"),
-        ExactSelector::Heading { value } => format!("heading={value}"),
-        ExactSelector::JsonPointer { value } => format!("pointer={value}"),
-        ExactSelector::Marker { value } => format!("marker={value}"),
-        ExactSelector::Operation { method, path } => format!("operation={method} {path}"),
+        ExactSelector::Symbol { name } => format!("symbol={}", percent_encode(name)),
+        ExactSelector::Test { name, qualifiers } => {
+            let mut key = format!("test={}", percent_encode(name));
+            if let Some(harness) = &qualifiers.harness {
+                key.push_str("&harness=");
+                key.push_str(&percent_encode(harness));
+            }
+            if !qualifiers.suite.is_empty() {
+                key.push_str("&suite=");
+                key.push_str(
+                    &qualifiers
+                        .suite
+                        .iter()
+                        .map(|part| percent_encode(part))
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                );
+            }
+            if let Some(project) = &qualifiers.project {
+                key.push_str("&project=");
+                key.push_str(&percent_encode(&project.to_string_lossy()));
+            }
+            key
+        }
+        ExactSelector::Heading { value } => format!("heading={}", percent_encode(value)),
+        ExactSelector::JsonPointer { value } => format!("pointer={}", percent_encode(value)),
+        ExactSelector::Marker { value } => format!("marker={}", percent_encode(value)),
+        ExactSelector::Operation { method, path } => format!(
+            "operation={}%20{}",
+            percent_encode(method),
+            percent_encode(path)
+        ),
     }
+}
+
+fn normalize_harness_qualifier(value: &str) -> Result<String, NormalizationError> {
+    let (manifest, target) = value
+        .split_once("::")
+        .ok_or_else(|| NormalizationError::Invalid {
+            message: "harness qualifier must be manifest-path::native-target".into(),
+        })?;
+    let manifest = RepoPath::new(manifest).map_err(|message| NormalizationError::Invalid {
+        message: format!("invalid harness manifest path: {message}"),
+    })?;
+    if !manifest.to_string_lossy().ends_with("Cargo.toml") || target.trim().is_empty() {
+        return Err(NormalizationError::Invalid {
+            message: "harness qualifier must name a Cargo.toml and native target".into(),
+        });
+    }
+    Ok(format!("{}::{}", manifest.to_string_lossy(), target.trim()))
+}
+
+fn percent_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 fn canonical_ref(reference: &str) -> String {
     parse_artifact_ref(reference)
@@ -1173,11 +1531,6 @@ fn percent_decode(value: &str) -> Result<String, NormalizationError> {
                 .ok_or_else(|| NormalizationError::Invalid {
                     message: "invalid percent escape".into(),
                 })?;
-            if hex == b'/' || hex == b'\\' {
-                return Err(NormalizationError::Invalid {
-                    message: "encoded path separators are not allowed".into(),
-                });
-            }
             output.push(hex);
             i += 3;
         } else {
@@ -1277,6 +1630,26 @@ fn parse_ownership_ref(
     .into();
     Ok((path, adapter, selector))
 }
+
+fn normalize_when(values: &[String]) -> Result<Vec<String>, NormalizationError> {
+    let mut normalized = values
+        .iter()
+        .map(|value| value.trim().to_owned())
+        .collect::<Vec<_>>();
+    if normalized.iter().any(String::is_empty) {
+        return Err(NormalizationError::Invalid {
+            message: "when must contain non-empty inventory profile IDs".into(),
+        });
+    }
+    normalized.sort();
+    if normalized.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(NormalizationError::Invalid {
+            message: "when must not repeat inventory profile IDs".into(),
+        });
+    }
+    Ok(normalized)
+}
+
 fn ownership_parts(
     parsed: &(RepoPath, String, OwnershipSelector),
 ) -> Result<(RepoPath, OwnershipSelector, String), NormalizationError> {
@@ -1420,6 +1793,39 @@ mod tests {
     }
 
     #[test]
+    fn single_governance_layers_use_default_anchors_and_split_layers_require_two_items() {
+        let document = AuthoringDocument::parse(
+            "philosophies:\n  PHIL-BASE-001:\n    statement: Decisions preserve distinct meaning.\n    applies_to: [product]\npolicies:\n  POL-BASE-001:\n    statement: Saved content remains stable.\n    governed_by: [PHIL-BASE-001#principle.default]\n    applies_to: [implementation]\nrequirements:\n  REQ-BASE-001:\n    statement: A retry does not add history.\n    governed_by: [POL-BASE-001#rule.default]\n    implements: src/store.rs#symbol=save_once\n",
+        )
+        .unwrap();
+        let result = document.normalize().unwrap();
+        let SemanticDocument::Philosophies { philosophies, .. } = &result.semantic[0] else {
+            panic!("philosophy")
+        };
+        assert_eq!(philosophies[0].principles[0].id.0, "default");
+        let SemanticDocument::Policies { policies, .. } = &result.semantic[1] else {
+            panic!("policy")
+        };
+        assert_eq!(policies[0].rules[0].id.0, "default");
+        let SemanticDocument::Requirements { requirements, .. } = &result.semantic[2] else {
+            panic!("requirement")
+        };
+        assert_eq!(requirements[0].criteria[0].id.0, "default");
+
+        for source in [
+            "philosophies: { PHIL-X-001: { principles: { one: { statement: x } } } }\n",
+            "policies: { POL-X-001: { rules: { one: { statement: x } } } }\n",
+            "requirements: { REQ-X-001: { criteria: { one: { statement: x } } } }\n",
+        ] {
+            let document = AuthoringDocument::parse(source).unwrap();
+            assert!(
+                document.normalize().is_err(),
+                "single-item split form must be rejected: {source}"
+            );
+        }
+    }
+
+    #[test]
     fn explicit_proofs_replace_the_implicit_proof_and_own_independent_targets() {
         let document = AuthoringDocument::parse(
             "requirements:\n  REQ-PORTABLE-001:\n    statement: Knowledge reopens across environments.\n    implements: src/store.rs#symbol=reopen\n    proofs:\n      local:\n        verifies: tests/store.rs#test=local_reopen\n      released-cli:\n        verifies: tests/cli.rs#test=released_cli_reopen\n",
@@ -1450,6 +1856,105 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(proof_ids, ["local", "released-cli"]);
+    }
+
+    #[test]
+    fn proof_boundaries_and_profile_applicability_survive_normalization() {
+        let document = AuthoringDocument::parse(
+            "features:\n  FEAT-PORTABLE-001:\n    targets:\n      reopen: src/store.rs#symbol=reopen\n      packaged: cli/src/main.rs#symbol=run\nrequirements:\n  REQ-PORTABLE-001:\n    statement: Knowledge reopens in every supported environment.\n    when: [linux, macos]\n    implements: spec:FEAT-PORTABLE-001#target.reopen\n    proofs:\n      local:\n        observation: A separate local process reopens the persisted value.\n        verifies: tests/store.rs#test=local_reopen\n      packaged:\n        scope: spec:FEAT-PORTABLE-001#target.packaged\n        verifies: tests/cli.rs#test=packaged_reopen\n",
+        )
+        .unwrap();
+        let result = document.normalize().unwrap();
+        let SemanticDocument::Requirements { requirements, .. } = &result.semantic[0] else {
+            panic!("requirement")
+        };
+        let criterion = &requirements[0].criteria[0];
+        assert_eq!(criterion.when, ["linux", "macos"]);
+        assert_eq!(
+            criterion.proofs[0].observation.as_deref(),
+            Some("A separate local process reopens the persisted value.")
+        );
+        assert!(criterion.proofs[0].scope.is_none());
+        assert_eq!(
+            criterion.proofs[1]
+                .scope
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("FEAT-PORTABLE-001#binding.implementation/target.packaged")
+        );
+    }
+
+    #[test]
+    fn when_rejects_empty_and_duplicate_profile_ids() {
+        let empty =
+            AuthoringDocument::parse("requirements: { REQ-X-001: { statement: x, when: [''] } }\n")
+                .unwrap();
+        assert!(
+            empty
+                .normalize()
+                .unwrap_err()
+                .to_string()
+                .contains("non-empty")
+        );
+        let duplicate = AuthoringDocument::parse(
+            "requirements: { REQ-X-001: { statement: x, when: [default, default] } }\n",
+        )
+        .unwrap();
+        assert!(
+            duplicate
+                .normalize()
+                .unwrap_err()
+                .to_string()
+                .contains("repeat")
+        );
+    }
+
+    #[test]
+    fn artifact_ref_qualifiers_are_typed_decoded_once_and_canonical() {
+        let parsed = parse_artifact_ref(
+            "tests/save.test.ts#test=restores&suite=Persistence%2FRecovery/Retry&project=apps%2Fweb%2Fpackage.json",
+        )
+        .unwrap();
+        let ExactSelector::Test { qualifiers, .. } = &parsed.selector else {
+            panic!("native test selector")
+        };
+        assert_eq!(qualifiers.suite, ["Persistence/Recovery", "Retry"]);
+        assert_eq!(
+            qualifiers.project.as_ref().unwrap().to_string_lossy(),
+            "apps/web/package.json"
+        );
+        assert_eq!(
+            parsed.canonical,
+            "tests/save.test.ts#test=restores&suite=Persistence%2FRecovery/Retry&project=apps%2Fweb%2Fpackage.json"
+        );
+
+        let provider = parse_artifact_ref("Cargo.toml#file&provider=rust").unwrap();
+        assert_eq!(target_parts(&provider).unwrap().2, "rust");
+        assert_eq!(target_parts(&provider).unwrap().3.as_deref(), Some("rust"));
+    }
+
+    #[test]
+    fn artifact_ref_rejects_unknown_duplicate_and_meaningless_qualifiers() {
+        for value in [
+            "tests/save.test.ts#test=restores&runner=vitest",
+            "tests/save.test.ts#test=restores&suite=one&suite=two",
+            "tests/save.test.ts#test=restores&provider=typescript&suite=one",
+            "src/save.rs#test=restores&suite=one",
+            "tests/save.test.ts#symbol=save&suite=one",
+        ] {
+            assert!(parse_artifact_ref(value).is_err(), "accepted {value}");
+        }
+    }
+
+    #[test]
+    fn feature_facets_must_reference_declared_target_aliases() {
+        let document = AuthoringDocument::parse(
+            "features:\n  FEAT-SAVE-001:\n    targets:\n      commit: src/save.rs#symbol=save_once\n    facets:\n      storage: [missing]\n",
+        )
+        .unwrap();
+        let error = document.normalize().expect_err("unknown facet alias");
+        assert!(error.to_string().contains("unknown target alias missing"));
     }
 
     #[test]

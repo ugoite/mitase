@@ -122,17 +122,16 @@ case "$release_line" in
       validate workspace "$v2_fixture" --format json
 
     "$binary" report graph "$fixture" >"$temp_dir/graph.json"
-    "$binary" report proofs "$fixture" >"$temp_dir/proofs.json"
-    CONTRACT_PATH="$temp_dir/graph.json" PROOF_PATH="$temp_dir/proofs.json" python3 - <<'PY'
+    CONTRACT_PATH="$temp_dir/graph.json" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
 
 graph = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
-proofs = json.loads(Path(os.environ["PROOF_PATH"]).read_text(encoding="utf-8"))
-if graph.get("schema_version") != "mitase/cli/v2" or not graph.get("items"):
+data = graph.get("data", {})
+if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph" or not data.get("items"):
     raise SystemExit("package smoke graph report is invalid")
-if proofs.get("schema_version") != "mitase/cli/v2" or not proofs.get("obligations"):
+if not data.get("proofs", {}).get("obligations"):
     raise SystemExit("package smoke proof report is invalid")
 PY
 

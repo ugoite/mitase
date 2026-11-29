@@ -9,10 +9,6 @@ description: "Initialize missing Mitase configuration and specification-root met
 
 Initialize missing Mitase configuration and specification-root metadata without authoring normative meaning or implementation files.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-INIT-001#binding.facet-bootstrap
@@ -30,24 +26,28 @@ Initialize missing Mitase configuration and specification-root metadata without 
 
 ## Bindings
 
-- **id**: FEAT-INIT-001#binding.facet-bootstrap
-  - **role**: implementation
-  - **facet**: bootstrap
-  - **responsibility**: (empty)
+- **facet**: bootstrap
+  - **id**: FEAT-INIT-001#binding.facet-bootstrap
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-INIT-001#binding.facet-bootstrap/target.init-plan
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:src/init.rs::init::plan_init
+      - **claims**:
+        - **criterion**: REQ-INIT-001#criterion.workspace-bootstrap-cli
+          - **kind**: satisfies
+        - **criterion**: REQ-INIT-001#criterion.workspace-bootstrap-plan
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-INIT-001#binding.facet-bootstrap/target.init-plan
+      - **lifecycle**: present
       - **path**: src/init.rs
       - **selector**:
         - **kind**: symbol
         - **name**: plan_init
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:src/init.rs::init::plan_init
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-INIT-001#criterion.workspace-bootstrap-cli
-        - **kind**: satisfies
-          - **criterion**: REQ-INIT-001#criterion.workspace-bootstrap-plan
+
+## Status
+
+- implemented

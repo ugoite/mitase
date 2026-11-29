@@ -55,6 +55,22 @@ pub struct ArtifactUnit {
     /// comparison retain semantic identity without line-based heuristics.
     #[serde(default)]
     pub structural_digest: String,
+    /// Structured native-test ownership identity when this unit is a test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_test: Option<NativeTestIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestIdentity {
+    pub provider: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suite: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<RepoPath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -99,6 +115,10 @@ pub struct SourceSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResolution {
     pub identity: String,
+    pub suite: Vec<String>,
+    pub provider: String,
+    pub project: Option<RepoPath>,
+    pub harness: Option<String>,
     pub byte_start: usize,
     pub byte_end: usize,
     pub line_start: usize,
@@ -145,13 +165,52 @@ pub fn resolve_test_in_path(
 
 /// Resolve a unique identity from one source discovery without reparsing.
 pub fn resolve_test_from_tests(tests: &[TestResolution], name: &str) -> Result<TestResolution> {
+    resolve_test_from_tests_with_qualifiers(tests, name, &Default::default())
+}
+
+pub fn resolve_test_from_tests_with_qualifiers(
+    tests: &[TestResolution],
+    name: &str,
+    qualifiers: &mitase_spec_model::TestQualifiers,
+) -> Result<TestResolution> {
     if name.trim().is_empty() {
         bail!("test selector must not be empty");
     }
-    let matches = tests
+    let name_matches = tests
         .iter()
         .filter(|test| test.identity == name)
         .collect::<Vec<_>>();
+    let mut matches = name_matches;
+    if !qualifiers.suite.is_empty() {
+        let before = matches.len();
+        matches.retain(|test| test.suite == qualifiers.suite);
+        if matches.is_empty() {
+            bail!("test {name} not found");
+        }
+        if matches.len() == before {
+            bail!("suite qualifier is unnecessary for test {name}");
+        }
+    }
+    if let Some(project) = &qualifiers.project {
+        let before = matches.len();
+        matches.retain(|test| test.project.as_ref() == Some(project));
+        if matches.is_empty() {
+            bail!("test {name} not found");
+        }
+        if matches.len() == before {
+            bail!("project qualifier is unnecessary for test {name}");
+        }
+    }
+    if let Some(harness) = &qualifiers.harness {
+        let before = matches.len();
+        matches.retain(|test| test.harness.as_ref() == Some(harness));
+        if matches.is_empty() {
+            bail!("test {name} not found");
+        }
+        if matches.len() == before {
+            bail!("harness qualifier is unnecessary for test {name}");
+        }
+    }
     match matches.as_slice() {
         [] => bail!("test {name} not found"),
         [test] => Ok((*test).clone()),
@@ -320,6 +379,10 @@ fn discover_rust_tests(source: &str) -> Result<Vec<TestResolution>> {
                 .join("::");
             self.tests.push(TestResolution {
                 identity,
+                suite: Vec::new(),
+                provider: "rust".into(),
+                project: None,
+                harness: None,
                 byte_start,
                 byte_end,
                 line_start: start.line.max(1),
@@ -363,6 +426,28 @@ fn package_manifest_for_path(root: &Path, path: &RepoPath) -> Option<(PathBuf, s
             break;
         }
         directory = directory.parent().unwrap_or_else(|| Path::new(""));
+    }
+    None
+}
+
+fn javascript_project_for_path(root: &Path, path: &RepoPath, provider: &str) -> Option<RepoPath> {
+    let directory = path.as_path().parent()?;
+    let config_name = if provider == "deno" {
+        "deno.json"
+    } else {
+        "package.json"
+    };
+    let mut candidate = directory;
+    loop {
+        let config = root.join(candidate).join(config_name);
+        if config.is_file() {
+            let relative = config.strip_prefix(root).ok()?;
+            return RepoPath::from_path(relative).ok();
+        }
+        if candidate.as_os_str().is_empty() {
+            break;
+        }
+        candidate = candidate.parent().unwrap_or_else(|| Path::new(""));
     }
     None
 }
@@ -605,6 +690,17 @@ enum JavaScriptTestFramework {
     Node,
     Playwright,
     Vitest,
+}
+
+impl JavaScriptTestFramework {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Deno => "deno",
+            Self::Node => "node:test",
+            Self::Playwright => "playwright",
+            Self::Vitest => "vitest",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1312,6 +1408,7 @@ fn javascript_tests_in_tree(
         deno_eligible: bool,
         candidates: Vec<Candidate>,
         focused_file: bool,
+        suites: Vec<String>,
     }
 
     impl Visitor<'_> {
@@ -1352,6 +1449,18 @@ fn javascript_tests_in_tree(
                 }
                 if is_javascript_suite_call(function, self.source, self.bindings) {
                     if let Some(arguments) = node.child_by_field_name("arguments") {
+                        let Some(title) = arguments
+                            .named_child(0)
+                            .filter(|title| title.kind() == "string")
+                        else {
+                            // A dynamic suite name cannot be used as an exact
+                            // native identity, so tests below it are not owners.
+                            return Ok(());
+                        };
+                        let suite = javascript_string_value(&self.source[title.byte_range()])?;
+                        if suite.trim().is_empty() {
+                            return Ok(());
+                        }
                         for callback in
                             arguments
                                 .named_children(&mut arguments.walk())
@@ -1360,7 +1469,9 @@ fn javascript_tests_in_tree(
                                 })
                         {
                             if let Some(body) = callback.child_by_field_name("body") {
+                                self.suites.push(suite.clone());
                                 self.visit(body, registration_scope, focused_scope || is_focused)?;
+                                self.suites.pop();
                             }
                         }
                     }
@@ -1426,6 +1537,13 @@ fn javascript_tests_in_tree(
                     self.candidates.push(Candidate {
                         test: TestResolution {
                             identity: name,
+                            suite: self.suites.clone(),
+                            provider: framework
+                                .map(JavaScriptTestFramework::id)
+                                .unwrap_or("deno")
+                                .to_owned(),
+                            project: None,
+                            harness: None,
                             byte_start: node.start_byte(),
                             byte_end: node.end_byte(),
                             line_start: node.start_position().row + 1,
@@ -1454,6 +1572,7 @@ fn javascript_tests_in_tree(
         deno_eligible,
         candidates: Vec::new(),
         focused_file: false,
+        suites: Vec::new(),
     };
     visitor.visit(root, true, false)?;
     let focused_file = visitor.focused_file;
@@ -1739,6 +1858,7 @@ fn openapi_operations(context: &InventoryContext, path: PathBuf) -> Result<Vec<A
                     // the rename corroborator while deliberately omitting the
                     // path so GET /old -> GET /new remains an endpoint rename.
                     structural_digest: openapi_structural_digest(method, &serialized),
+                    native_test: None,
                 });
             }
         }
@@ -1809,6 +1929,7 @@ fn collect_schema_nodes(
             },
             digest: digest(&serialized),
             structural_digest: digest(&serialized),
+            native_test: None,
         });
     }
     match value {
@@ -1906,6 +2027,7 @@ fn markdown_headings(context: &InventoryContext, path: PathBuf) -> Result<Vec<Ar
                     .collect::<String>()
                     .as_bytes(),
             ),
+            native_test: None,
         });
     }
     Ok(units)
@@ -1967,6 +2089,7 @@ fn unit(context: &InventoryContext, adapter: &str, path: PathBuf) -> Result<Arti
         },
         digest: digest(&bytes),
         structural_digest: digest(&bytes),
+        native_test: None,
     })
 }
 
@@ -2037,6 +2160,7 @@ pub fn explicit_marker_units(
                 },
                 digest: digest(marker.as_bytes()),
                 structural_digest: digest(marker.as_bytes()),
+                native_test: None,
             });
         }
     }
@@ -2359,6 +2483,7 @@ fn html_marker_units(context: &InventoryContext, path: PathBuf) -> Result<Vec<Ar
             },
             digest: digest(marker.as_bytes()),
             structural_digest: digest(marker.as_bytes()),
+            native_test: None,
         });
     }
     Ok(units)
@@ -2457,6 +2582,7 @@ fn source_symbol_units(
                 },
                 digest: digest(&source.as_bytes()[start..end.max(start + 1)]),
                 structural_digest: structural_digest(&source[start..end.max(start + 1)], name),
+                native_test: None,
             });
         };
         // Discover declarations before export clauses. This makes `export { foo
@@ -2523,7 +2649,7 @@ fn source_symbol_units(
     let mut test_occurrences = BTreeMap::<String, usize>::new();
     let test_language = javascript_language(adapter, javascript_test_uses_tsx(adapter, &repo_path));
     let frameworks = configured_javascript_test_frameworks(context, &repo_path);
-    let tests = if frameworks.is_empty() {
+    let mut tests = if frameworks.is_empty() {
         Vec::new()
     } else if source_language == test_language {
         javascript_tests_in_tree(tree.root_node(), &source, Some(&frameworks))?
@@ -2535,6 +2661,10 @@ fn source_symbol_units(
             Some(&frameworks),
         )?
     };
+    for test in &mut tests {
+        test.project =
+            javascript_project_for_path(&context.workspace_root, &repo_path, &test.provider);
+    }
     for test in tests {
         let occurrence = test_occurrences.entry(test.identity.clone()).or_insert(0);
         let identity_occurrence = *occurrence;
@@ -2573,6 +2703,7 @@ fn source_symbol_units(
                     },
                     digest: digest(&source.as_bytes()[start..end]),
                     structural_digest: digest(&source.as_bytes()[start..end]),
+                    native_test: None,
                 });
             }
         }
@@ -2715,6 +2846,7 @@ fn source_text_symbol_units(
                 excerpt,
                 identity.rsplit("::").next().unwrap_or(&identity),
             ),
+            native_test: None,
         });
     }
     Ok(units)
@@ -2737,11 +2869,15 @@ fn test_unit(
     occurrence: usize,
 ) -> ArtifactUnit {
     let excerpt = &source[test.byte_start..test.byte_end];
-    let identity = format!(
+    let mut identity = format!(
         "{adapter}:{}::test::{}@{occurrence}",
         path.to_string_lossy(),
         test.identity,
     );
+    if let Some(harness) = &test.harness {
+        identity.push_str("::harness::");
+        identity.push_str(harness);
+    }
     ArtifactUnit {
         adapter: adapter.into(),
         path: path.clone(),
@@ -2757,6 +2893,13 @@ fn test_unit(
         },
         digest: digest(excerpt.as_bytes()),
         structural_digest: structural_digest(excerpt, &test.identity),
+        native_test: Some(NativeTestIdentity {
+            provider: test.provider,
+            name: test.identity,
+            suite: test.suite,
+            project: test.project,
+            harness: test.harness,
+        }),
     }
 }
 
@@ -2853,8 +2996,11 @@ fn discover_rust(
     let mut support_files = Vec::new();
     let mut file_visibility = BTreeMap::new();
     let mut file_activity = BTreeMap::new();
+    let mut file_harnesses = BTreeMap::<PathBuf, BTreeSet<Option<String>>>::new();
+    let (discovered_roots, target_harnesses) =
+        cargo_roots_with_harnesses(&context.workspace_root, settings)?;
     let mut roots = if configured_roots.is_empty() {
-        cargo_roots(&context.workspace_root, settings)?
+        discovered_roots
     } else {
         configured_roots
             .iter()
@@ -2891,10 +3037,23 @@ fn discover_rust(
             support: &mut support_files,
             file_visibility: &mut file_visibility,
             file_activity: &mut file_activity,
+            file_harnesses: &mut file_harnesses,
             cfg: &cfg,
         };
         for root in roots {
-            collect_reachable_rust(&mut reachability, &root, true, true)?;
+            if let Some(harnesses) = target_harnesses.get(&root).filter(|set| !set.is_empty()) {
+                for harness in harnesses {
+                    collect_reachable_rust(
+                        &mut reachability,
+                        &root,
+                        true,
+                        true,
+                        Some(harness.clone()),
+                    )?;
+                }
+            } else {
+                collect_reachable_rust(&mut reachability, &root, true, true, None)?;
+            }
         }
     }
     files.sort();
@@ -2929,6 +3088,10 @@ fn discover_rust(
             profile: &context.profile,
             public_module: file_visibility.get(&path).copied().unwrap_or(true),
             trait_public: false,
+            test_harnesses: file_harnesses
+                .get(&path)
+                .map(|values| values.iter().cloned().collect())
+                .unwrap_or_else(|| vec![None]),
         };
         visitor.visit_file(&syntax);
         units.extend(visitor.units);
@@ -2964,6 +3127,7 @@ fn support_unit(context: &InventoryContext, path: PathBuf) -> Result<ArtifactUni
         },
         digest: digest(&bytes),
         structural_digest: digest(&bytes),
+        native_test: None,
     })
 }
 
@@ -2982,6 +3146,7 @@ struct RustVisitor<'a> {
     profile: &'a str,
     public_module: bool,
     trait_public: bool,
+    test_harnesses: Vec<Option<String>>,
 }
 
 impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
@@ -2997,24 +3162,31 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
             let end = item.span().end();
             let mut identity = self.module_path.iter().skip(1).cloned().collect::<Vec<_>>();
             identity.push(item.sig.ident.to_string());
-            self.units.push(test_unit(
-                "rust",
-                self.path.clone(),
-                self.source,
-                TestResolution {
-                    identity: identity.join("::"),
-                    byte_start: line_column_to_byte(self.source, &self.offsets, start),
-                    byte_end: line_column_to_byte(self.source, &self.offsets, end),
-                    line_start: start.line.max(1),
-                    line_end: end.line.max(start.line.max(1)),
-                },
-                test_reachability(
-                    active && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
-                    self.profile,
-                    &self.attributes,
-                ),
-                0,
-            ));
+            for harness in &self.test_harnesses {
+                self.units.push(test_unit(
+                    "rust",
+                    self.path.clone(),
+                    self.source,
+                    TestResolution {
+                        identity: identity.join("::"),
+                        suite: Vec::new(),
+                        provider: "rust".into(),
+                        project: None,
+                        harness: harness.clone(),
+                        byte_start: line_column_to_byte(self.source, &self.offsets, start),
+                        byte_end: line_column_to_byte(self.source, &self.offsets, end),
+                        line_start: start.line.max(1),
+                        line_end: end.line.max(start.line.max(1)),
+                    },
+                    test_reachability(
+                        active
+                            && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
+                        self.profile,
+                        &self.attributes,
+                    ),
+                    0,
+                ));
+            }
         }
         // Function bodies can contain local items (for example `const KNOWN`
         // helper tables). They are not module-level semantic targets and
@@ -3300,6 +3472,7 @@ impl RustVisitor<'_> {
             },
             digest: digest(excerpt.as_bytes()),
             structural_digest: structural_digest(excerpt, name),
+            native_test: None,
         });
     }
 
@@ -3868,7 +4041,17 @@ fn glob_match(pattern: &str, path: &Path) -> bool {
     }
 }
 
+type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeSet<String>>;
+
+#[cfg(test)]
 fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>> {
+    Ok(cargo_roots_with_harnesses(root, settings)?.0)
+}
+
+fn cargo_roots_with_harnesses(
+    root: &Path,
+    settings: &serde_yaml::Value,
+) -> Result<(Vec<PathBuf>, CargoTargetHarnesses)> {
     let include_tests = settings
         .get("include_tests")
         .and_then(serde_yaml::Value::as_bool)
@@ -3892,6 +4075,7 @@ fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>
         }
         #[derive(Deserialize)]
         struct PackageTarget {
+            name: String,
             src_path: PathBuf,
             kind: Vec<String>,
             #[serde(default, rename = "required-features")]
@@ -3900,6 +4084,7 @@ fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>
         let metadata: Metadata =
             serde_json::from_slice(&output.stdout).context("parse cargo metadata output")?;
         let mut roots = BTreeSet::new();
+        let mut harnesses = CargoTargetHarnesses::new();
         for package in metadata.packages {
             let enabled_features = cargo_enabled_features(&package.features, settings);
             for target in package.targets {
@@ -3914,13 +4099,26 @@ fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>
                         .iter()
                         .all(|feature| enabled_features.contains(feature))
                 {
-                    roots.insert(target.src_path);
+                    let src_path = target.src_path;
+                    roots.insert(src_path.clone());
+                    let manifest = package.manifest_path.strip_prefix(root).with_context(|| {
+                        format!(
+                            "Cargo manifest {} is outside the inventory workspace",
+                            package.manifest_path.display()
+                        )
+                    })?;
+                    let manifest = RepoPath::from_path(manifest)
+                        .map_err(|error| anyhow::anyhow!("invalid Cargo manifest path: {error}"))?;
+                    harnesses.entry(src_path).or_default().insert(format!(
+                        "{}::{}",
+                        manifest.to_string_lossy(),
+                        target.name
+                    ));
                 }
             }
-            let _ = package.manifest_path;
         }
         let roots = roots.into_iter().collect::<Vec<_>>();
-        return Ok(roots);
+        return Ok((roots, harnesses));
     }
     let mut manifests = Vec::new();
     collect_manifests(root, root, &mut manifests)?;
@@ -3946,7 +4144,7 @@ fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>
             }
         }
     }
-    Ok(roots.into_iter().collect())
+    Ok((roots.into_iter().collect(), BTreeMap::new()))
 }
 
 fn cargo_enabled_features(
@@ -4074,6 +4272,7 @@ struct RustReachability<'a> {
     support: &'a mut Vec<PathBuf>,
     file_visibility: &'a mut BTreeMap<PathBuf, bool>,
     file_activity: &'a mut BTreeMap<PathBuf, bool>,
+    file_harnesses: &'a mut BTreeMap<PathBuf, BTreeSet<Option<String>>>,
     cfg: &'a CfgContext,
 }
 
@@ -4082,6 +4281,7 @@ fn collect_reachable_rust(
     file: &Path,
     public_module: bool,
     active: bool,
+    harness: Option<String>,
 ) -> Result<()> {
     let root = &reachability.context.workspace_root;
     if !file.is_file() {
@@ -4120,9 +4320,15 @@ fn collect_reachable_rust(
     reachability
         .file_activity
         .insert(file.to_path_buf(), was_active || active);
+    let new_harness = reachability
+        .file_harnesses
+        .entry(file.to_path_buf())
+        .or_default()
+        .insert(harness.clone());
     if reachability.out.iter().any(|existing| existing == file)
         && previous_visibility.is_some_and(|was_public| was_public || !public_module)
         && (was_active || !active)
+        && !new_harness
     {
         return Ok(());
     }
@@ -4165,11 +4371,13 @@ fn collect_reachable_rust(
                 .or_else(|| nested.is_file().then_some(nested));
         }
         if let Some(candidate) = candidate {
+            let candidate = candidate.canonicalize().unwrap_or(candidate);
             collect_reachable_rust(
                 reachability,
                 &candidate,
                 public_module && matches!(module.vis, syn::Visibility::Public(_)),
                 active && cfg_active(&module.attrs, reachability.cfg),
+                harness.clone(),
             )?;
         }
     }
@@ -4196,7 +4404,13 @@ fn collect_reachable_rust(
                 });
             if candidate.is_file() {
                 if macro_name == "include!" {
-                    collect_reachable_rust(reachability, &candidate, public_module, active)?;
+                    collect_reachable_rust(
+                        reachability,
+                        &candidate,
+                        public_module,
+                        active,
+                        harness.clone(),
+                    )?;
                 } else if !reachability.excludes.iter().any(|pattern| {
                     glob_match(pattern, candidate.strip_prefix(root).unwrap_or(&candidate))
                 }) {
@@ -4429,6 +4643,7 @@ mod tests {
             },
             digest: "same".into(),
             structural_digest: "same".into(),
+            native_test: None,
         };
         let classify = |before, after| semantic_diff(&[before], &[after])[0].kind;
         assert_eq!(
@@ -5115,6 +5330,7 @@ mod tests {
             },
             digest: "before".into(),
             structural_digest: "shape".into(),
+            native_test: None,
         }];
         let after = vec![ArtifactUnit {
             adapter: "typescript".into(),
@@ -5131,6 +5347,7 @@ mod tests {
             },
             digest: "after".into(),
             structural_digest: "shape".into(),
+            native_test: None,
         }];
         let changes = semantic_diff(&before, &after);
         assert_eq!(changes.len(), 2);
@@ -5215,15 +5432,15 @@ mod tests {
             unit.identity.ends_with("::active") && unit.reachability == ArtifactReachability::Active
         }));
         assert!(units.iter().any(|unit| {
-            unit.identity.ends_with("::test::enterprise_test@0")
+            unit.identity.contains("::test::enterprise_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
         assert!(units.iter().any(|unit| {
-            unit.identity.ends_with("::test::ignored_test@0")
+            unit.identity.contains("::test::ignored_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
         assert!(units.iter().any(|unit| {
-            unit.identity.ends_with("::test::cfg_attr_ignored_test@0")
+            unit.identity.contains("::test::cfg_attr_ignored_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
 
@@ -5245,7 +5462,7 @@ mod tests {
             InventoryRegistry::discover(&selected_feature_context, &selected_feature_profile)
                 .unwrap();
         assert!(selected_feature_units.iter().any(|unit| {
-            unit.identity.ends_with("::test::cfg_attr_ignored_test@0")
+            unit.identity.contains("::test::cfg_attr_ignored_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
 
@@ -5267,7 +5484,7 @@ mod tests {
             InventoryRegistry::discover(&disabled_feature_context, &disabled_feature_profile)
                 .unwrap();
         assert!(disabled_feature_units.iter().any(|unit| {
-            unit.identity.ends_with("::test::cfg_attr_ignored_test@0")
+            unit.identity.contains("::test::cfg_attr_ignored_test@0")
                 && unit.reachability == ArtifactReachability::Active
         }));
     }
@@ -5365,6 +5582,70 @@ mod tests {
             )
             .contains("default_api")
         );
+    }
+
+    #[test]
+    fn rust_inventory_preserves_shared_test_file_cargo_harnesses() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::create_dir_all(temp.path().join("tests")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"harness-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[[test]]\nname = \"integration\"\npath = \"tests/integration.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            "#[cfg(test)]\nmod shared;\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("tests/integration.rs"),
+            "#[path = \"../src/shared.rs\"]\nmod shared;\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/shared.rs"),
+            "#[test]\nfn same_test() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+        let units = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let tests = units
+            .iter()
+            .filter(|unit| unit.path == RepoPath::new("src/shared.rs").unwrap())
+            .filter_map(|unit| unit.native_test.as_ref())
+            .collect::<Vec<_>>();
+        let harnesses = tests
+            .iter()
+            .filter_map(|test| test.harness.as_deref())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(tests.len(), 2);
+        assert_eq!(
+            harnesses,
+            BTreeSet::from(["Cargo.toml::harness_sample", "Cargo.toml::integration"])
+        );
+        assert!(tests.iter().all(|test| test.name == "same_test"));
     }
 
     #[test]

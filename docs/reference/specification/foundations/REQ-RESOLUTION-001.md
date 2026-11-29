@@ -7,10 +7,6 @@ description: "Requirement from the canonical semantic graph."
 
 > Requirement · `docs/mitase/specification.yaml`
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - REQ-RESOLUTION-001#criterion.exact-identity
@@ -18,36 +14,17 @@ description: "Requirement from the canonical semantic graph."
 - REQ-RESOLUTION-001#binding.proof-exact-identity-default
 - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
 
-## Criteria
-
-- **id**: REQ-RESOLUTION-001#criterion.exact-identity
-  - **kind**: behavior
-  - **statement**: An exact selector resolves one artifact identity and rejects ambiguous headings, markers, or symbols.
-  - **implementation_targets**:
-    - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
-  - **verification_targets**:
-    - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
-  - **verification**: declared
-- **id**: REQ-RESOLUTION-001#criterion.ownership-resolution
-  - **kind**: behavior
-  - **statement**: Current ownership excludes planned Features and resolves each active governed artifact to one exact owner.
-  - **implementation_targets**:
-    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
-  - **verification_targets**:
-    - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
-  - **verification**: declared
-
 ## Authored Relations
 
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
-    - POL-RESOLUTION-001#rule.exact-resolution
+    - POL-RESOLUTION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.ownership-resolution
   - **targets**:
     - POL-AUTHORITY-001#rule.repository-meaning
-    - POL-EVIDENCE-001#rule.derived-state
+    - POL-EVIDENCE-001#rule.default
 - **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
   - **targets**:
@@ -56,6 +33,70 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-resolution/proof.default
+
+## Bindings
+
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::planned_features_do_not_own_active_artifacts@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::planned_features_do_not_own_active_artifacts
+
+## Criteria
+
+- **id**: REQ-RESOLUTION-001#criterion.exact-identity
+  - **implementation_targets**:
+    - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+  - **kind**: behavior
+  - **statement**: An exact heading selector resolves one inventory identity and reports ambiguity when titles collide.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.ownership-resolution
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-ref
+  - **kind**: behavior
+  - **statement**: Current ownership excludes planned Features and resolves each active governed artifact to one exact owner.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
 
 ## Derived Relations
 
@@ -92,70 +133,29 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
 
-## Bindings
+## Status
 
-- **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-workspace/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::heading_selectors_reject_ambiguity
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::heading_selectors_reject_ambiguity@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
-            - **id**: default
-- **id**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
-      - **adapter**: rust
-      - **path**: crates/mitase-workspace/src/lib.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::planned_features_do_not_own_active_artifacts
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::planned_features_do_not_own_active_artifacts@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
-            - **id**: default
+- implemented
 
 ## Verification Claims
 
-- **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
-    - **id**: default
-  - **assessment**:
-    - **status**: valid
-    - **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
       - **id**: default
-- **verification**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
-    - **id**: default
-  - **assessment**:
     - **status**: valid
-    - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+    - **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
       - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.ownership-resolution
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-resolution-default/target.owner-1

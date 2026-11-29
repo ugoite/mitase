@@ -13,7 +13,9 @@ RETIRED_PATHS = (
     "crates/mitase-migration",
     "docs/workflows/repository/authoring-v2.md",
     "docs/workflows/repository/migration.md",
+    "docs/workflows/repository/readiness.md",
     "tests/v1_cli.rs",
+    "tests/v2_cli.rs",
     "tests/support/mod.rs",
     "tests/fixtures/mitase-artifact-resolution-baseline.txt",
     "fixtures/v1",
@@ -24,10 +26,12 @@ RETIRED_PATHS = (
 RETIRED_SOURCE_SYMBOLS = re.compile(
     r"\b(?:ShortRequirement|ShortVerificationClaim|VerificationRunnerRef|"
     r"discovered_runner_presets|resolve_verification_claim|"
-    r"assess_verification_claim|current_verification_covers)\b"
+    r"assess_verification_claim|current_verification_covers|"
+    r"Readiness(?:Config|Target|Report|Assessment)|MITASE-READINESS-[0-9]{3}|"
+    r"resolve_target_with_adapters|resolve_target_in_workspace)\b"
 )
 RETIRED_SCHEMA_MARKERS = re.compile(
-    r"mitase/(?:authoring/v[12]|config/v1|cli/v1)"
+    r"mitase/(?:authoring/v[12]|cli/v1)"
 )
 
 
@@ -55,6 +59,46 @@ def audit(root: Path = ROOT) -> list[str]:
             failures.append(f"retired authoring or validation implementation remains: {relative}")
         if RETIRED_SCHEMA_MARKERS.search(production):
             failures.append(f"obsolete source or machine schema is active: {relative}")
+
+    legacy_config_detector = root / "crates/mitase-project-model/src/lib.rs"
+    if '"mitase/config/v1"' not in legacy_config_detector.read_text(encoding="utf-8"):
+        failures.append("read-only legacy-base discriminator was removed from the known-v1 marker")
+    for path in production_sources:
+        if path == legacy_config_detector:
+            continue
+        source = path.read_text(encoding="utf-8").split("#[cfg(test)]", maxsplit=1)[0]
+        if '"mitase/config/v1"' in source:
+            failures.append(
+                f"legacy config v1 marker escaped its read-only baseline discriminator: {path.relative_to(root)}"
+            )
+
+    validation_source = (root / "crates/mitase-validation/src/lib.rs").read_text(
+        encoding="utf-8"
+    )
+    proof_assessments = re.findall(r"(?m)^pub struct ProofAssessment\b", validation_source)
+    if len(proof_assessments) != 1:
+        failures.append(
+            "proof ownership must have exactly one canonical ProofAssessment definition"
+        )
+    if (root / "crates/mitase-validation/src/readiness.rs").exists():
+        failures.append("retired readiness evaluation module remains active")
+
+    active_docs = (
+        root / "README.md",
+        *sorted((root / "docs/start-here").glob("**/*.md")),
+        *sorted((root / "docs/understand").glob("**/*.md")),
+        *sorted((root / "docs/workflows").glob("**/*.md")),
+        *sorted((root / "docs/reference").glob("**/*.md")),
+    )
+    retired_doc_name = re.compile(r"(?:authoring[-_ ]v[12]|migration|readiness[-_ ]ladder)", re.I)
+    for path in active_docs:
+        if retired_doc_name.search(path.name):
+            failures.append(f"retired migration or readiness guide remains: {path.relative_to(root)}")
+
+    test_files = sorted((root / "tests").glob("**/*.rs"))
+    for path in test_files:
+        if re.search(r"(?:v[12]_(?:cli|authoring)|migration_compat)", path.stem, re.I):
+            failures.append(f"retired compatibility test remains: {path.relative_to(root)}")
 
     editor_manifest = root / "editors/vscode/package.json"
     if editor_manifest.exists():

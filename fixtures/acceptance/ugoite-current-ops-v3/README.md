@@ -5,7 +5,7 @@ This is a fixed, representative acceptance snapshot from `ugoite/ugoite`.
 fixture translates one current requirement/feature slice into the v3 authoring
 frontend while retaining the source IDs and exact target paths:
 
-- `REQ-OPS-006#criterion.cli-surface`
+- `REQ-OPS-006#criterion.default`
 - `FEAT-OPS-001#binding.facet-cli/target.config`
 - `crates/ugoite-cli/src/config.rs::config_path`
 - `crates/ugoite-cli/tests/test_cli_req_ops_006_config_helpers.rs::test_cli_req_ops_006_config_path_precedence_and_home_fallback`
@@ -27,7 +27,7 @@ representative Ugoite slice:
 mitase check . --format text
 mitase check . --format compact
 mitase show REQ-OPS-006 . --format json
-mitase query REQ-OPS-006#criterion.cli-surface . \
+mitase query REQ-OPS-006#criterion.default . \
   --relation implementation-targets --format compact
 ```
 

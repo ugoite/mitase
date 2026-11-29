@@ -11,42 +11,42 @@ Treat declared relationships as authoritative only when their exact repository e
 
 ## Anchors
 
-- PHIL-006#principle.resolved-evidence
-- PHIL-006#binding.documents-resolved-evidence
+- PHIL-006#principle.default
+- PHIL-006#binding.documents-default
 
 ## Authored Relations
 
 - **relation**: documents
-  - **source**: PHIL-006#binding.documents-resolved-evidence/target.target-1
+  - **source**: PHIL-006#binding.documents-default/target.target-1
   - **targets**:
-    - PHIL-006#principle.resolved-evidence
-
-## Derived Relations
-
-- **relation**: reverse-governed-by
-  - **source**: PHIL-006#principle.resolved-evidence
-  - **targets**:
-    - POL-EVIDENCE-001#rule.derived-state
-    - POL-RESOLUTION-001#rule.exact-resolution
+    - PHIL-006#principle.default
 
 ## Bindings
 
-- **id**: PHIL-006#binding.documents-resolved-evidence
-  - **role**: documentation
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: PHIL-006#binding.documents-default
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: documentation
   - **targets**:
-    - **id**: PHIL-006#binding.documents-resolved-evidence/target.target-1
-      - **adapter**: markdown
+    - **adapter**: markdown
+      - **artifact**: markdown:docs/understand/model/architecture.md::heading::Exact artifacts and proof ownership
+      - **claims**:
+        - **anchor**: PHIL-006#principle.default
+          - **kind**: documents
+      - **current**: True
+      - **id**: PHIL-006#binding.documents-default/target.target-1
+      - **lifecycle**: present
       - **path**: docs/understand/model/architecture.md
       - **selector**:
         - **kind**: heading
         - **value**: Exact artifacts and proof ownership
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: markdown:docs/understand/model/architecture.md::heading::Exact artifacts and proof ownership
-      - **claims**:
-        - **kind**: documents
-          - **anchor**: PHIL-006#principle.resolved-evidence
+
+## Derived Relations
+
+- **relation**: reverse-governed-by
+  - **source**: PHIL-006#principle.default
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+    - POL-RESOLUTION-001#rule.default

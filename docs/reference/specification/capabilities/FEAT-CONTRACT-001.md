@@ -9,10 +9,6 @@ description: "Close contract participants and guarantees over exact targets."
 
 Close contract participants and guarantees over exact targets.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-CONTRACT-001#binding.facet-contract
@@ -26,22 +22,26 @@ Close contract participants and guarantees over exact targets.
 
 ## Bindings
 
-- **id**: FEAT-CONTRACT-001#binding.facet-contract
-  - **role**: implementation
-  - **facet**: contract
-  - **responsibility**: (empty)
+- **facet**: contract
+  - **id**: FEAT-CONTRACT-001#binding.facet-contract
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-CONTRACT-001#binding.facet-contract/target.contract-model
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::lib::Contract
+      - **claims**:
+        - **criterion**: REQ-CONTRACT-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CONTRACT-001#binding.facet-contract/target.contract-model
+      - **lifecycle**: present
       - **path**: crates/mitase-spec-model/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: Contract
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::lib::Contract
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-CONTRACT-001#criterion.default
+
+## Status
+
+- implemented

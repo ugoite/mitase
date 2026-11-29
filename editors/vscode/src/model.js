@@ -197,12 +197,16 @@ async function loadSpecModel(workspaceRoot, binaryPath = 'mitase') {
     throw new Error('The selected folder is not inside a mitase workspace.')
   }
   const resolvedWorkspaceRoot = context.workspaceRoot
-  const graph = await runMitaseJson({
+  const envelope = await runMitaseJson({
     workspaceRoot: resolvedWorkspaceRoot,
     binaryPath,
     args: ['report', 'graph', '.']
   })
-  if (graph?.schema_version !== 'mitase/cli/v2' || !Array.isArray(graph.items)) {
+  if (envelope?.schema_version !== 'mitase/cli/v2' || envelope.operation !== 'report graph' || !['complete', 'partial', 'unavailable'].includes(envelope.status)) {
+    throw new Error('The mitase CLI returned an unsupported semantic graph envelope.')
+  }
+  const graph = envelope.data
+  if (!graph || !Array.isArray(graph.items)) {
     throw new Error('The mitase CLI returned an unsupported semantic graph projection.')
   }
 

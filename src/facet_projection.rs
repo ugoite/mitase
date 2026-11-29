@@ -17,7 +17,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v3";
-const CLI_SCHEMA_VERSION: &str = "mitase/cli/v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,7 +92,6 @@ pub struct NonSemanticTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FacetProjectionReport {
-    pub schema_version: String,
     pub contract_version: String,
     pub source: String,
     pub source_kind: FacetSourceKind,
@@ -382,7 +380,6 @@ fn build_feature_report(
     }
     non_semantic_targets.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(FacetProjectionReport {
-        schema_version: CLI_SCHEMA_VERSION.into(),
         contract_version: FACET_PROJECTION_CONTRACT_VERSION.into(),
         source: source.into(),
         source_kind: FacetSourceKind::Feature,
@@ -416,7 +413,6 @@ fn build_criterion_report(
         .filter_map(|anchor| binding_entry(index, anchor))
         .collect::<Vec<_>>();
     Ok(FacetProjectionReport {
-        schema_version: CLI_SCHEMA_VERSION.into(),
         contract_version: FACET_PROJECTION_CONTRACT_VERSION.into(),
         source: source.into(),
         source_kind: FacetSourceKind::Criterion,
@@ -572,7 +568,6 @@ mod tests {
         let (workspace, index) = facet_fixture();
         let report = build_facet_projection(&workspace, &index, "FEAT-FACET-001")
             .expect("feature projection");
-        assert_eq!(report.schema_version, "mitase/cli/v2");
         assert_eq!(report.contract_version, FACET_PROJECTION_CONTRACT_VERSION);
         assert_eq!(report.source_kind, FacetSourceKind::Feature);
         assert_eq!(report.feature_status, ItemStatus::Implemented);

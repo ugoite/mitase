@@ -1,30 +1,26 @@
 philosophies:
   PHIL-RUSTONLY-001:
-    principles:
-      exact-ownership:
-        statement: Rust delivery uses explicit implementation and verification evidence.
-        applies_to:
-        - code
-        - work
+    statement: Rust delivery uses explicit implementation and verification evidence.
+    applies_to:
+    - code
+    - work
 policies:
   POL-RUSTONLY-001:
-    rules:
-      traceable-delivery:
-        statement: Rust delivery uses explicit implementation and verification evidence.
-        level: must
-        governed_by:
-        - PHIL-RUSTONLY-001#principle.exact-ownership
-        applies_to:
-        - implementation
-        - verification
-        - documentation
-        enforced_by:
-        - src/trace.rs#symbol=rust_feature_impl
+    statement: Rust delivery uses explicit implementation and verification evidence.
+    level: must
+    governed_by:
+    - PHIL-RUSTONLY-001#principle.default
+    applies_to:
+    - implementation
+    - verification
+    - documentation
+    enforced_by:
+    - src/trace.rs#symbol=rust_feature_impl
 requirements:
   REQ-RUSTONLY-001:
     statement: The Rust sample keeps source ownership and review evidence visible.
     governed_by:
-    - POL-RUSTONLY-001#rule.traceable-delivery
+    - POL-RUSTONLY-001#rule.default
     implements: spec:FEAT-RUSTONLY-001#target.target-1
     verifies: src/trace.rs#test=tests%3A%3Arust_requirement_test
 features:

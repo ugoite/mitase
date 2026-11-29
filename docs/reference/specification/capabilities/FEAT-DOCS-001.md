@@ -9,10 +9,6 @@ description: "Generate a navigable documentation product from the canonical spec
 
 Generate a navigable documentation product from the canonical specification and its guides.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-DOCS-001#binding.facet-documentation
@@ -26,84 +22,88 @@ Generate a navigable documentation product from the canonical specification and 
 
 ## Bindings
 
-- **id**: FEAT-DOCS-001#binding.facet-documentation
-  - **role**: implementation
-  - **facet**: documentation
-  - **responsibility**: (empty)
+- **facet**: documentation
+  - **id**: FEAT-DOCS-001#binding.facet-documentation
   - **owns**:
-    - **id**: scope-1
-      - **adapter**: markdown
+    - **adapter**: markdown
+      - **id**: scope-1
       - **path**: docs/index.md
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-2
-      - **adapter**: declared
+    - **adapter**: declared
+      - **id**: scope-2
       - **path**: scripts/generate-docs-site-extras.py
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-3
-      - **adapter**: declared
+    - **adapter**: declared
+      - **id**: scope-3
       - **path**: scripts/ci/check-generated-docs-freshness.sh
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-4
-      - **adapter**: declared
+    - **adapter**: declared
+      - **id**: scope-4
       - **path**: scripts/ci/coverage.sh
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-5
-      - **adapter**: javascript
+    - **adapter**: javascript
+      - **id**: scope-5
       - **path**: website/docusaurus.config.js
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-6
-      - **adapter**: javascript
+    - **adapter**: javascript
+      - **id**: scope-6
       - **path**: website/sidebars.js
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-7
-      - **adapter**: markdown
+    - **adapter**: markdown
+      - **id**: scope-7
       - **path**: README.md
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-8
-      - **adapter**: markdown
+    - **adapter**: markdown
+      - **id**: scope-8
       - **path**: editors/vscode/README.md
       - **selector**:
         - **kind**: file
       - **supports**:
         - (empty list)
-    - **id**: scope-9
-      - **adapter**: javascript
+    - **adapter**: javascript
+      - **id**: scope-9
       - **path**: website/src/pages/index.js
       - **selector**:
         - **kind**: module
         - **name**: *
       - **supports**:
         - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-DOCS-001#binding.facet-documentation/target.generated-index
-      - **adapter**: declared
+    - **adapter**: declared
+      - **artifact**: declared:scripts/generate-site-docs.py
+      - **claims**:
+        - **criterion**: REQ-DOCS-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-DOCS-001#binding.facet-documentation/target.generated-index
+      - **lifecycle**: present
       - **path**: scripts/generate-site-docs.py
       - **selector**:
         - **kind**: file
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: declared:scripts/generate-site-docs.py
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-DOCS-001#criterion.default
+
+## Status
+
+- implemented

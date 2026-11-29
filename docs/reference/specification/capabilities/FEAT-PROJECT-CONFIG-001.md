@@ -9,10 +9,6 @@ description: "Load and validate mitase/config/v2 project configuration."
 
 Load and validate mitase/config/v2 project configuration.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-PROJECT-CONFIG-001#binding.facet-configuration
@@ -26,53 +22,57 @@ Load and validate mitase/config/v2 project configuration.
 
 ## Bindings
 
-- **id**: FEAT-PROJECT-CONFIG-001#binding.facet-configuration
-  - **role**: implementation
-  - **facet**: configuration
-  - **responsibility**: (empty)
+- **facet**: configuration
+  - **id**: FEAT-PROJECT-CONFIG-001#binding.facet-configuration
   - **owns**:
-    - **id**: scope-1
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-1
       - **path**: crates/mitase-project-model/src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::ChangeBaseline
       - **supports**:
         - (empty list)
-    - **id**: scope-2
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-2
       - **path**: crates/mitase-project-model/src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::ChangedConfig
       - **supports**:
         - (empty list)
-    - **id**: scope-3
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-3
       - **path**: crates/mitase-project-model/src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::ReadinessLimits
       - **supports**:
         - (empty list)
-    - **id**: scope-4
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-4
       - **path**: crates/mitase-project-model/src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: tests[cfg(test)]
       - **supports**:
         - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-PROJECT-CONFIG-001#binding.facet-configuration/target.project-config
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::lib::ProjectConfig
+      - **claims**:
+        - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-PROJECT-CONFIG-001#binding.facet-configuration/target.project-config
+      - **lifecycle**: present
       - **path**: crates/mitase-project-model/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: ProjectConfig
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::lib::ProjectConfig
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-PROJECT-CONFIG-001#criterion.default
+
+## Status
+
+- implemented

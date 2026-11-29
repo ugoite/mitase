@@ -62,6 +62,9 @@ import os
 from pathlib import Path
 
 payload = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
+if payload.get("schema_version") != "mitase/cli/v2" or payload.get("operation") != "normalize":
+    raise SystemExit(f"{os.environ['SOURCE']} emitted the wrong normalize envelope")
+payload = payload.get("data", {})
 if payload.get("contract_version") != "mitase/normalization-result/v2":
     raise SystemExit(f"{os.environ['SOURCE']} emitted an unexpected normalize contract")
 if payload.get("provenance", {}).get("source_schema") != "mitase/authoring/v3":
@@ -75,22 +78,24 @@ PY
 
 assert_machine_projection() {
   local graph_path="$1"
-  local proof_path="$2"
 
   run_mitase report graph . >"$graph_path"
-  run_mitase report proofs . >"$proof_path"
-  GRAPH_PATH="$graph_path" PROOF_PATH="$proof_path" python3 - <<'PY'
+  GRAPH_PATH="$graph_path" python3 - <<'PY'
 import json
 import os
 from pathlib import Path
 
 graph = json.loads(Path(os.environ["GRAPH_PATH"]).read_text(encoding="utf-8"))
-proofs = json.loads(Path(os.environ["PROOF_PATH"]).read_text(encoding="utf-8"))
-if graph.get("schema_version") != "mitase/cli/v2" or not graph.get("items"):
+data = graph.get("data", {})
+if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph":
+    raise SystemExit("canonical graph projection is missing or has the wrong envelope")
+if graph.get("status") not in {"complete", "partial", "unavailable"}:
+    raise SystemExit("canonical graph projection omitted assessment completeness")
+if not data.get("snapshot_id") or not data.get("items") or not data.get("artifacts"):
     raise SystemExit("canonical graph projection is missing or has the wrong contract")
-if proofs.get("schema_version") != "mitase/cli/v2" or not proofs.get("obligations"):
+if not data.get("proofs", {}).get("obligations"):
     raise SystemExit("proof projection is missing or has the wrong contract")
-for obligation in proofs["obligations"]:
+for obligation in data["proofs"]["obligations"]:
     if not obligation.get("criterion") or not isinstance(obligation.get("assessment", {}).get("proofs"), list):
         raise SystemExit("proof projection omitted a criterion or its derived proof assessment")
 PY
@@ -119,7 +124,7 @@ case "$version" in
     assert_normalize_contract \
       fixtures/first-run-short/docs/mitase/requirement.yaml \
       "$tmp_dir/normalized.json"
-    assert_machine_projection "$tmp_dir/graph.json" "$tmp_dir/proofs.json"
+    assert_machine_projection "$tmp_dir/graph.json"
     run_mitase report facets FEAT-FACET-001 fixtures/acceptance/facet-oriented-v3 --format json >"$tmp_dir/facets.json"
     OUTPUT_PATH="$tmp_dir/facets.json" python3 - <<'PY'
 import json
@@ -127,6 +132,7 @@ import os
 from pathlib import Path
 
 report = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
+report = report.get("data", {})
 if report.get("contract_version") != "mitase/facet-projection-report/v3":
     raise SystemExit("facet report has an unexpected contract")
 criteria = {entry["criterion"]: entry for entry in report.get("criteria", [])}

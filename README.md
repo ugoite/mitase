@@ -58,9 +58,9 @@ mise run check:repo
 ```
 
 The CLI is intentionally limited to specification operations:
-`mitase check`, `mitase validate`, `mitase readiness report`,
+`mitase check`, `mitase validate`,
 `mitase config effective`, `mitase normalize`, `mitase query`, `mitase show`,
-`mitase list`, `mitase report graph`, `mitase report proofs`, `mitase report pr`,
+`mitase list`, `mitase report graph`, `mitase report pr`,
 and `mitase report facets`. The re-foundation removes execution commands.
 Bounded bootstrap initialization of Mitase-owned metadata is the single
 workspace-writing exception to this specification-only posture

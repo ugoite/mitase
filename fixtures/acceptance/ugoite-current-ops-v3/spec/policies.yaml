@@ -1,8 +1,6 @@
 policies:
   POL-002:
     description: Durable business logic remains in the canonical Rust core boundary.
-    rules:
-      governance:
-        level: must
-        statement: Durable business logic remains in the canonical Rust core boundary.
-        governed_by: [PHIL-000#principle.stable-foundation]
+    level: must
+    statement: Durable business logic remains in the canonical Rust core boundary.
+    governed_by: [PHIL-000#principle.default]

@@ -9,10 +9,6 @@ description: "Index specifications, targets, claims, and contracts into one grap
 
 Index specifications, targets, claims, and contracts into one graph.
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - FEAT-INDEX-001#binding.facet-index
@@ -26,22 +22,26 @@ Index specifications, targets, claims, and contracts into one graph.
 
 ## Bindings
 
-- **id**: FEAT-INDEX-001#binding.facet-index
-  - **role**: implementation
-  - **facet**: index
-  - **responsibility**: (empty)
+- **facet**: index
+  - **id**: FEAT-INDEX-001#binding.facet-index
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-INDEX-001#binding.facet-index/target.spec-index
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::SpecIndex
+      - **claims**:
+        - **criterion**: REQ-GRAPH-INDEX-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-INDEX-001#binding.facet-index/target.spec-index
+      - **lifecycle**: present
       - **path**: crates/mitase-workspace/src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: SpecIndex
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::SpecIndex
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-GRAPH-INDEX-001#criterion.default
+
+## Status
+
+- implemented

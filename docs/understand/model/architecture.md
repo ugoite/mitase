@@ -74,7 +74,7 @@ sparse authoring + effective config + repository snapshot
   → canonical SpecIndex
   → one ProofAssessment
   → diagnostics and severity resolution
-  → CLI, JSON, LSP, readiness, facets, PR context, and editor views
+  → CLI, JSON, LSP, facets, PR context, and editor views
 ```
 
 The semantic IR and resolved graph are derived data, not alternate authoring

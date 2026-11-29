@@ -7,10 +7,6 @@ description: "Requirement from the canonical semantic graph."
 
 > Requirement · `docs/mitase/specification.yaml`
 
-## Status
-
-- implemented
-
 ## Anchors
 
 - REQ-LSP-001#criterion.lsp-diagnostics
@@ -18,35 +14,16 @@ description: "Requirement from the canonical semantic graph."
 - REQ-LSP-001#binding.proof-lsp-diagnostics-default
 - REQ-LSP-001#binding.proof-lsp-navigation-default
 
-## Criteria
-
-- **id**: REQ-LSP-001#criterion.lsp-diagnostics
-  - **kind**: behavior
-  - **statement**: Language-server notifications publish deterministic diagnostics for known canonical workspace documents.
-  - **implementation_targets**:
-    - FEAT-LSP-001#binding.facet-lsp/target.lsp-server
-  - **verification_targets**:
-    - REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
-  - **verification**: declared
-- **id**: REQ-LSP-001#criterion.lsp-navigation
-  - **kind**: behavior
-  - **statement**: Language-server hover resolves and renders each canonical specification layer.
-  - **implementation_targets**:
-    - FEAT-LSP-001#binding.facet-lsp/target.lsp-server
-  - **verification_targets**:
-    - REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
-  - **verification**: declared
-
 ## Authored Relations
 
 - **relation**: governed-by
   - **source**: REQ-LSP-001#criterion.lsp-diagnostics
   - **targets**:
-    - POL-GRAPH-001#rule.canonical-graph
+    - POL-GRAPH-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-LSP-001#criterion.lsp-navigation
   - **targets**:
-    - POL-GRAPH-001#rule.canonical-graph
+    - POL-GRAPH-001#rule.default
 - **relation**: verifies
   - **source**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
   - **targets**:
@@ -55,6 +32,70 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
   - **targets**:
     - REQ-LSP-001#criterion.lsp-navigation/proof.default
+
+## Bindings
+
+- **facet**: (empty)
+  - **id**: REQ-LSP-001#binding.proof-lsp-diagnostics-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents@0::harness::Cargo.toml::mitase
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: src/lsp/handlers.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
+- **facet**: (empty)
+  - **id**: REQ-LSP-001#binding.proof-lsp-navigation-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_hover_renders_each_spec_layer@0::harness::Cargo.toml::mitase
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-LSP-001#criterion.lsp-navigation
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: src/lsp/handlers.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::handle_hover_renders_each_spec_layer
+
+## Criteria
+
+- **id**: REQ-LSP-001#criterion.lsp-diagnostics
+  - **implementation_targets**:
+    - FEAT-LSP-001#binding.facet-lsp/target.lsp-server
+  - **kind**: behavior
+  - **statement**: Language-server notifications publish deterministic diagnostics for known canonical workspace documents.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
+- **id**: REQ-LSP-001#criterion.lsp-navigation
+  - **implementation_targets**:
+    - FEAT-LSP-001#binding.facet-lsp/target.lsp-server
+  - **kind**: behavior
+  - **statement**: Language-server hover resolves and renders each canonical specification layer.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
 
 ## Derived Relations
 
@@ -91,70 +132,29 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
 
-## Bindings
+## Status
 
-- **id**: REQ-LSP-001#binding.proof-lsp-diagnostics-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
-      - **adapter**: rust
-      - **path**: src/lsp/handlers.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
-            - **id**: default
-- **id**: REQ-LSP-001#binding.proof-lsp-navigation-default
-  - **role**: verification
-  - **facet**: (empty)
-  - **responsibility**: (empty)
-  - **owns**:
-    - (empty list)
-  - **targets**:
-    - **id**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
-      - **adapter**: rust
-      - **path**: src/lsp/handlers.rs
-      - **selector**:
-        - **kind**: test
-        - **name**: tests::handle_hover_renders_each_spec_layer
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_hover_renders_each_spec_layer@0
-      - **claims**:
-        - **kind**: verifies
-          - **proof**:
-            - **criterion**: REQ-LSP-001#criterion.lsp-navigation
-            - **id**: default
+- implemented
 
 ## Verification Claims
 
-- **verification**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
-    - **id**: default
-  - **assessment**:
-    - **status**: valid
-    - **verification**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
       - **id**: default
-- **verification**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-LSP-001#criterion.lsp-navigation
-    - **id**: default
-  - **assessment**:
     - **status**: valid
-    - **verification**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
+    - **verification**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-LSP-001#criterion.lsp-diagnostics
+    - **id**: default
+  - **verification**: REQ-LSP-001#binding.proof-lsp-diagnostics-default/target.owner-1
+- **assessment**:
     - **proof**:
       - **criterion**: REQ-LSP-001#criterion.lsp-navigation
       - **id**: default
+    - **status**: valid
+    - **verification**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-LSP-001#criterion.lsp-navigation
+    - **id**: default
+  - **verification**: REQ-LSP-001#binding.proof-lsp-navigation-default/target.owner-1

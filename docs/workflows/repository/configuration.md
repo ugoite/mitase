@@ -97,9 +97,8 @@ inventory:
         json-schema: { roots: [schemas] }
 validation:
   preset: strict
-  readiness:
-    target: traceable
-    limits: { max_ownership_scope_units: 64 }
+  limits:
+    max_ownership_scope_units: 64
   changed:
     baseline: { strategy: merge-base, against: origin/main }
     require_owned_changes: true
@@ -127,7 +126,7 @@ Key fields:
 - `workspace.spec_roots`: canonical specification roots.
 - `workspace.excludes`: paths excluded from specification and inventory discovery.
 - `inventory.active_profile`: the one provider profile used to build canonical artifact identities.
-- `validation.readiness.target`: the repository-wide floor.
+- `validation.limits.max_ownership_scope_units`: atomic upper bound for one explicit ownership scope (default `64`).
 - `validation.authoring.limits.max_nonblank_lines`: the maximum number of
   nonblank source lines in one authoring document (default `1000`).
 - `validation.changed.baseline`: optional Git baseline for change validation.
@@ -135,7 +134,7 @@ Key fields:
   trusted checker owner is a relationship; Mitase does not record execution
   commands or results.
 
-Readiness evaluates the entire current implemented specification at the configured repository-wide target. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
+Workspace validation evaluates every current obligation. Profile applicability filters which declared obligations are current, and the scope expansion limit prevents partial ownership results.
 
 Inventory profiles are executable build boundaries. Rust `mode`, `features`,
 `target`, and test settings determine which `cfg` artifacts are active;

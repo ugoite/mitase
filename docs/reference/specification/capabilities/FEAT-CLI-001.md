@@ -1,17 +1,13 @@
 ---
 title: "FEAT-CLI-001"
-description: "Expose workspace validation, readiness, and deterministic read-only specification discovery."
+description: "Expose workspace validation and deterministic read-only specification discovery."
 ---
 
 # FEAT-CLI-001
 
 > Feature · `docs/mitase/specification.yaml`
 
-Expose workspace validation, readiness, and deterministic read-only specification discovery.
-
-## Status
-
-- implemented
+Expose workspace validation and deterministic read-only specification discovery.
 
 ## Anchors
 
@@ -26,69 +22,65 @@ Expose workspace validation, readiness, and deterministic read-only specificatio
 
 ## Bindings
 
-- **id**: FEAT-CLI-001#binding.facet-cli
-  - **role**: implementation
-  - **facet**: cli
-  - **responsibility**: (empty)
+- **facet**: cli
+  - **id**: FEAT-CLI-001#binding.facet-cli
   - **owns**:
-    - **id**: scope-1
-      - **adapter**: rust
-      - **path**: src/lib.rs
-      - **selector**:
-        - **kind**: module
-        - **name**: lib::run_readiness
-      - **supports**:
-        - (empty list)
-    - **id**: scope-2
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-1
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::Cli
       - **supports**:
         - (empty list)
-    - **id**: scope-3
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-2
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::ValidationInputs
       - **supports**:
         - (empty list)
-    - **id**: scope-4
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-3
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::run_validate
       - **supports**:
         - (empty list)
-    - **id**: scope-5
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-4
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::parse_cli_baseline
       - **supports**:
         - (empty list)
-    - **id**: scope-6
-      - **adapter**: rust
+    - **adapter**: rust
+      - **id**: scope-5
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: module
         - **name**: lib::validation_inputs_for_cli
       - **supports**:
         - (empty list)
+  - **responsibility**: (empty)
+  - **role**: implementation
   - **targets**:
-    - **id**: FEAT-CLI-001#binding.facet-cli/target.cli-run
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:src/lib.rs::lib::run
+      - **claims**:
+        - **criterion**: REQ-CLI-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CLI-001#binding.facet-cli/target.cli-run
+      - **lifecycle**: present
       - **path**: src/lib.rs
       - **selector**:
         - **kind**: symbol
         - **name**: run
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:src/lib.rs::lib::run
-      - **claims**:
-        - **kind**: satisfies
-          - **criterion**: REQ-CLI-001#criterion.default
+
+## Status
+
+- implemented

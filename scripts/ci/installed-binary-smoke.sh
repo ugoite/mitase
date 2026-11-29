@@ -124,7 +124,6 @@ main() {
   if [[ "$expected_version" == 0.3.* ]]; then
     "${installed_binary}" check "$workspace" >/dev/null
     "${installed_binary}" report graph "$workspace" >/dev/null
-    "${installed_binary}" report proofs "$workspace" >/dev/null
     v2_workspace="${temp_root}/v2-workspace"
     setup_workspace "${repo_root}/fixtures/rejected/authoring-v2" "$v2_workspace"
     assert_authoring_v2_rejected \

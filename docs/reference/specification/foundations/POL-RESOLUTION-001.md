@@ -11,39 +11,39 @@ Criteria, implementation relationships, and verification claims remain declarati
 
 ## Anchors
 
-- POL-RESOLUTION-001#rule.exact-resolution
-- POL-RESOLUTION-001#binding.enforces-exact-resolution
+- POL-RESOLUTION-001#rule.default
+- POL-RESOLUTION-001#binding.enforces-default
 
 ## Authored Relations
 
 - **relation**: enforces
-  - **source**: POL-RESOLUTION-001#binding.enforces-exact-resolution/target.target-1
+  - **source**: POL-RESOLUTION-001#binding.enforces-default/target.target-1
   - **targets**:
-    - POL-RESOLUTION-001#rule.exact-resolution
+    - POL-RESOLUTION-001#rule.default
 - **relation**: governed-by
-  - **source**: POL-RESOLUTION-001#rule.exact-resolution
+  - **source**: POL-RESOLUTION-001#rule.default
   - **targets**:
-    - PHIL-005#principle.authority-without-workflow-ownership
-    - PHIL-006#principle.resolved-evidence
+    - PHIL-005#principle.default
+    - PHIL-006#principle.default
 
 ## Bindings
 
-- **id**: POL-RESOLUTION-001#binding.enforces-exact-resolution
-  - **role**: enforcement
-  - **facet**: (empty)
-  - **responsibility**: (empty)
+- **facet**: (empty)
+  - **id**: POL-RESOLUTION-001#binding.enforces-default
   - **owns**:
     - (empty list)
+  - **responsibility**: (empty)
+  - **role**: enforcement
   - **targets**:
-    - **id**: POL-RESOLUTION-001#binding.enforces-exact-resolution/target.target-1
-      - **adapter**: rust
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::resolve_target_against_inventory
+      - **claims**:
+        - **kind**: enforces
+          - **rule**: POL-RESOLUTION-001#rule.default
+      - **current**: True
+      - **id**: POL-RESOLUTION-001#binding.enforces-default/target.target-1
+      - **lifecycle**: present
       - **path**: crates/mitase-workspace/src/lib.rs
       - **selector**:
         - **kind**: symbol
-        - **name**: resolve_target
-      - **lifecycle**: present
-      - **current**: True
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::resolve_target
-      - **claims**:
-        - **kind**: enforces
-          - **rule**: POL-RESOLUTION-001#rule.exact-resolution
+        - **name**: resolve_target_against_inventory

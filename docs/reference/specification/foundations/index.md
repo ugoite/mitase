@@ -28,6 +28,5 @@ The philosophy, policies, and requirements that shape repository intent.
 - [REQ-INVENTORY-001](./REQ-INVENTORY-001.md)
 - [REQ-LSP-001](./REQ-LSP-001.md)
 - [REQ-PROJECT-CONFIG-001](./REQ-PROJECT-CONFIG-001.md)
-- [REQ-READINESS-001](./REQ-READINESS-001.md)
 - [REQ-RESOLUTION-001](./REQ-RESOLUTION-001.md)
 - [REQ-SPEC-MODEL-001](./REQ-SPEC-MODEL-001.md)
