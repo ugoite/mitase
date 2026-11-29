@@ -131,7 +131,7 @@ pub fn build_facet_projection(
         if !matches!(index.anchor(&anchor), Some(AnchorValue::Criterion(_))) {
             bail!("facet projection source {source} is not a feature or criterion");
         }
-        build_criterion_report(workspace, index, source, &anchor)
+        build_criterion_report(index, source, &anchor)
     } else {
         let id = SpecId::from(source);
         if feature_record(workspace, &id).is_none() {
@@ -425,7 +425,6 @@ fn build_feature_report(
 }
 
 fn build_criterion_report(
-    workspace: &SpecWorkspace,
     index: &SpecIndex,
     source: &str,
     criterion: &SpecAnchor,
