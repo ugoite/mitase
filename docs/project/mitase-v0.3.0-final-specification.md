@@ -62,7 +62,7 @@ requirements:
 - root は `philosophies`、`policies`、`requirements`、`features` のうち一つ以上。値は ID-keyed mapping。ID は全 spec root で一意。既存の種別別 ID と lower-kebab の local ID 規則を採用。独立した文脈は任意の `description` に置く。空の定義、未知 field、重複キー・ID、YAML alias・merge key を拒否し、値と辺の source span を保持する。
 - 単一規範は親直下の `statement` と同じ規範フィールドで書く。複数の独立規範は Philosophy の `principles`、Policy の `rules`、Requirement の `criteria` に二件以上の mapping で書く。両形は排他的で、同じ parser と semantic 型に降ろす。単一の local ID は `default`（例 `REQ-SAVE-001#criterion.default`）。分割時に明示 `default` を一件残せば既存 anchor を維持できる。
 - Rule の `governed_by` は Principle、Criterion の `governed_by` は Rule への辺。Requirement 親の指定は全 Criterion に適用され、子は追加できる。重複した有効辺を診断する。Rule の強さは `level`（既定 `must`、任意 `should` / `may`）。`documents`、Rule の `enforced_by`、`evidenced_by` は説明・強制箇所・資料への exact ref。これらの辺から実装 owner や Proof owner は作らない。
-- `implements` は一つの ref または非空列。`verifies` は **scalar ref 一件**。`verifies: [a, b]`、重複キー、default と explicit proofs の併用は構造エラー。正常な IR の owner は `Option<Ref>`。配列を受けてから consumer ごとに owner 数を数える設計は廃止する。同じ正規 identity を繰り返す実装辺・所有宣言等は正規化後に診断する。
+- `implements` と `verifies` はそれぞれ ref 一件または非空列。`verifies` の列は複数 owner 候補を宣言でき、解決・native eligibility の判定後、同じ canonical test identity を一件に畳んで Proof ごとに一件であることを評価する。複数の distinct eligible identity は `MITASE-PROOF-003`。未解決・不適格な追加候補はその固有の診断を出す。重複キー、default と explicit proofs の併用は構造エラー。正常な評価結果には owner は一件だけが残る。同じ正規 identity を繰り返す実装辺・所有宣言等も正規化後に診断する。
 - artifact ref は workspace-relative path、または path と `#symbol=…`、`#test=…`、`#heading=…`、`#operation=GET%20/path`、`#pointer=…`、`#marker=…`。path だけは file identity。JSON Pointer は RFC 6901 に従い空値を root とする。他の selector は空値を拒否。operation は method と OpenAPI path の組。provider が曖昧な場合だけ fragment 末尾に `&provider=<id>` を指定できる。file の provider 指定形は `path#file&provider=<id>`。
 - 区切りの `#`、fragment 値内の `&`、リテラル `%` は percent-encode。分割後に一度だけ UTF-8 decode。引用スカラー内の空白は値になり得る。path は POSIX 形式。絶対パス、ドライブ接頭辞、backslash、空 segment、`.` / `..`、encoded separator、制御文字、workspace 外へ解決する symlink を拒否する。Git tree、staged index、worktree、LSP overlay で同じ規則を使う。
 - 通常の `#test=` はそのファイルの native test 名。Rust は qualified module/test 名を解決し、同一ソースを複数 target が収録する場合だけ `&harness=`（manifest path と native target の組）で特定する。JS/TS は同名を区別する必要がある場合だけ `&suite=`（外側からの literal suite 名を `/` 区切り、名前中の slash は percent-encode）と `&project=`（native config の workspace 相対パス）を使える。これらは当該 native identity に照合し、無意味な qualifier、重複キー、未知キーを拒否する。
@@ -104,7 +104,7 @@ requirements:
 
 評価対象は有効 profile に適用される全 current Criterion。動作 Criterion には一つ以上の有効な実装辺と、一件以上の Proof を要求する。実装辺・テスト参照が空でも義務は生成される。複数 artifact、言語、facet、テストケースを数えて義務を増やさない。
 
-- 通常は暗黙に `proof.default` が一件発生する。owner は Criterion の `verifies`。Proof の対象は Criterion の独立した保証であり、artifact ごとの実行状況は別のデータである。旧 `covers` が表した可能性のある独立観測は移行時に復元する。
+- 通常は暗黙に `proof.default` が一件発生する。owner 候補は Criterion の `verifies`。各 ref を exact に解決し、適格性を評価して canonical test identity ごとに重複除去した後、有効 owner 一件を要求する。Proof の対象は Criterion の独立した保証であり、artifact ごとの実行状況は別のデータである。旧 `covers` が表した可能性のある独立観測は移行時に復元する。
 - 保証が別々に成立・反証されるなら Criterion を分ける。同じ Criterion に別観測が必要な場合だけ `proofs` に二件以上を記述し、default を置き換える。各 Proof の境界が Criterion と既存 Contract / Feature の関係から一意に読めるなら、scope や observation を再記述しない。区別を復元できない場合に限り、既存 target / contract participant への `scope` または短い独立 `observation` を記す。scope は Criterion の実装辺または結合先の契約に属すること。同じ scope を別名で複製した場合や、独立性を根拠で示せない分割を診断する。owner の省略は解析でき、欠落として報告する。
 - 同じ exact test が複数 Proof に現れることは有効。各反例がそのテストで検出できることはレビューと外部 CI が確かめる。名前や artifact の共有だけで二義務を統合しない。
 - 独立した構造的不在の保証は `absent: <exact artifact ref>`。この Criterion では `implements`、`verifies`、`proofs`、`contract` は排他。内部の構造検査が一件の証明を担当する。対象が残っていれば違反。未対応 selector・除外・読取不可・構文エラーは判定不能。inactive だけではソースからの不在は成立しない。
@@ -139,7 +139,7 @@ requirements:
 |---|---|---|
 | 不正 schema、重複 key/ID、曖昧・不正 ref、重複辺、ownership 競合、宣言された不在の違反 | error | error |
 | `MITASE-PROOF-001` current の実装辺不足、`002` owner 未宣言 | warning | error |
-| `MITASE-PROOF-003` 一義務に複数候補を入力、排他形式の併用 | error | error |
+| `MITASE-PROOF-003` 一義務に複数の distinct eligible owner | warning | error |
 | `MITASE-PROOF-004` owner の明示的不適格、`005` 必要な証拠が未知・未対応 | error / warning | error |
 | `MITASE-SCOPE-001` 対象コードがあるのに適用義務ゼロ、`002` 対象判定の partial | warning | error |
 | Q001 規範の反復、Q004 重複候補 | warning | warning |
