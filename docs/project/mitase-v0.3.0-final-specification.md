@@ -134,7 +134,7 @@ requirements:
 | Provider | 静的な所属根拠 | 認識する宣言と制限 |
 |---|---|---|
 | Node | 直近の `package.json` の `scripts.test` が `node ... --test <workspace-relative exact path>` を直接指定 | `node:test` からimportした `test` / `it`。Node optionの後ろにある正確なfile pathを要求。 |
-| Vitest | packageに `vitest` dependency、直接の `vitest` / `vitest run` script、標準の `.test.*` / `.spec.*` 名。`vite.config.*` / `vitest.config.*` があるprojectは現状unknown | `vitest` の `test` / `it` と literal suite `describe` / `suite`。 |
+| Vitest | packageに `vitest` dependency、直接の `vitest run` script、標準の `.test.*` / `.spec.*` 名。`vite.config.*` / `vitest.config.*` / `vitest.workspace.*` があるprojectは現状unknown | `vitest` の `test` / `it` と literal suite `describe` / `suite`。 |
 | Playwright | packageに `playwright` dependency、直接の `playwright test` script、標準の `tests/` 配下と `.test.*` / `.spec.*` 名。Playwright configがあるprojectは現状unknown | `@playwright/test` / `playwright/test` の `test` / `describe`。 |
 | Deno | 直近の `deno.json` の `tasks.test` が直接 `deno test` を呼び、exact pathか `_test.*` conventionに一致 | `Deno.test` のliteral title。 |
 

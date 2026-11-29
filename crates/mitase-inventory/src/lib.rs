@@ -197,7 +197,7 @@ fn ignore_attribute_status(
             unknown = true;
             continue;
         };
-        let conditional_attributes = nested;
+        let conditional_attributes = nested.collect::<Vec<_>>();
         match cfg.and_then(|cfg| cfg_eval_known(condition, cfg)) {
             Some(false) => {}
             Some(true) => {
@@ -210,7 +210,7 @@ fn ignore_attribute_status(
                 }
             }
             None => {
-                if conditional_attributes.iter().any(meta_may_ignore) {
+                if conditional_attributes.iter().copied().any(meta_may_ignore) {
                     unknown = true;
                 }
             }
@@ -253,7 +253,7 @@ fn meta_ignore_status(meta: &Meta, cfg: Option<&CfgContext>) -> Option<bool> {
     let Some(condition) = nested.next() else {
         return None;
     };
-    let conditional_attributes = nested;
+    let conditional_attributes = nested.collect::<Vec<_>>();
     match cfg.and_then(|cfg| cfg_eval_known(condition, cfg)) {
         Some(false) => Some(false),
         Some(true) => {
@@ -267,7 +267,7 @@ fn meta_ignore_status(meta: &Meta, cfg: Option<&CfgContext>) -> Option<bool> {
             }
             if unknown { None } else { Some(false) }
         }
-        None if conditional_attributes.iter().any(meta_may_ignore) => None,
+        None if conditional_attributes.iter().copied().any(meta_may_ignore) => None,
         None => Some(false),
     }
 }
@@ -353,10 +353,7 @@ fn discover_javascript_tests_for_path(
     discover_javascript_tests_with_language(adapter, source, tsx)
 }
 
-fn package_manifest_for_path(
-    root: &Path,
-    path: &RepoPath,
-) -> Option<(PathBuf, serde_json::Value)> {
+fn package_manifest_for_path(root: &Path, path: &RepoPath) -> Option<(PathBuf, serde_json::Value)> {
     let mut directory = path.as_path().parent()?;
     loop {
         let manifest = root.join(directory).join("package.json");
@@ -383,10 +380,12 @@ fn package_test_script(package: &serde_json::Value) -> Option<&str> {
 }
 
 fn direct_runner_tokens(script: &str) -> Option<Vec<String>> {
-    if script
-        .chars()
-        .any(|character| matches!(character, ';' | '|' | '&' | '<' | '>' | '`' | '$' | '\n' | '\r'))
-    {
+    if script.chars().any(|character| {
+        matches!(
+            character,
+            ';' | '|' | '&' | '<' | '>' | '`' | '$' | '\n' | '\r'
+        )
+    }) {
         return None;
     }
     let mut tokens = script
@@ -420,8 +419,8 @@ fn direct_vitest_script(tokens: &[String]) -> bool {
         return false;
     };
     tokens.get(start).is_some_and(|token| token == "vitest")
-        && (tokens.len() == start + 1
-            || (tokens.len() == start + 2 && tokens[start + 1] == "run"))
+        && tokens.len() == start + 2
+        && tokens[start + 1] == "run"
 }
 
 fn script_runs_node_test(script: &str, relative_path: &str) -> bool {
@@ -433,8 +432,10 @@ fn script_runs_node_test(script: &str, relative_path: &str) -> bool {
         .iter()
         .position(|token| token == relative_path)
         .is_some_and(|position| option_end.is_none_or(|option_end| position < option_end));
-    matches!(tokens.first().map(String::as_str), Some("node" | "node.exe"))
-        && tokens.iter().any(|token| token == "--test")
+    matches!(
+        tokens.first().map(String::as_str),
+        Some("node" | "node.exe")
+    ) && tokens.iter().any(|token| token == "--test")
         && file_is_node_argument
         && !tokens.iter().any(|token| {
             token.starts_with("--test-name-pattern")
@@ -524,12 +525,17 @@ fn configured_javascript_test_frameworks(
         "playwright.config.mts",
         "playwright.config.cts",
     ];
-    let test_directory = relative_path.starts_with("tests/") || relative_path.starts_with("tests\\");
+    let test_directory =
+        relative_path.starts_with("tests/") || relative_path.starts_with("tests\\");
     if (package_has_dependency(&package, "@playwright/test")
         || package_has_dependency(&package, "playwright"))
         && runner_command_start(&script_tokens).is_some_and(|start| {
-            script_tokens.get(start).is_some_and(|token| token == "playwright")
-                && script_tokens.get(start + 1).is_some_and(|token| token == "test")
+            script_tokens
+                .get(start)
+                .is_some_and(|token| token == "playwright")
+                && script_tokens
+                    .get(start + 1)
+                    .is_some_and(|token| token == "test")
                 && script_tokens.len() == start + 2
         })
         && test_directory
@@ -622,10 +628,7 @@ struct JavaScriptTestImports {
     import_identifier_ranges: BTreeSet<(usize, usize)>,
 }
 
-fn javascript_imported_test_functions(
-    root: Node<'_>,
-    source: &str,
-) -> JavaScriptTestImports {
+fn javascript_imported_test_functions(root: Node<'_>, source: &str) -> JavaScriptTestImports {
     let mut imports = JavaScriptTestImports::default();
     for statement in root
         .named_children(&mut root.walk())
@@ -634,6 +637,12 @@ fn javascript_imported_test_functions(
         let Some(module) = statement.child_by_field_name("source") else {
             continue;
         };
+        if source[statement.start_byte()..module.start_byte()]
+            .trim_start()
+            .starts_with("import type ")
+        {
+            continue;
+        }
         let Ok(module) = javascript_string_value(&source[module.byte_range()]) else {
             continue;
         };
@@ -680,14 +689,23 @@ fn javascript_imported_test_functions(
                 else {
                     continue;
                 };
+                if source[specifier.start_byte()..name.start_byte()]
+                    .split_ascii_whitespace()
+                    .any(|token| token == "type")
+                {
+                    continue;
+                }
                 let imported_name = &source[name.byte_range()];
                 let kind = match framework {
                     JavaScriptTestFramework::Node if matches!(imported_name, "test" | "it") => {
                         Some(JavaScriptTestBindingKind::Test)
                     }
-                    JavaScriptTestFramework::Vitest
-                        if matches!(imported_name, "test" | "it") =>
+                    JavaScriptTestFramework::Node
+                        if matches!(imported_name, "describe" | "suite") =>
                     {
+                        Some(JavaScriptTestBindingKind::Suite)
+                    }
+                    JavaScriptTestFramework::Vitest if matches!(imported_name, "test" | "it") => {
                         Some(JavaScriptTestBindingKind::Test)
                     }
                     JavaScriptTestFramework::Vitest
@@ -735,23 +753,9 @@ fn insert_javascript_test_binding(
     local: String,
     binding: JavaScriptTestBinding,
 ) {
-    if imports
-        .bindings
-        .insert(local.clone(), binding)
-        .is_some()
-    {
+    if imports.bindings.insert(local.clone(), binding).is_some() {
         imports.invalid.insert(local);
     }
-}
-
-fn javascript_binding_for_identifier<'a>(
-    identifier: Node<'_>,
-    source: &str,
-    bindings: &'a BTreeMap<String, JavaScriptTestBinding>,
-) -> Option<&'a JavaScriptTestBinding> {
-    (identifier.kind() == "identifier")
-        .then(|| bindings.get(&source[identifier.byte_range()]))
-        .flatten()
 }
 
 fn javascript_member_call<'tree, 'source>(
@@ -764,6 +768,77 @@ fn javascript_member_call<'tree, 'source>(
     let object = function.child_by_field_name("object")?;
     let property = function.child_by_field_name("property")?;
     Some((object, &source[property.byte_range()]))
+}
+
+fn javascript_imported_call_binding<'a>(
+    function: Node<'_>,
+    source: &str,
+    bindings: &'a BTreeMap<String, JavaScriptTestBinding>,
+) -> Option<(&'a JavaScriptTestBinding, Vec<String>)> {
+    fn resolve<'a>(
+        node: Node<'_>,
+        source: &str,
+        bindings: &'a BTreeMap<String, JavaScriptTestBinding>,
+        properties: &mut Vec<String>,
+    ) -> Option<&'a JavaScriptTestBinding> {
+        if node.kind() == "identifier" {
+            return bindings.get(&source[node.byte_range()]);
+        }
+        if node.kind() != "member_expression" {
+            return None;
+        }
+        let object = node.child_by_field_name("object")?;
+        let property = node.child_by_field_name("property")?;
+        let binding = resolve(object, source, bindings, properties)?;
+        properties.push(source[property.byte_range()].to_owned());
+        Some(binding)
+    }
+
+    let mut properties = Vec::new();
+    let binding = resolve(function, source, bindings, &mut properties)?;
+    Some((binding, properties))
+}
+
+fn identifier_is_known_harness_call(identifier: Node<'_>, source: &str) -> bool {
+    let mut current = identifier;
+    let mut properties = Vec::new();
+    loop {
+        let Some(parent) = current.parent() else {
+            return false;
+        };
+        if parent.kind() == "member_expression"
+            && parent
+                .child_by_field_name("object")
+                .is_some_and(|object| object.id() == current.id())
+        {
+            let Some(property) = parent.child_by_field_name("property") else {
+                return false;
+            };
+            properties.push(&source[property.byte_range()]);
+            current = parent;
+            continue;
+        }
+        if parent.kind() == "call_expression"
+            && parent
+                .child_by_field_name("function")
+                .is_some_and(|function| function.id() == current.id())
+        {
+            return properties.iter().all(|property| {
+                matches!(
+                    *property,
+                    "describe"
+                        | "skip"
+                        | "only"
+                        | "todo"
+                        | "concurrent"
+                        | "sequential"
+                        | "fails"
+                        | "each"
+                )
+            });
+        }
+        return false;
+    }
 }
 
 fn javascript_import_binding_uses_are_unambiguous(
@@ -784,40 +859,7 @@ fn javascript_import_binding_uses_are_unambiguous(
                     .import_identifier_ranges
                     .contains(&(node.start_byte(), node.end_byte()))
             {
-                let parent = node.parent();
-                let direct_call = parent.is_some_and(|parent| {
-                    parent.kind() == "call_expression"
-                        && parent
-                            .child_by_field_name("function")
-                            .is_some_and(|function| function.id() == node.id())
-                });
-                let known_member_call = parent.is_some_and(|member| {
-                    member.kind() == "member_expression"
-                        && member
-                            .child_by_field_name("object")
-                            .is_some_and(|object| object.id() == node.id())
-                        && member.parent().is_some_and(|call| {
-                            call.kind() == "call_expression"
-                                && call
-                                    .child_by_field_name("function")
-                                    .is_some_and(|function| function.id() == member.id())
-                                && javascript_member_call(member, source).is_some_and(
-                                    |(_, property)| {
-                                        matches!(
-                                            property,
-                                            "skip"
-                                                | "only"
-                                                | "todo"
-                                                | "concurrent"
-                                                | "sequential"
-                                                | "fails"
-                                                | "each"
-                                        )
-                                    },
-                                )
-                        })
-                });
-                if !direct_call && !known_member_call {
+                if !identifier_is_known_harness_call(node, source) {
                     invalid.insert(name.to_owned());
                 }
             }
@@ -848,31 +890,17 @@ fn is_javascript_skip_call(
             "xdescribe" | "xsuite" | "xcontext" | "xit" | "xtest"
         );
     }
-    javascript_member_call(function, source).is_some_and(|(object, property)| {
+    javascript_imported_call_binding(function, source, bindings).is_some_and(|(_, properties)| {
+        properties
+            .last()
+            .is_some_and(|property| matches!(property.as_str(), "skip" | "todo"))
+    }) || javascript_member_call(function, source).is_some_and(|(object, property)| {
         matches!(property, "skip" | "todo")
-            && (javascript_binding_for_identifier(object, source, bindings).is_some()
-                || matches!(
-                    &source[object.byte_range()],
-                    "describe" | "suite" | "context" | "it" | "test"
-                ))
+            && matches!(
+                &source[object.byte_range()],
+                "describe" | "suite" | "context" | "it" | "test"
+            )
     })
-}
-
-fn has_skipped_javascript_ancestor(
-    mut node: Node<'_>,
-    source: &str,
-    bindings: &BTreeMap<String, JavaScriptTestBinding>,
-) -> bool {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "call_expression"
-            && let Some(function) = parent.child_by_field_name("function")
-            && is_javascript_skip_call(function, source, bindings)
-        {
-            return true;
-        }
-        node = parent;
-    }
-    false
 }
 
 fn is_javascript_focus_call(
@@ -880,27 +908,109 @@ fn is_javascript_focus_call(
     source: &str,
     bindings: &BTreeMap<String, JavaScriptTestBinding>,
 ) -> bool {
-    javascript_member_call(function, source).is_some_and(|(object, property)| {
-        property == "only"
-            && javascript_binding_for_identifier(object, source, bindings).is_some()
-    })
+    javascript_imported_call_binding(function, source, bindings)
+        .is_some_and(|(_, properties)| properties.last().is_some_and(|property| property == "only"))
 }
 
-fn has_focused_javascript_ancestor(
-    mut node: Node<'_>,
+fn is_javascript_suite_call(
+    function: Node<'_>,
     source: &str,
     bindings: &BTreeMap<String, JavaScriptTestBinding>,
 ) -> bool {
-    while let Some(parent) = node.parent() {
-        if parent.kind() == "call_expression"
-            && let Some(function) = parent.child_by_field_name("function")
-            && is_javascript_focus_call(function, source, bindings)
-        {
-            return true;
+    javascript_imported_call_binding(function, source, bindings).is_some_and(
+        |(binding, properties)| {
+            (binding.kind == JavaScriptTestBindingKind::Suite
+                && (properties.is_empty() || properties.as_slice() == ["only"]))
+                || (binding.framework == JavaScriptTestFramework::Playwright
+                    && binding.kind == JavaScriptTestBindingKind::Test
+                    && (properties.as_slice() == ["describe"]
+                        || properties.as_slice() == ["describe", "only"]))
+        },
+    )
+}
+
+fn deno_global_uses_are_unambiguous(root: Node<'_>, source: &str) -> bool {
+    fn visit(node: Node<'_>, source: &str) -> bool {
+        if node.kind() == "identifier" && &source[node.byte_range()] == "Deno" {
+            let is_test_callee = node.parent().is_some_and(|member| {
+                member.kind() == "member_expression"
+                    && member
+                        .child_by_field_name("object")
+                        .is_some_and(|object| object.id() == node.id())
+                    && member
+                        .child_by_field_name("property")
+                        .is_some_and(|property| &source[property.byte_range()] == "test")
+                    && member.parent().is_some_and(|call| {
+                        call.kind() == "call_expression"
+                            && call
+                                .child_by_field_name("function")
+                                .is_some_and(|function| function.id() == member.id())
+                    })
+            });
+            if !is_test_callee {
+                return false;
+            }
         }
-        node = parent;
+        node.named_children(&mut node.walk())
+            .all(|child| visit(child, source))
     }
-    false
+
+    visit(root, source)
+}
+
+fn javascript_object_boolean_property(
+    object: Node<'_>,
+    source: &str,
+    name: &str,
+) -> Option<Option<bool>> {
+    if object.kind() != "object" {
+        return None;
+    }
+    for property in object.named_children(&mut object.walk()) {
+        let (key, value) = if property.kind() == "pair" {
+            (
+                property
+                    .child_by_field_name("key")
+                    .or_else(|| property.named_child(0)),
+                property
+                    .child_by_field_name("value")
+                    .or_else(|| property.named_child(1)),
+            )
+        } else if property.kind() == "shorthand_property_identifier" {
+            (Some(property), None)
+        } else {
+            continue;
+        };
+        let Some(key) = key else {
+            continue;
+        };
+        if &source[key.byte_range()] != name {
+            continue;
+        }
+        let value = value.and_then(|value| match &source[value.byte_range()] {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        });
+        return Some(value);
+    }
+    None
+}
+
+fn deno_test_options(call: Node<'_>, source: &str) -> (bool, bool, bool) {
+    let options = call
+        .child_by_field_name("arguments")
+        .and_then(|arguments| arguments.named_child(1))
+        .filter(|argument| argument.kind() == "object");
+    let Some(options) = options else {
+        return (false, false, false);
+    };
+    let ignore = javascript_object_boolean_property(options, source, "ignore");
+    let focus = javascript_object_boolean_property(options, source, "only");
+    let ignored_or_unknown = matches!(ignore, Some(Some(true)) | Some(None));
+    let focused = focus == Some(Some(true));
+    let focus_unknown = matches!(focus, Some(None));
+    (ignored_or_unknown, focused, focus_unknown)
 }
 
 fn discover_javascript_tests_with_language(
@@ -947,9 +1057,10 @@ fn javascript_tests_in_tree(
                 && frameworks.is_none_or(|eligible| eligible.contains(&binding.framework))
         })
         .collect::<BTreeMap<_, _>>();
-    let deno_eligible = frameworks.is_none_or(|eligible| eligible.contains(&JavaScriptTestFramework::Deno));
+    let deno_eligible = frameworks
+        .is_none_or(|eligible| eligible.contains(&JavaScriptTestFramework::Deno))
+        && deno_global_uses_are_unambiguous(root, source);
 
-    #[derive(Debug)]
     struct Candidate {
         test: TestResolution,
         is_focused: bool,
@@ -961,90 +1072,156 @@ fn javascript_tests_in_tree(
         source: &str,
         bindings: &BTreeMap<String, JavaScriptTestBinding>,
         deno_eligible: bool,
+        registration_scope: bool,
+        focused_scope: bool,
         tests: &mut Vec<Candidate>,
+        focused_file: &mut bool,
     ) -> Result<()> {
-        if node.kind() == "call_expression" {
-            if let Some(function) = node.child_by_field_name("function") {
-                let direct_test = (function.kind() == "identifier")
-                    .then(|| bindings.get(&source[function.byte_range()]))
-                    .flatten()
-                    .filter(|binding| binding.kind == JavaScriptTestBindingKind::Test);
-                let member_test = javascript_member_call(function, source).and_then(
-                    |(object, property)| {
-                        matches!(property, "only" | "concurrent" | "sequential" | "fails")
-                            .then(|| javascript_binding_for_identifier(object, source, bindings))
-                            .flatten()
-                            .filter(|binding| binding.kind == JavaScriptTestBindingKind::Test)
-                            .map(|binding| (binding, property == "only"))
-                    },
-                );
-                let focused_test = member_test
-                    .filter(|(_, focused)| *focused)
-                    .map(|(binding, _)| binding);
-                let deno_test = deno_eligible && is_deno_test_function(function, source);
-                if (direct_test.is_some() || member_test.is_some() || deno_test)
-                    && !has_skipped_javascript_ancestor(node, source, bindings)
-                    && let Some(arguments) = node.child_by_field_name("arguments")
-                    && let Some(title) = arguments.named_child(0)
-                    && title.kind() == "string"
-                {
-                    let name = javascript_string_value(&source[title.byte_range()])?;
-                    if name.trim().is_empty() {
-                        bail!("test title must not be empty");
+        if matches!(
+            node.kind(),
+            "function_declaration"
+                | "function_expression"
+                | "arrow_function"
+                | "generator_function_declaration"
+                | "method_definition"
+                | "if_statement"
+                | "switch_statement"
+                | "for_statement"
+                | "for_in_statement"
+                | "while_statement"
+                | "do_statement"
+                | "try_statement"
+                | "ternary_expression"
+                | "conditional_expression"
+        ) {
+            return Ok(());
+        }
+        if node.kind() == "call_expression"
+            && let Some(function) = node.child_by_field_name("function")
+        {
+            if is_javascript_skip_call(function, source, bindings) {
+                return Ok(());
+            }
+            let is_focused = is_javascript_focus_call(function, source, bindings);
+            if registration_scope && is_focused {
+                *focused_file = true;
+            }
+            if is_javascript_suite_call(function, source, bindings) {
+                if let Some(arguments) = node.child_by_field_name("arguments") {
+                    for callback in
+                        arguments
+                            .named_children(&mut arguments.walk())
+                            .filter(|child| {
+                                matches!(child.kind(), "arrow_function" | "function_expression")
+                            })
+                    {
+                        if let Some(body) = callback.child_by_field_name("body") {
+                            visit(
+                                body,
+                                source,
+                                bindings,
+                                deno_eligible,
+                                registration_scope,
+                                focused_scope || is_focused,
+                                tests,
+                                focused_file,
+                            )?;
+                        }
                     }
-                    tests.push(Candidate {
-                        test: TestResolution {
-                            identity: name,
-                            byte_start: node.start_byte(),
-                            byte_end: node.end_byte(),
-                            line_start: node.start_position().row + 1,
-                            line_end: node.end_position().row + 1,
-                        },
-                        is_focused: focused_test.is_some(),
-                        in_focused_suite: has_focused_javascript_ancestor(
-                            node, source, bindings,
-                        ),
-                    });
                 }
+                return Ok(());
+            }
+
+            let imported_call = javascript_imported_call_binding(function, source, bindings);
+            let direct_test = imported_call.as_ref().is_some_and(|(binding, properties)| {
+                binding.kind == JavaScriptTestBindingKind::Test && properties.is_empty()
+            });
+            let member_test = imported_call.as_ref().and_then(|(binding, properties)| {
+                (binding.kind == JavaScriptTestBindingKind::Test
+                    && properties.len() == 1
+                    && matches!(
+                        properties[0].as_str(),
+                        "only" | "concurrent" | "sequential" | "fails"
+                    ))
+                .then(|| properties[0] == "only")
+            });
+            let deno_test = deno_eligible && is_deno_test_function(function, source);
+            let (deno_ignored, deno_focused, deno_focus_unknown) = if deno_test {
+                deno_test_options(node, source)
+            } else {
+                (false, false, false)
+            };
+            if registration_scope && (deno_focused || deno_focus_unknown) {
+                *focused_file = true;
+            }
+            if registration_scope
+                && (direct_test || member_test.is_some() || deno_test)
+                && !deno_ignored
+                && !deno_focus_unknown
+                && let Some(arguments) = node.child_by_field_name("arguments")
+                && let Some(title) = arguments.named_child(0)
+                && title.kind() == "string"
+            {
+                let name = javascript_string_value(&source[title.byte_range()])?;
+                if name.trim().is_empty() {
+                    bail!("test title must not be empty");
+                }
+                tests.push(Candidate {
+                    test: TestResolution {
+                        identity: name,
+                        byte_start: node.start_byte(),
+                        byte_end: node.end_byte(),
+                        line_start: node.start_position().row + 1,
+                        line_end: node.end_position().row + 1,
+                    },
+                    is_focused: member_test.unwrap_or(false) || deno_focused,
+                    in_focused_suite: focused_scope,
+                });
+            }
+            // Test callbacks run after registration. They do not register
+            // sibling native tests in the inspected module.
+            if direct_test || member_test.is_some() || deno_test {
+                return Ok(());
             }
         }
         for child in node.named_children(&mut node.walk()) {
-            visit(child, source, bindings, deno_eligible, tests)?;
+            visit(
+                child,
+                source,
+                bindings,
+                deno_eligible,
+                registration_scope,
+                focused_scope,
+                tests,
+                focused_file,
+            )?;
         }
         Ok(())
     }
 
-    fn has_active_focus(
-        node: Node<'_>,
-        source: &str,
-        bindings: &BTreeMap<String, JavaScriptTestBinding>,
-    ) -> bool {
-        if node.kind() == "call_expression"
-            && let Some(function) = node.child_by_field_name("function")
-            && is_javascript_focus_call(function, source, bindings)
-            && !has_skipped_javascript_ancestor(node, source, bindings)
-        {
-            return true;
-        }
-        node.named_children(&mut node.walk())
-            .any(|child| has_active_focus(child, source, bindings))
-    }
-
     let mut candidates = Vec::new();
-    visit(root, source, &bindings, deno_eligible, &mut candidates)?;
-    let focused_file = has_active_focus(root, source, &bindings);
+    let mut focused_file = false;
+    visit(
+        root,
+        source,
+        &bindings,
+        deno_eligible,
+        true,
+        false,
+        &mut candidates,
+        &mut focused_file,
+    )?;
     Ok(candidates
         .into_iter()
-        .filter(|candidate| {
-            !focused_file || candidate.is_focused || candidate.in_focused_suite
-        })
+        .filter(|candidate| !focused_file || candidate.is_focused || candidate.in_focused_suite)
         .map(|candidate| candidate.test)
         .collect())
 }
 
 fn is_deno_test_function(function: Node<'_>, source: &str) -> bool {
-    javascript_member_call(function, source)
-        .is_some_and(|(object, property)| &source[object.byte_range()] == "Deno" && property == "test")
+    javascript_member_call(function, source).is_some_and(|(object, property)| {
+        &source[object.byte_range()] == "Deno" && property == "test"
+    })
 }
 
 fn javascript_language(adapter: &str, tsx: bool) -> tree_sitter::Language {
@@ -2497,8 +2674,7 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
                     line_end: end.line.max(start.line.max(1)),
                 },
                 test_reachability(
-                    active
-                        && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
+                    active && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
                     self.profile,
                     &self.attributes,
                 ),
@@ -2952,7 +3128,10 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
         }
         Meta::NameValue(value) => {
             let key = value.path.to_token_stream().to_string();
-            if !matches!(key.as_str(), "feature" | "target_arch" | "target_os" | "target_family") {
+            if !matches!(
+                key.as_str(),
+                "feature" | "target_arch" | "target_os" | "target_family"
+            ) {
                 return None;
             }
             if key == "feature" && !cfg.features_known {
@@ -4140,7 +4319,7 @@ mod tests {
         }
 
         // Source and test discovery deliberately choose different grammars here.
-        let path = temp.path().join("cross.ts");
+        let path = temp.path().join("cross.test.ts");
         fs::write(&path, "export interface Shape { id: string }").unwrap();
         assert!(source_symbol_units(&context, path, "javascript").is_err());
     }
@@ -4188,7 +4367,45 @@ mod tests {
             .into_iter()
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
-        assert!(tests.is_empty(), "Vitest's default file pattern is required");
+        assert!(
+            tests.is_empty(),
+            "Vitest's default file pattern is required"
+        );
+
+        let type_only = project.path().join("type-only.test.ts");
+        fs::write(
+            &type_only,
+            "import type { it } from 'vitest'; it('type-only import', () => {});\n",
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, type_only, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(
+            tests.is_empty(),
+            "type-only imports are not runtime harness bindings"
+        );
+
+        let unregistered = project.path().join("unregistered.test.ts");
+        fs::write(
+            &unregistered,
+            concat!(
+                "import { it as verify } from 'vitest';\n",
+                "function registerIfCalled() { verify('not registered', () => {}); }\n",
+            ),
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, unregistered, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(
+            tests.is_empty(),
+            "uncalled helper bodies do not register tests"
+        );
 
         let shadowed = project.path().join("shadowed.test.ts");
         fs::write(
@@ -4219,7 +4436,10 @@ mod tests {
             .into_iter()
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
-        assert!(tests.is_empty(), "arbitrary shell text is not a test harness");
+        assert!(
+            tests.is_empty(),
+            "arbitrary shell text is not a test harness"
+        );
 
         let unconfigured = tempfile::tempdir().unwrap();
         let unconfigured_path = unconfigured.path().join("plain.test.ts");
@@ -4240,7 +4460,10 @@ mod tests {
             .into_iter()
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
-        assert!(tests.is_empty(), "framework imports alone do not prove membership");
+        assert!(
+            tests.is_empty(),
+            "framework imports alone do not prove membership"
+        );
 
         let ordinary = "function test(title: string, body: () => void) {} test('ordinary function', () => {});";
         assert!(discover_tests("typescript", ordinary).unwrap().is_empty());
@@ -4254,7 +4477,11 @@ mod tests {
         fs::create_dir_all(node_test.parent().unwrap()).unwrap();
         fs::write(
             &node_test,
-            "import test from 'node:test'; test('node-native', () => {});\n",
+            concat!(
+                "import { describe as group, test as verify } from 'node:test';\n",
+                "group.skip('disabled suite', () => { verify('node-disabled', () => {}); });\n",
+                "verify('node-native', () => {});\n",
+            ),
         )
         .unwrap();
         let tests = source_symbol_units(&context, node_test, "typescript")
@@ -4273,7 +4500,11 @@ mod tests {
         let playwright_test = project.path().join("tests/home.spec.ts");
         fs::write(
             &playwright_test,
-            "import { test } from '@playwright/test'; test('playwright-native', async () => {});\n",
+            concat!(
+                "import { test } from '@playwright/test';\n",
+                "test.describe.skip('disabled', () => { test('playwright-disabled', () => {}); });\n",
+                "test.describe('suite', () => { test('playwright-native', async () => {}); });\n",
+            ),
         )
         .unwrap();
         let tests = source_symbol_units(&context, playwright_test, "typescript")
@@ -4286,18 +4517,42 @@ mod tests {
 
         fs::write(
             project.path().join("deno.json"),
-            r#"{"tasks":{"test":"deno test tests/deno_test.ts"}}"#,
+            r#"{"tasks":{"test":"deno test"}}"#,
         )
         .unwrap();
         let deno_test = project.path().join("tests/deno_test.ts");
-        fs::write(&deno_test, "Deno.test('deno-native', () => {});\n").unwrap();
+        fs::write(
+            &deno_test,
+            concat!(
+                "Deno.test('ignored', { ignore: true }, () => {});\n",
+                "Deno.test('deno-focused', { only: true }, () => {});\n",
+                "Deno.test('outside focus', () => {});\n",
+            ),
+        )
+        .unwrap();
         let tests = source_symbol_units(&context, deno_test, "typescript")
             .unwrap()
             .into_iter()
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
         assert_eq!(tests.len(), 1);
-        assert!(tests[0].identity.contains("::test::deno-native@0"));
+        assert!(tests[0].identity.contains("::test::deno-focused@0"));
+
+        let shadowed_deno = project.path().join("tests/shadowed_test.ts");
+        fs::write(
+            &shadowed_deno,
+            "function helper(Deno: { test: (title: string, body: () => void) => void }) { Deno.test('shadowed Deno', () => {}); }\n",
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, shadowed_deno, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(
+            tests.is_empty(),
+            "a shadowed Deno global is not a native test"
+        );
     }
 
     #[test]
@@ -4477,15 +4732,20 @@ mod tests {
         let selected_feature_context = InventoryContext {
             workspace_root: temp.path().into(),
             profile: "default".into(),
-            settings: serde_yaml::from_str("features: [slow]").unwrap(),
+            settings: serde_yaml::Value::Null,
             excludes: vec![],
             overlays: BTreeMap::new(),
         };
-        let selected_feature_units = InventoryRegistry::discover(
-            &selected_feature_context,
-            &profile,
-        )
-        .unwrap();
+        let selected_feature_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("features: [slow]").unwrap(),
+            )]),
+        };
+        let selected_feature_units =
+            InventoryRegistry::discover(&selected_feature_context, &selected_feature_profile)
+                .unwrap();
         assert!(selected_feature_units.iter().any(|unit| {
             unit.identity.ends_with("::test::cfg_attr_ignored_test@0")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
@@ -4494,15 +4754,20 @@ mod tests {
         let disabled_feature_context = InventoryContext {
             workspace_root: temp.path().into(),
             profile: "default".into(),
-            settings: serde_yaml::from_str("features: []").unwrap(),
+            settings: serde_yaml::Value::Null,
             excludes: vec![],
             overlays: BTreeMap::new(),
         };
-        let disabled_feature_units = InventoryRegistry::discover(
-            &disabled_feature_context,
-            &profile,
-        )
-        .unwrap();
+        let disabled_feature_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("features: []").unwrap(),
+            )]),
+        };
+        let disabled_feature_units =
+            InventoryRegistry::discover(&disabled_feature_context, &disabled_feature_profile)
+                .unwrap();
         assert!(disabled_feature_units.iter().any(|unit| {
             unit.identity.ends_with("::test::cfg_attr_ignored_test@0")
                 && unit.reachability == ArtifactReachability::Active
@@ -4802,7 +5067,8 @@ mod tests {
             "#[test]\n#[cfg_attr(feature = \"slow\", ignore)]\nfn inactive_test() {}\n";
         assert!(resolve_test("rust", cfg_attr_ignored, "inactive_test").is_ok());
 
-        let duplicate = r#"import { it } from "vitest"; it("duplicate", () => {}); it("duplicate", () => {});"#;
+        let duplicate =
+            r#"import { it } from "vitest"; it("duplicate", () => {}); it("duplicate", () => {});"#;
         let error = resolve_test("javascript", duplicate, "duplicate")
             .expect_err("duplicate titles must not resolve");
         assert!(error.to_string().contains("ambiguous"));
