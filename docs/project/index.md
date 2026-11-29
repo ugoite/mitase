@@ -16,6 +16,8 @@ making architecture jargon the first thing a new user sees.
   superseded by ADR 0002.
 - [ADR 0002: Remove Work execution](./adr-0002-remove-work-execution.md) — the
   decision to keep execution lifecycle concerns outside Mitase.
+- [ADR 0005: Sparse authoring and proof ownership](./adr-0005-sparse-authoring-and-proof-ownership.md) — the proposed v0.3.0 source and evaluation boundary.
+- [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md) — the proposed authoring, proof, cutover, and release contract.
 - [ADR 0003: Bounded bootstrap initialization](./adr-0003-bounded-bootstrap-initialization.md) —
   the narrow exception that permits creating missing Mitase-owned bootstrap
   metadata without reopening workspace mutation.
