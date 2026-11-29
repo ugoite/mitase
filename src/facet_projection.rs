@@ -311,10 +311,7 @@ fn semantic_targets_of_criterion(index: &SpecIndex, criterion: &SpecAnchor) -> V
     semantic
 }
 
-fn criterion_entries(
-    index: &SpecIndex,
-    semantic: &[SemanticTarget],
-) -> Vec<FacetCriterionEntry> {
+fn criterion_entries(index: &SpecIndex, semantic: &[SemanticTarget]) -> Vec<FacetCriterionEntry> {
     let mut grouped: CriterionGrouping = BTreeMap::new();
     for entry in semantic {
         let Some(target) = index.target(&entry.target) else {
