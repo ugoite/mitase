@@ -9,12 +9,14 @@ description: "Requirement from the canonical semantic graph."
 
 ## Anchors
 
+- REQ-RESOLUTION-001#criterion.active-conditional-variants
 - REQ-RESOLUTION-001#criterion.conditional-proof
 - REQ-RESOLUTION-001#criterion.exact-identity
 - REQ-RESOLUTION-001#criterion.ownership-conflicts
 - REQ-RESOLUTION-001#criterion.ownership-resolution
 - REQ-RESOLUTION-001#criterion.ownership-scope-limit
 - REQ-RESOLUTION-001#criterion.zero-obligation-scope
+- REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default
 - REQ-RESOLUTION-001#binding.proof-conditional-proof-default
 - REQ-RESOLUTION-001#binding.proof-exact-identity-default
 - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
@@ -24,6 +26,11 @@ description: "Requirement from the canonical semantic graph."
 
 ## Authored Relations
 
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+    - POL-RELATION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
@@ -53,6 +60,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - POL-EVIDENCE-001#rule.default
 - **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.active-conditional-variants/proof.default
+- **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof/proof.default
@@ -79,6 +90,27 @@ description: "Requirement from the canonical semantic graph."
 
 ## Bindings
 
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::conditional_alternative_does_not_hide_a_unique_active_test_owner@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::conditional_alternative_does_not_hide_a_unique_active_test_owner
 - **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default
   - **owns**:
@@ -208,6 +240,14 @@ description: "Requirement from the canonical semantic graph."
 
 ## Criteria
 
+- **id**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: A unique active test selector remains the current proof owner when a conditional catalog alternative also matches.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -261,6 +301,10 @@ description: "Requirement from the canonical semantic graph."
 ## Derived Relations
 
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -285,6 +329,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
@@ -310,6 +358,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
 - **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -334,6 +386,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
@@ -365,6 +421,16 @@ description: "Requirement from the canonical semantic graph."
 
 ## Verification Claims
 
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof

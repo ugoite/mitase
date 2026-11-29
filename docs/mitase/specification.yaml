@@ -238,6 +238,11 @@ requirements:
         governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
         implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
         verifies: crates/mitase-validation/src/lib.rs#test=tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference
+      active-conditional-variants:
+        statement: A unique active test selector remains the current proof owner when a conditional catalog alternative also matches.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-workspace/src/lib.rs#test=tests::conditional_alternative_does_not_hide_a_unique_active_test_owner
   REQ-GRAPH-INDEX-001:
     statement: The workspace index loads configured specification roots and derives exact graph and target relations.
     governed_by: [POL-GRAPH-001#rule.default]

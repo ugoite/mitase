@@ -787,6 +787,13 @@ fn declared_schema(source: &str) -> Option<String> {
 
 impl SpecIndex {
     pub fn build(workspace: &SpecWorkspace) -> Result<Self> {
+        Self::build_with_inventory(workspace, None)
+    }
+
+    fn build_with_inventory(
+        workspace: &SpecWorkspace,
+        inventory: Option<Result<Vec<ArtifactUnit>>>,
+    ) -> Result<Self> {
         let mut out = Self::default();
         let mut ids = BTreeSet::new();
         let profile_ids = workspace
@@ -959,7 +966,7 @@ impl SpecIndex {
             values.sort();
             values.dedup();
         }
-        match discover_workspace_inventory(workspace) {
+        match inventory.unwrap_or_else(|| discover_workspace_inventory(workspace)) {
             Ok(units) => out.artifact_units = units,
             Err(error) => out.inventory_error = Some(error.to_string()),
         }
@@ -977,38 +984,6 @@ impl SpecIndex {
                 Some(ItemStatus::Planned)
             );
             for target in &binding.targets {
-                if !active_binding || target.lifecycle == ArtifactTargetLifecycle::Absent {
-                    continue;
-                }
-                let target_ref = BoundTargetRef {
-                    binding: binding_anchor.clone(),
-                    target_id: target.id.clone(),
-                };
-                let matching_units =
-                    artifact_units_for_target(units_by_path.get(&target.path), target);
-                if matching_units.len() != 1
-                    || !matches!(matching_units[0].reachability, ArtifactReachability::Active)
-                {
-                    continue;
-                }
-                current_target_refs.insert(target_ref.clone());
-                match binding.role {
-                    BindingRole::Implementation => {
-                        current_implementation_target_refs.insert(target_ref);
-                    }
-                    BindingRole::Verification => {
-                        current_verification_target_refs.insert(target_ref);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for (binding_anchor, binding) in &out.bindings {
-            let active_binding = !matches!(
-                out.item_status.get(&binding_anchor.item),
-                Some(ItemStatus::Planned)
-            );
-            for target in &binding.targets {
                 let current_target = target.lifecycle != ArtifactTargetLifecycle::Absent;
                 let target_ref = BoundTargetRef {
                     binding: binding_anchor.clone(),
@@ -1016,19 +991,42 @@ impl SpecIndex {
                 };
                 let matching_units =
                     artifact_units_for_target(units_by_path.get(&target.path), target);
-                if matching_units.len() == 1 {
-                    let unit = matching_units[0];
+                let mut active_matches = matching_units
+                    .iter()
+                    .filter(|unit| matches!(unit.reachability, ArtifactReachability::Active))
+                    .copied();
+                let active_unit = active_matches.next();
+                let active_is_unique = active_unit.is_some() && active_matches.next().is_none();
+                let mut conditional_matches = matching_units
+                    .iter()
+                    .filter(|unit| {
+                        matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+                    })
+                    .copied();
+                let conditional_unit = conditional_matches.next();
+                let conditional_is_unique =
+                    conditional_unit.is_some() && conditional_matches.next().is_none();
+                // Index the same active identity that the canonical resolver
+                // sees for the configured profile. Conditional alternatives
+                // must not make a unique active target disappear from the
+                // current graph. With no active match, a single conditional
+                // identity remains unknown evidence rather than invalid.
+                let resolved_unit = if active_is_unique {
+                    active_unit.map(|unit| (unit, true))
+                } else if active_unit.is_none() && conditional_is_unique {
+                    conditional_unit.map(|unit| (unit, false))
+                } else {
+                    None
+                };
+                if let Some((unit, is_active)) = resolved_unit {
                     let identity = &unit.identity;
                     out.all_target_to_artifact
                         .insert(target_ref.clone(), identity.clone());
-                    if matches!(unit.reachability, ArtifactReachability::Conditional { .. }) {
+                    if !is_active {
                         out.conditional_target_to_artifact
                             .insert(target_ref.clone(), identity.clone());
                     }
-                    if active_binding
-                        && current_target
-                        && matches!(unit.reachability, ArtifactReachability::Active)
-                    {
+                    if active_binding && current_target && is_active {
                         out.target_to_artifact
                             .insert(target_ref.clone(), identity.clone());
                         current_target_refs.insert(target_ref.clone());
@@ -1043,9 +1041,8 @@ impl SpecIndex {
                         }
                     }
                 }
-                if matching_units.len() == 1
+                if active_is_unique
                     && current_target
-                    && matches!(matching_units[0].reachability, ArtifactReachability::Active)
                     && matches!(
                         binding.role,
                         BindingRole::Implementation | BindingRole::Verification
@@ -1055,7 +1052,7 @@ impl SpecIndex {
                         Some(ItemStatus::Planned)
                     )
                 {
-                    let identity = &matching_units[0].identity;
+                    let identity = &active_unit.expect("one active match").identity;
                     out.artifact_owners
                         .entry(identity.clone())
                         .or_default()
@@ -3391,6 +3388,107 @@ mod tests {
             resolved
                 .identity
                 .ends_with("::harness::Cargo.toml::integration")
+        );
+    }
+
+    #[test]
+    fn conditional_alternative_does_not_hide_a_unique_active_test_owner() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("spec")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::create_dir_all(tempdir.path().join("tests")).expect("test dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [spec], excludes: [] }\n",
+                "inventory:\n",
+                "  active_profile: default\n",
+                "  profiles:\n",
+                "    - id: default\n",
+                "      providers:\n",
+                "        rust: { roots: [tests/proof.rs], mode: test, include_tests: true }\n",
+            ),
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "pub fn implementation() {}\n",
+        )
+        .expect("implementation");
+        fs::write(
+            tempdir.path().join("tests/proof.rs"),
+            "#[test]\nfn proof() { assert!(true); }\n",
+        )
+        .expect("native test");
+        fs::write(
+            tempdir.path().join("spec/specification.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-PROOF-001:\n",
+                "    statement: The proof relationship resolves against the active inventory profile.\n",
+                "    implements: spec:FEAT-PROOF-001#target.implementation\n",
+                "    verifies: tests/proof.rs#test=proof\n",
+                "features:\n",
+                "  FEAT-PROOF-001:\n",
+                "    targets: { implementation: src/lib.rs#symbol=implementation }\n",
+            ),
+        )
+        .expect("spec");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let mut units = discover_workspace_inventory(&workspace).expect("inventory");
+        let active = units
+            .iter()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|test| test.name == "proof")
+            })
+            .expect("active native test")
+            .clone();
+        assert_eq!(active.reachability, ArtifactReachability::Active);
+        let mut conditional = active.clone();
+        conditional.identity.push_str("::conditional-alternative");
+        conditional.reachability = ArtifactReachability::Conditional {
+            profile: "enterprise".into(),
+        };
+        units.push(conditional);
+
+        let index = SpecIndex::build_with_inventory(&workspace, Some(Ok(units)))
+            .expect("index with mixed-reachability inventory");
+        assert!(index.inventory_error.is_none());
+        let criterion: SpecAnchor = "REQ-PROOF-001#criterion.default"
+            .parse()
+            .expect("criterion");
+        let proof = ProofRef {
+            criterion: criterion.clone(),
+            id: LocalId("default".into()),
+        };
+        let verification = index.all_proofs_to_verification_targets[&proof][0].clone();
+        let active_identity = &index.target_to_artifact[&verification];
+        assert_eq!(active_identity, &active.identity);
+        assert!(
+            !index
+                .conditional_target_to_artifact
+                .contains_key(&verification)
+        );
+        assert_eq!(
+            index.criteria_to_verification_targets[&criterion],
+            [verification.clone()]
+        );
+
+        let resolution = resolve_target_against_inventory(
+            &workspace,
+            index.target(&verification).expect("verification target"),
+            &index.artifact_units,
+        );
+        assert_eq!(
+            resolution
+                .resolved()
+                .expect("active resolver match")
+                .identity,
+            active.identity
         );
     }
 

@@ -30,6 +30,10 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
 - **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
   - **targets**:
+    - REQ-RESOLUTION-001#criterion.active-conditional-variants
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof
 - **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
@@ -88,6 +92,8 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
     - **adapter**: rust
       - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::ProofAssessment
       - **claims**:
+        - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+          - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
           - **kind**: satisfies
       - **current**: True
