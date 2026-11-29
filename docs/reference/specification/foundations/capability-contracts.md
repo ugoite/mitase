@@ -121,7 +121,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::semantic_documents_serialize_without_a_schema_field
           - **claims**:
             - **kind**: verifies
@@ -132,7 +132,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent
           - **claims**:
             - **kind**: verifies
@@ -143,7 +143,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::sha256_digests_use_the_canonical_lowercase_representation
           - **claims**:
             - **kind**: verifies
@@ -154,7 +154,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-project-model/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::project_config_preserves_readiness_configuration
           - **claims**:
             - **kind**: verifies
@@ -165,7 +165,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::active_profile_unions_rust_and_javascript_providers
           - **claims**:
             - **kind**: verifies
@@ -176,7 +176,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::heading_selectors_reject_ambiguity
           - **claims**:
             - **kind**: verifies
@@ -187,7 +187,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::nested_spec_directories_load_from_noncanonical_workspace_roots
           - **claims**:
             - **kind**: verifies
@@ -198,7 +198,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::planned_features_do_not_own_active_artifacts
           - **claims**:
             - **kind**: verifies
@@ -209,7 +209,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-validation/src/readiness.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::readiness_levels_add_axes_monotonically
           - **claims**:
             - **kind**: verifies
@@ -220,7 +220,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-validation/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::validate_reports_deleted_criterion_without_artifact_update
           - **claims**:
             - **kind**: verifies
@@ -231,7 +231,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-spec-model/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::binding_level_relations_and_non_target_contract_refs_are_rejected
           - **claims**:
             - **kind**: verifies
@@ -247,7 +247,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: current_workspace_checks_and_reports_configured_readiness
           - **claims**:
             - **kind**: verifies
@@ -258,7 +258,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/lsp/handlers.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::handle_hover_renders_each_spec_layer
           - **claims**:
             - **kind**: verifies
@@ -269,7 +269,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/lsp/handlers.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
           - **claims**:
             - **kind**: verifies
@@ -280,8 +280,19 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: generated_spec_reference_covers_every_source_document
+          - **claims**:
+            - **kind**: verifies
+              - **criterion**: REQ-CAPABILITY-001#criterion.docs-generation
+              - **covers**:
+                - FEAT-DOCS-001#binding.implementation/target.generated-index
+        - **id**: docs-path-helper
+          - **adapter**: rust
+          - **path**: tests/v1_cli.rs
+          - **selector**:
+            - **kind**: symbol
+            - **name**: generated_spec_path
           - **claims**:
             - **kind**: verifies
               - **criterion**: REQ-CAPABILITY-001#criterion.docs-generation
@@ -291,7 +302,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/facet_projection.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::projects_multiple_facets_for_one_criterion
           - **claims**:
             - **kind**: verifies
@@ -302,7 +313,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/facet_projection.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::keeps_opaque_facets_and_lists_non_semantic_targets
           - **claims**:
             - **kind**: verifies
@@ -313,7 +324,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/facet_projection.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::verification_projection_reports_declaration_without_execution_result
           - **claims**:
             - **kind**: verifies
@@ -324,7 +335,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: report_facets_projects_explicit_facets_with_declared_verification
           - **claims**:
             - **kind**: verifies
@@ -340,7 +351,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: src/init.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::default_plan_creates_minimal_config_and_marker
           - **claims**:
             - **kind**: verifies
@@ -351,7 +362,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: tests/v1_cli.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: initialized_workspace_passes_check_after_commit
           - **claims**:
             - **kind**: verifies
@@ -389,7 +400,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::language_aware_profile_discovers_each_supported_semantic_boundary
           - **claims**:
             - **kind**: verifies
@@ -400,7 +411,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::javascript_exports_promote_local_symbols_and_model_export_forms_explicitly
           - **claims**:
             - **kind**: verifies
@@ -411,7 +422,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-workspace/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::json_openapi_operations_resolve_to_their_exact_escaped_pointer_span
           - **claims**:
             - **kind**: verifies
@@ -422,7 +433,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames
           - **claims**:
             - **kind**: verifies
@@ -433,7 +444,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::semantic_diff_distinguishes_public_private_rename_and_deletion
           - **claims**:
             - **kind**: verifies
@@ -444,7 +455,7 @@ description: "Generated reference for docs/mitase/requirements/capability-contra
           - **adapter**: rust
           - **path**: crates/mitase-inventory/src/lib.rs
           - **selector**:
-            - **kind**: test
+            - **kind**: symbol
             - **name**: tests::semantic_diff_names_visibility_transitions_without_downgrading_public_removal
           - **claims**:
             - **kind**: verifies
@@ -539,7 +550,7 @@ requirements:
           - id: spec-model-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
-            selector: { kind: test, name: tests::semantic_documents_serialize_without_a_schema_field }
+            selector: { kind: symbol, name: tests::semantic_documents_serialize_without_a_schema_field }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.spec-model
@@ -547,7 +558,7 @@ requirements:
           - id: target-lifecycle-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
-            selector: { kind: test, name: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent }
+            selector: { kind: symbol, name: tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.spec-model
@@ -555,7 +566,7 @@ requirements:
           - id: digest-format-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
-            selector: { kind: test, name: tests::sha256_digests_use_the_canonical_lowercase_representation }
+            selector: { kind: symbol, name: tests::sha256_digests_use_the_canonical_lowercase_representation }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.digest-format
@@ -563,7 +574,7 @@ requirements:
           - id: project-config-test
             adapter: rust
             path: crates/mitase-project-model/src/lib.rs
-            selector: { kind: test, name: tests::project_config_preserves_readiness_configuration }
+            selector: { kind: symbol, name: tests::project_config_preserves_readiness_configuration }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.project-config
@@ -571,7 +582,7 @@ requirements:
           - id: inventory-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::active_profile_unions_rust_and_javascript_providers }
+            selector: { kind: symbol, name: tests::active_profile_unions_rust_and_javascript_providers }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.inventory-discovery
@@ -579,7 +590,7 @@ requirements:
           - id: identity-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
-            selector: { kind: test, name: tests::heading_selectors_reject_ambiguity }
+            selector: { kind: symbol, name: tests::heading_selectors_reject_ambiguity }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.exact-identity
@@ -587,7 +598,7 @@ requirements:
           - id: index-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
-            selector: { kind: test, name: tests::nested_spec_directories_load_from_noncanonical_workspace_roots }
+            selector: { kind: symbol, name: tests::nested_spec_directories_load_from_noncanonical_workspace_roots }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.graph-index
@@ -595,7 +606,7 @@ requirements:
           - id: ownership-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
-            selector: { kind: test, name: tests::planned_features_do_not_own_active_artifacts }
+            selector: { kind: symbol, name: tests::planned_features_do_not_own_active_artifacts }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.ownership-resolution
@@ -603,7 +614,7 @@ requirements:
           - id: readiness-test
             adapter: rust
             path: crates/mitase-validation/src/readiness.rs
-            selector: { kind: test, name: tests::readiness_levels_add_axes_monotonically }
+            selector: { kind: symbol, name: tests::readiness_levels_add_axes_monotonically }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.readiness-ladder
@@ -611,7 +622,7 @@ requirements:
           - id: change-validation-test
             adapter: rust
             path: crates/mitase-validation/src/lib.rs
-            selector: { kind: test, name: tests::validate_reports_deleted_criterion_without_artifact_update }
+            selector: { kind: symbol, name: tests::validate_reports_deleted_criterion_without_artifact_update }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.change-validation
@@ -619,7 +630,7 @@ requirements:
           - id: contract-test
             adapter: rust
             path: crates/mitase-spec-model/src/lib.rs
-            selector: { kind: test, name: tests::binding_level_relations_and_non_target_contract_refs_are_rejected }
+            selector: { kind: symbol, name: tests::binding_level_relations_and_non_target_contract_refs_are_rejected }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.contract-closure
@@ -632,7 +643,7 @@ requirements:
           - id: cli-test
             adapter: rust
             path: tests/v1_cli.rs
-            selector: { kind: test, name: current_workspace_checks_and_reports_configured_readiness }
+            selector: { kind: symbol, name: current_workspace_checks_and_reports_configured_readiness }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.cli-entrypoints
@@ -640,7 +651,7 @@ requirements:
           - id: lsp-test
             adapter: rust
             path: src/lsp/handlers.rs
-            selector: { kind: test, name: tests::handle_hover_renders_each_spec_layer }
+            selector: { kind: symbol, name: tests::handle_hover_renders_each_spec_layer }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.lsp-navigation
@@ -648,7 +659,7 @@ requirements:
           - id: lsp-diagnostics-test
             adapter: rust
             path: src/lsp/handlers.rs
-            selector: { kind: test, name: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents }
+            selector: { kind: symbol, name: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.lsp-navigation
@@ -656,7 +667,15 @@ requirements:
           - id: docs-test
             adapter: rust
             path: tests/v1_cli.rs
-            selector: { kind: test, name: generated_spec_reference_covers_every_source_document }
+            selector: { kind: symbol, name: generated_spec_reference_covers_every_source_document }
+            claims:
+              - kind: verifies
+                criterion: REQ-CAPABILITY-001#criterion.docs-generation
+                covers: [FEAT-DOCS-001#binding.implementation/target.generated-index]
+          - id: docs-path-helper
+            adapter: rust
+            path: tests/v1_cli.rs
+            selector: { kind: symbol, name: generated_spec_path }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.docs-generation
@@ -664,7 +683,7 @@ requirements:
           - id: facet-projection-unit-test
             adapter: rust
             path: src/facet_projection.rs
-            selector: { kind: test, name: tests::projects_multiple_facets_for_one_criterion }
+            selector: { kind: symbol, name: tests::projects_multiple_facets_for_one_criterion }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
@@ -672,7 +691,7 @@ requirements:
           - id: facet-projection-opaque-test
             adapter: rust
             path: src/facet_projection.rs
-            selector: { kind: test, name: tests::keeps_opaque_facets_and_lists_non_semantic_targets }
+            selector: { kind: symbol, name: tests::keeps_opaque_facets_and_lists_non_semantic_targets }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
@@ -680,7 +699,7 @@ requirements:
           - id: facet-projection-declaration-test
             adapter: rust
             path: src/facet_projection.rs
-            selector: { kind: test, name: tests::verification_projection_reports_declaration_without_execution_result }
+            selector: { kind: symbol, name: tests::verification_projection_reports_declaration_without_execution_result }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
@@ -688,7 +707,7 @@ requirements:
           - id: facet-projection-cli-test
             adapter: rust
             path: tests/v1_cli.rs
-            selector: { kind: test, name: report_facets_projects_explicit_facets_with_declared_verification }
+            selector: { kind: symbol, name: report_facets_projects_explicit_facets_with_declared_verification }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.facet-projection
@@ -701,7 +720,7 @@ requirements:
           - id: init-plan-test
             adapter: rust
             path: src/init.rs
-            selector: { kind: test, name: tests::default_plan_creates_minimal_config_and_marker }
+            selector: { kind: symbol, name: tests::default_plan_creates_minimal_config_and_marker }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
@@ -709,7 +728,7 @@ requirements:
           - id: init-acceptance-test
             adapter: rust
             path: tests/v1_cli.rs
-            selector: { kind: test, name: initialized_workspace_passes_check_after_commit }
+            selector: { kind: symbol, name: initialized_workspace_passes_check_after_commit }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-001#criterion.workspace-bootstrap
@@ -741,7 +760,7 @@ requirements:
           - id: language-inventory-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::language_aware_profile_discovers_each_supported_semantic_boundary }
+            selector: { kind: symbol, name: tests::language_aware_profile_discovers_each_supported_semantic_boundary }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
@@ -749,7 +768,7 @@ requirements:
           - id: javascript-export-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::javascript_exports_promote_local_symbols_and_model_export_forms_explicitly }
+            selector: { kind: symbol, name: tests::javascript_exports_promote_local_symbols_and_model_export_forms_explicitly }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
@@ -757,7 +776,7 @@ requirements:
           - id: json-openapi-resolution-test
             adapter: rust
             path: crates/mitase-workspace/src/lib.rs
-            selector: { kind: test, name: tests::json_openapi_operations_resolve_to_their_exact_escaped_pointer_span }
+            selector: { kind: symbol, name: tests::json_openapi_operations_resolve_to_their_exact_escaped_pointer_span }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.language-aware-inventory
@@ -765,7 +784,7 @@ requirements:
           - id: stable-identity-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames }
+            selector: { kind: symbol, name: tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.stable-identity
@@ -773,7 +792,7 @@ requirements:
           - id: semantic-diff-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::semantic_diff_distinguishes_public_private_rename_and_deletion }
+            selector: { kind: symbol, name: tests::semantic_diff_distinguishes_public_private_rename_and_deletion }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.semantic-diff
@@ -781,7 +800,7 @@ requirements:
           - id: visibility-transition-test
             adapter: rust
             path: crates/mitase-inventory/src/lib.rs
-            selector: { kind: test, name: tests::semantic_diff_names_visibility_transitions_without_downgrading_public_removal }
+            selector: { kind: symbol, name: tests::semantic_diff_names_visibility_transitions_without_downgrading_public_removal }
             claims:
               - kind: verifies
                 criterion: REQ-CAPABILITY-002#criterion.semantic-diff

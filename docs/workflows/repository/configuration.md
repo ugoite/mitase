@@ -139,9 +139,9 @@ Key fields:
   normalized Philosophy, Policy, Requirement, or Feature items in one document
   (default `12`).
 - `validation.changed.baseline`: optional Git baseline for change validation.
-- Verification relations must resolve to an exact current native test artifact.
-  Mitase checks its structural identity and does not record execution commands
-  or pass results.
+- Verification relations identify exact test or trusted checker artifacts.
+  Mitase checks their structure and does not record execution commands or
+  pass results.
 
 Readiness evaluates the entire current implemented specification at the configured repository-wide target. Advance a capability only when its acceptance and behavioral verification are present; do not add catch-all ownership or planned targets to make a readiness count pass.
 
