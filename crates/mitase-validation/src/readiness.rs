@@ -540,7 +540,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn readiness_reports_every_current_implemented_criterion() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()

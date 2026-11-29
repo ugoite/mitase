@@ -171,7 +171,6 @@ fn aggregate_declared_verification(covered: usize, total: usize) -> DeclaredStat
 }
 
 fn valid_verifications_for(
-    workspace: &SpecWorkspace,
     index: &SpecIndex,
     criterion: &SpecAnchor,
     implementation: &BoundTargetRef,
@@ -345,7 +344,7 @@ fn criterion_entries(
                     let mut verification_targets = implementation_targets
                         .iter()
                         .flat_map(|implementation| {
-                            valid_verifications_for(workspace, index, &criterion, implementation)
+                            valid_verifications_for(index, &criterion, implementation)
                         })
                         .collect::<Vec<_>>();
                     verification_targets.sort();
@@ -353,7 +352,7 @@ fn criterion_entries(
                     let covered = implementation_targets
                         .iter()
                         .filter(|implementation| {
-                            !valid_verifications_for(workspace, index, &criterion, implementation)
+                            !valid_verifications_for(index, &criterion, implementation)
                                 .is_empty()
                         })
                         .count();

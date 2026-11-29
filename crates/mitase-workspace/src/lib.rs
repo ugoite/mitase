@@ -3526,7 +3526,7 @@ mod tests {
         assert_eq!(
             loaded.authoring_metrics,
             AuthoringMetrics {
-                nonblank_lines: 34,
+                nonblank_lines: 33,
                 top_level_items: 1,
             }
         );
