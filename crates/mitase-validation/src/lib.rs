@@ -634,8 +634,7 @@ fn validate_inner(ctx: &ValidationContext<'_>, include_readiness: bool) -> Valid
     }
     ValidationResult {
         diagnostics,
-        readiness: readiness
-            .and_then(|report| serde_json::to_value(report).ok()),
+        readiness: readiness.and_then(|report| serde_json::to_value(report).ok()),
     }
 }
 
@@ -4404,10 +4403,12 @@ requirements:
     fn language_public_visibility_does_not_create_a_readiness_obligation() {
         let tempdir = tempdir().unwrap();
         copy_dir(&fixture_root(), tempdir.path());
-        fs::create_dir_all(tempdir.path().join("src")).unwrap();
+        let source_path = tempdir.path().join("src/example.rs");
+        let mut source = fs::read_to_string(&source_path).unwrap();
+        source.push_str("\npub fn ungoverned() {}\n");
         fs::write(
-            tempdir.path().join("src/lib.rs"),
-            "mod removable;\n\npub fn behavior() -> bool {\n    true\n}\n\npub fn ungoverned() {}\n",
+            &source_path,
+            source,
         )
         .unwrap();
         let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
