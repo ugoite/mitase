@@ -608,6 +608,13 @@ enum JavaScriptTestFramework {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DenoTestModifier {
+    Test,
+    Only,
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum JavaScriptTestBindingKind {
     Test,
     Suite,
@@ -684,10 +691,7 @@ fn javascript_imported_test_functions(root: Node<'_>, source: &str) -> JavaScrip
                 else {
                     continue;
                 };
-                if source[specifier.start_byte()..name.start_byte()]
-                    .split_ascii_whitespace()
-                    .any(|token| token == "type")
-                {
+                if javascript_import_specifier_is_type_only(specifier, name, source) {
                     continue;
                 }
                 let imported_name = &source[name.byte_range()];
@@ -743,61 +747,78 @@ fn javascript_imported_test_functions(root: Node<'_>, source: &str) -> JavaScrip
     imports
 }
 
-fn javascript_import_is_type_only(statement: Node<'_>, source_end: usize, source: &str) -> bool {
-    fn next_token(source: &str, mut offset: usize, end: usize) -> Option<(&str, usize)> {
-        let bytes = source.as_bytes();
-        loop {
-            while offset < end && bytes[offset].is_ascii_whitespace() {
+fn javascript_next_token(source: &str, mut offset: usize, end: usize) -> Option<(&str, usize)> {
+    let bytes = source.as_bytes();
+    loop {
+        while offset < end {
+            let character = source[offset..end].chars().next()?;
+            if !character.is_whitespace() {
+                break;
+            }
+            offset += character.len_utf8();
+        }
+        if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'/' {
+            offset += 2;
+            while offset < end && !matches!(bytes[offset], b'\n' | b'\r') {
                 offset += 1;
             }
-            if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'/' {
-                offset += 2;
-                while offset < end && bytes[offset] != b'\n' {
-                    offset += 1;
-                }
-                continue;
-            }
-            if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'*' {
-                let relative_end = source[offset + 2..end].find("*/")?;
-                offset += relative_end + 4;
-                continue;
-            }
-            break;
+            continue;
         }
-        if offset >= end {
-            return None;
+        if offset + 1 < end && bytes[offset] == b'/' && bytes[offset + 1] == b'*' {
+            let relative_end = source[offset + 2..end].find("*/")?;
+            offset += relative_end + 4;
+            continue;
         }
-        let start = offset;
-        if bytes[offset].is_ascii_alphabetic() || matches!(bytes[offset], b'_' | b'$') {
-            offset += 1;
-            while offset < end
-                && (bytes[offset].is_ascii_alphanumeric() || matches!(bytes[offset], b'_' | b'$'))
-            {
-                offset += 1;
-            }
-        } else {
-            offset += 1;
-        }
-        Some((&source[start..offset], offset))
+        break;
     }
+    if offset >= end {
+        return None;
+    }
+    let start = offset;
+    let character = source[offset..end].chars().next()?;
+    if character.is_alphanumeric() || matches!(character, '_' | '$') {
+        offset += character.len_utf8();
+        while offset < end {
+            let character = source[offset..end].chars().next()?;
+            if !(character.is_alphanumeric() || matches!(character, '_' | '$')) {
+                break;
+            }
+            offset += character.len_utf8();
+        }
+    } else {
+        offset += character.len_utf8();
+    }
+    Some((&source[start..offset], offset))
+}
 
+fn javascript_import_is_type_only(statement: Node<'_>, source_end: usize, source: &str) -> bool {
     let start = statement.start_byte();
-    let Some((keyword, after_keyword)) = next_token(source, start, source_end) else {
+    let Some((keyword, after_keyword)) = javascript_next_token(source, start, source_end) else {
         return false;
     };
     if keyword != "import" {
         return false;
     }
-    let Some((modifier, after_modifier)) = next_token(source, after_keyword, source_end) else {
+    let Some((modifier, after_modifier)) = javascript_next_token(source, after_keyword, source_end)
+    else {
         return false;
     };
     if modifier != "type" {
         return false;
     }
-    let Some((next, _)) = next_token(source, after_modifier, source_end) else {
+    let Some((next, _)) = javascript_next_token(source, after_modifier, source_end) else {
         return false;
     };
     !matches!(next, "from" | ",")
+}
+
+fn javascript_import_specifier_is_type_only(
+    specifier: Node<'_>,
+    name: Node<'_>,
+    source: &str,
+) -> bool {
+    javascript_next_token(source, specifier.start_byte(), name.start_byte())
+        .is_some_and(|(modifier, _)| modifier == "type")
 }
 
 fn insert_javascript_test_binding(
@@ -983,20 +1004,41 @@ fn is_javascript_suite_call(
 fn deno_global_uses_are_unambiguous(root: Node<'_>, source: &str) -> bool {
     fn visit(node: Node<'_>, source: &str) -> bool {
         if node.kind() == "identifier" && &source[node.byte_range()] == "Deno" {
-            let is_test_callee = node.parent().is_some_and(|member| {
-                member.kind() == "member_expression"
-                    && member
+            let is_test_callee = node.parent().is_some_and(|test_member| {
+                if test_member.kind() != "member_expression"
+                    || test_member
                         .child_by_field_name("object")
-                        .is_some_and(|object| object.id() == node.id())
-                    && member
+                        .is_none_or(|object| object.id() != node.id())
+                    || test_member
                         .child_by_field_name("property")
-                        .is_some_and(|property| &source[property.byte_range()] == "test")
-                    && member.parent().is_some_and(|call| {
-                        call.kind() == "call_expression"
-                            && call
-                                .child_by_field_name("function")
-                                .is_some_and(|function| function.id() == member.id())
-                    })
+                        .is_none_or(|property| &source[property.byte_range()] != "test")
+                {
+                    return false;
+                }
+                let direct_call = test_member.parent().is_some_and(|call| {
+                    call.kind() == "call_expression"
+                        && call
+                            .child_by_field_name("function")
+                            .is_some_and(|function| function.id() == test_member.id())
+                });
+                let modifier_call = test_member.parent().is_some_and(|modifier_member| {
+                    modifier_member.kind() == "member_expression"
+                        && modifier_member
+                            .child_by_field_name("object")
+                            .is_some_and(|object| object.id() == test_member.id())
+                        && modifier_member
+                            .child_by_field_name("property")
+                            .is_some_and(|property| {
+                                matches!(&source[property.byte_range()], "only" | "ignore")
+                            })
+                        && modifier_member.parent().is_some_and(|call| {
+                            call.kind() == "call_expression"
+                                && call
+                                    .child_by_field_name("function")
+                                    .is_some_and(|function| function.id() == modifier_member.id())
+                        })
+                });
+                direct_call || modifier_call
             });
             if !is_test_callee {
                 return false;
@@ -1068,7 +1110,9 @@ fn javascript_object_boolean_property(
 
 fn javascript_static_property_name(key: Node<'_>, source: &str) -> Option<String> {
     match key.kind() {
-        "identifier" | "property_identifier" => Some(source[key.byte_range()].to_owned()),
+        "identifier" | "property_identifier" | "shorthand_property_identifier" => {
+            Some(source[key.byte_range()].to_owned())
+        }
         "string" => javascript_string_value(&source[key.byte_range()]).ok(),
         _ => None,
     }
@@ -1108,34 +1152,65 @@ fn javascript_object_property_value<'tree>(
     value
 }
 
+fn deno_test_options(options: Node<'_>, source: &str) -> (bool, bool, bool) {
+    let ignore = javascript_object_boolean_property(options, source, "ignore", false);
+    let only = javascript_object_boolean_property(options, source, "only", false);
+    (
+        matches!(ignore, Some(Some(true)) | Some(None)),
+        only == Some(Some(true)),
+        matches!(only, Some(None)),
+    )
+}
+
 fn deno_test_definition<'tree>(
     call: Node<'tree>,
     source: &str,
+    modifier: DenoTestModifier,
 ) -> Option<(Node<'tree>, bool, bool, bool)> {
-    let first_argument = call
-        .child_by_field_name("arguments")
-        .and_then(|arguments| arguments.named_child(0))?;
-    if first_argument.kind() == "string" {
-        return Some((first_argument, false, false, false));
-    }
-    if first_argument.kind() != "object" {
-        return None;
-    }
-    let name = javascript_object_property_value(first_argument, source, "name")?;
-    let body = javascript_object_property_value(first_argument, source, "fn")?;
-    if name.kind() != "string"
-        || !matches!(
-            body.kind(),
-            "arrow_function" | "function_expression" | "method_definition"
-        )
+    let arguments = call.child_by_field_name("arguments")?;
+    let first_argument = arguments.named_child(0)?;
+    let (name, (ignored_or_unknown, focused, focus_unknown)) = if first_argument.kind() == "string"
     {
+        let second_argument = arguments.named_child(1)?;
+        if matches!(
+            second_argument.kind(),
+            "arrow_function" | "function_expression"
+        ) {
+            if arguments.named_child(2).is_some() {
+                return None;
+            }
+            (first_argument, (false, false, false))
+        } else if modifier != DenoTestModifier::Test && second_argument.kind() == "object" {
+            let callback = arguments.named_child(2)?;
+            if !matches!(callback.kind(), "arrow_function" | "function_expression")
+                || arguments.named_child(3).is_some()
+            {
+                return None;
+            }
+            (first_argument, deno_test_options(second_argument, source))
+        } else {
+            return None;
+        }
+    } else if first_argument.kind() == "object" {
+        if arguments.named_child(1).is_some() {
+            return None;
+        }
+        let name = javascript_object_property_value(first_argument, source, "name")?;
+        let body = javascript_object_property_value(first_argument, source, "fn")?;
+        if name.kind() != "string"
+            || !matches!(
+                body.kind(),
+                "arrow_function" | "function_expression" | "method_definition"
+            )
+        {
+            return None;
+        }
+        (name, deno_test_options(first_argument, source))
+    } else {
         return None;
-    }
-    let ignore = javascript_object_boolean_property(first_argument, source, "ignore", false);
-    let only = javascript_object_boolean_property(first_argument, source, "only", false);
-    let ignored_or_unknown = matches!(ignore, Some(Some(true)) | Some(None));
-    let focused = only == Some(Some(true));
-    let focus_unknown = matches!(only, Some(None));
+    };
+    let ignored_or_unknown = ignored_or_unknown || modifier == DenoTestModifier::Ignore;
+    let focused = focused || modifier == DenoTestModifier::Only;
     Some((name, ignored_or_unknown, focused, focus_unknown))
 }
 
@@ -1298,12 +1373,16 @@ fn javascript_tests_in_tree(
                         ))
                     .then(|| properties[0] == "only")
                 });
-                let deno_test = self.deno_eligible && is_deno_test_function(function, self.source);
+                let deno_modifier = self
+                    .deno_eligible
+                    .then(|| deno_test_modifier(function, self.source))
+                    .flatten();
+                let deno_test = deno_modifier.is_some();
                 let framework = imported_call.as_ref().map(|(binding, _)| binding.framework);
                 let node_test = framework == Some(JavaScriptTestFramework::Node)
                     && (direct_test || member_test.is_some());
                 let deno_definition = deno_test
-                    .then(|| deno_test_definition(node, self.source))
+                    .then(|| deno_test_definition(node, self.source, deno_modifier.unwrap()))
                     .flatten();
                 let (option_skipped, option_focused, option_focus_unknown) =
                     if let Some((_, skipped, focused, focus_unknown)) = deno_definition {
@@ -1313,18 +1392,23 @@ fn javascript_tests_in_tree(
                     } else {
                         (false, false, false)
                     };
-                if registration_scope && (option_focused || option_focus_unknown) {
+                if registration_scope
+                    && (option_focused
+                        || option_focus_unknown
+                        || deno_modifier == Some(DenoTestModifier::Only))
+                {
                     self.focused_file = true;
                 }
                 if registration_scope
                     && (direct_test || member_test.is_some() || deno_test)
                     && !option_skipped
                     && !option_focus_unknown
-                    && let Some(title) =
-                        deno_definition.map(|(title, _, _, _)| title).or_else(|| {
-                            node.child_by_field_name("arguments")
-                                .and_then(|arguments| arguments.named_child(0))
-                        })
+                    && let Some(title) = if deno_test {
+                        deno_definition.map(|(title, _, _, _)| title)
+                    } else {
+                        node.child_by_field_name("arguments")
+                            .and_then(|arguments| arguments.named_child(0))
+                    }
                     && title.kind() == "string"
                 {
                     let name = javascript_string_value(&self.source[title.byte_range()])?;
@@ -1373,10 +1457,18 @@ fn javascript_tests_in_tree(
         .collect())
 }
 
-fn is_deno_test_function(function: Node<'_>, source: &str) -> bool {
-    javascript_member_call(function, source).is_some_and(|(object, property)| {
-        &source[object.byte_range()] == "Deno" && property == "test"
-    })
+fn deno_test_modifier(function: Node<'_>, source: &str) -> Option<DenoTestModifier> {
+    let (object, property) = javascript_member_call(function, source)?;
+    if &source[object.byte_range()] == "Deno" && property == "test" {
+        return Some(DenoTestModifier::Test);
+    }
+    let modifier = match property {
+        "only" => DenoTestModifier::Only,
+        "ignore" => DenoTestModifier::Ignore,
+        _ => return None,
+    };
+    let (test_object, test_property) = javascript_member_call(object, source)?;
+    (&source[test_object.byte_range()] == "Deno" && test_property == "test").then_some(modifier)
 }
 
 fn javascript_language(adapter: &str, tsx: bool) -> tree_sitter::Language {
@@ -4536,6 +4628,14 @@ mod tests {
                 "type-only-comments.test.ts",
                 "import/* gap */type/* gap */{ it } from 'vitest'; it('type-only import', () => {});\n",
             ),
+            (
+                "type-only-specifier-comments.test.ts",
+                "import { type/**/it } from 'vitest'; it('type-only import', () => {});\n",
+            ),
+            (
+                "type-only-unicode.test.ts",
+                "import type Δομή, { it } from 'vitest'; it('type-only import', () => {});\n",
+            ),
         ] {
             let type_only = project.path().join(filename);
             fs::write(&type_only, source).unwrap();
@@ -4659,6 +4759,23 @@ mod tests {
         assert_eq!(tests.len(), 1);
         assert!(tests[0].identity.contains("::test::node-focused-option@0"));
 
+        let node_shorthand_options = project.path().join("tests/node_shorthand.test.ts");
+        fs::write(
+            &node_shorthand_options,
+            concat!(
+                "import { test } from 'node:test';\n",
+                "const skip = true;\n",
+                "test('node-shorthand-skip', { skip }, () => {});\n",
+            ),
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, node_shorthand_options, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(tests.is_empty(), "shorthand skip state is unknown");
+
         let node_variable_options = project.path().join("tests/node_options.test.ts");
         fs::write(
             &node_variable_options,
@@ -4713,12 +4830,18 @@ mod tests {
         fs::write(
             &deno_test,
             concat!(
+                "const options = { ignore: true };\n",
+                "const optionName = 'ignore';\n",
+                "const ignore = true;\n",
                 "Deno.test({ 'name': 'ignored', 'fn': () => {}, 'ignore': true });\n",
                 "Deno.test({ name: 'deno-focused', fn: () => {}, only: true });\n",
                 "Deno.test({ name: 'spread-ignore', fn: () => {}, ...options });\n",
                 "Deno.test({ name: 'computed-ignore', fn: () => {}, [optionName]: true });\n",
+                "Deno.test({ name: 'shorthand-ignore', fn: () => {}, ignore });\n",
                 "Deno.test({ name: 'duplicate-ignore', fn: () => {}, ignore: false, ignore: true });\n",
                 "Deno.test({ name: 'ambiguous-focus', fn: () => {}, only: false, only: true });\n",
+                "Deno.test.ignore('deno-ignored-method', () => {});\n",
+                "Deno.test.only('deno-focused-method', () => {});\n",
                 "Deno.test('outside focus', () => {});\n",
             ),
         )
@@ -4728,8 +4851,30 @@ mod tests {
             .into_iter()
             .filter(|unit| unit.exposure == ArtifactExposure::Test)
             .collect::<Vec<_>>();
-        assert_eq!(tests.len(), 1);
-        assert!(tests[0].identity.contains("::test::deno-focused@0"));
+        assert_eq!(tests.len(), 2);
+        assert!(
+            tests
+                .iter()
+                .any(|test| test.identity.contains("::test::deno-focused@0"))
+        );
+        assert!(
+            tests
+                .iter()
+                .any(|test| test.identity.contains("::test::deno-focused-method@0"))
+        );
+
+        let deno_invalid_overload = project.path().join("tests/deno_invalid_overload_test.ts");
+        fs::write(
+            &deno_invalid_overload,
+            "Deno.test('invalid-overload', { ignore: true }, () => {});\n",
+        )
+        .unwrap();
+        let tests = source_symbol_units(&context, deno_invalid_overload, "typescript")
+            .unwrap()
+            .into_iter()
+            .filter(|unit| unit.exposure == ArtifactExposure::Test)
+            .collect::<Vec<_>>();
+        assert!(tests.is_empty(), "unsupported overload cannot own proof");
 
         let deno_method_test = project.path().join("tests/deno_method_test.ts");
         fs::write(
