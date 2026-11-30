@@ -23,6 +23,9 @@ RETIRED_PATHS = (
     "fixtures/acceptance/ugoite-current-ops-v2",
     "fixtures/acceptance/ugoite-foundation-policy-v1",
 )
+ARCHIVED_PROJECT_PLANS = (
+    "docs/project/mitase-v0.2.5-spec-quality-plan.md",
+)
 RETIRED_SOURCE_SYMBOLS = re.compile(
     r"\b(?:ShortRequirement|ShortVerificationClaim|VerificationRunnerRef|"
     r"discovered_runner_presets|resolve_verification_claim|"
@@ -104,6 +107,17 @@ def audit(root: Path = ROOT) -> list[str]:
     for path in active_docs:
         if retired_doc_name.search(path.name):
             failures.append(f"retired migration or readiness guide remains: {path.relative_to(root)}")
+
+    for relative in ARCHIVED_PROJECT_PLANS:
+        path = root / relative
+        if not path.exists():
+            continue
+        source = path.read_text(encoding="utf-8")
+        status = re.search(r"(?mi)^\*\*Status:\*\*\s*(.+)$", source)
+        if status is None or not status.group(1).lower().startswith(
+            "archived historical plan"
+        ):
+            failures.append(f"completed project plan is not marked historical: {relative}")
 
     test_files = sorted((root / "tests").glob("**/*.rs"))
     for path in test_files:
