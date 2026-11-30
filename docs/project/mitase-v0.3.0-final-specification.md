@@ -249,16 +249,20 @@ AGENTS.md に従い、umbrella Issue と各作業の Issue、独立 worktree、f
 - baseline/candidate は同じ runner、source と同等の検査義務で比較する。旧構文と新構文の authoring だけを対応させ、cold/warm を分ける。`check`、PR report、CI lane の p50/p95、peak RSS、inventory scan/native parse/baseline load 回数。目安各 10 回から始め、ばらつきが判定を妨げる場合は再測定。判定経路の staging とテストを取り違えない。明確な悪化はプロファイルで原因を解消してから候補化する。測定自体を通常必須 CI へ追加しない。
 - repo 内の authoring と設定の **bytes と非空行の両方**が §2 の基準より純減。機械項目、公開 symbol catalog、runner/root 転記、重複 owner 等の実減を示す。意味や検査能力の切り捨て、別ファイルや全テストの注釈への移し替えは削減に数えない。生成物は別集計。必要な規範を残した上で未達なら設計を見直す。
 
-**切替PRの実測記録（2026-11-29）。** Ugoite `478eb991be5c191aa343829943896a292a14f835` の全ソース snapshot に同じ一件の `REQ-OPS-006` 実装・テスト関係を置き、`origin/main@b33ceba432cfb3f14e7a8323ac51bc1142dc3d60` と候補版を strict / Rust native inventory で比較した。各 binary を一度 warm-up した後、順序を交互に10回ずつ測定。Linux x86_64 debug binary、同じ runner と toolchain override を使い、テスト自体は実行していない。
+**M5 実測記録（2026-11-30）。** Ugoite `478eb991be5c191aa343829943896a292a14f835` の同一ソース snapshot に一件の strict `REQ-OPS-006` 実装・owner 関係を置き、baseline `b33ceba432cfb3f14e7a8323ac51bc1142dc3d60` と v0.3 candidate `6d94a129e856003a83abe7abe34783f78c5e2344` を比較した。Rust-only native inventory を使用し、Ugoiteの実在する `canonical_global_config_path` 実装と `test_cli_req_ops_006_config_path_precedence_and_home_fallback` を参照した。Linux x86_64 debug binary、同じ環境で warm 10回を交互実行。p50は中央値、p95は10サンプルのnearest-rank。テスト自体は実行していない。
 
-| 指標 | origin/main b33ce | v0.3 cutover | 差 |
-|---|---:|---:|---:|
-| `check` wall p50 | 8.850 s | 8.749 s | −1.1% |
-| `check` wall p95 | 9.158 s | 9.070 s | −1.0% |
-| peak RSS p50 | 80,224 KiB | 81,728 KiB | +1.9% |
-| peak RSS max | 80,496 KiB | 81,968 KiB | +1.8% |
+| Workload / 指標 | baseline | v0.3 candidate |
+|---|---:|---:|
+| Ugoite `check` wall p50 / p95 | 8.737 / 9.046 s | 8.880 / 8.989 s |
+| Ugoite `check` peak RSS p50 / max | 79,834 / 80,032 KiB | 83,382 / 83,692 KiB |
+| Ugoite `report pr` wall p50 / p95 | 17.686 / 18.162 s | 18.189 / 18.579 s |
+| Ugoite `report pr` peak RSS p50 / max | 105,596 / 105,884 KiB | 110,530 / 110,816 KiB |
+| self-spec `check:repo` wall p50 / p95 | 1.995 / 2.056 s | 2.133 / 2.259 s |
+| self-spec `check:repo` peak RSS p50 / max | 36,380 / 36,556 KiB | 38,908 / 39,112 KiB |
 
-一回の syscall profile は `openat` 745 回、`getdents64` 18 回で同数。総 syscall は 9,329 対 9,314。wall latency は悪化していない。peak RSS の約1.5 MiB増は小さいが測定上は安定しており、grammar dependency/新しい派生評価の寄与を確認する follow-up #1124 に切り出す。これは切替 merge の blocker にはしない。release 候補作成前に同じ条件で再測定し、最適化するか、計測限界と増分を明示してM5の受入判断を閉じる。
+`report pr` は両側に同じ参照実装ファイルのコメントだけを変える差分を与え、両版とも status complete / 診断0で終了。self-spec `check:repo` は各revisionの自身のstrict specを使う運用比較で、graphやauthoring義務が同一の比較ではない。`strace -f -c` を各workload一度実行した `openat` / `getdents64` 数は、Ugoite check が 743 / 18 対 771 / 18、PR report が 10,608 / 1,032 対 10,665 / 1,032、self-spec check が 1,103 / 1,343 対 986 / 957。追加の directory walk は見られない。peak map sampling のUgoite checkでは、約2,104 KiBが追加のprivate clean pages、約1,668 KiBがprivate anonymous pages。Rust-only条件なのでTypeScript providerによる増分ではない。
+
+p50 wall latencyの増分は0.14–0.50秒。p95はUgoite checkが0.057秒改善し、PR reportは0.417秒増、self-spec checkは0.203秒増。peak RSSは2.5–4.8 MiB（4.4–7.0%）増加した。計測と独立reviewではsnapshotごとにinventoryを一度、canonical proof assessmentを一度だけ評価し、重複consumer evaluatorは見つからなかった。正確なnative identityとProof Ownershipに伴うこの増分をv0.3の範囲で受け入れる。cold filesystem-cache実測とper-source parse回数は今回採取しておらず、follow-up #1126に残す。release acceptance gateのcutover-debt auditは合格している。
 
 同じ snapshot に対し TypeScript provider を含む自動discoveryも実行し、strict は成功した。Rust+TypeScript の確認は parser が処理できない `export type *` を含み、grammar 更新後に成功することを確認した。これはRust-onlyの前表と比較対象が異なるため、その時間は性能比較に混ぜない。
 

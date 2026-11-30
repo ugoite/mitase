@@ -24,10 +24,9 @@ features:
       entry-api: crates/facet-frontend/src/lib.rs#symbol=entry_api_frontend
       save: crates/facet-mcp/src/lib.rs#symbol=save_entry_mcp
       batch-tool: crates/facet-batch/src/lib.rs#symbol=batch_tool
-      router: crates/facet-ops/src/lib.rs#symbol=route_entry
     facets:
       core: [create-entry, delete-entry]
-      frontend: [entry-api, router]
+      frontend: [entry-api]
       mcp: [save]
       weird-project-specific-name: [batch-tool]
     exposes:

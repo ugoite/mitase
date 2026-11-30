@@ -73,7 +73,16 @@ if sys.argv[1:3] == ["report", "graph"]:
         "data": {
             "items": [{"id": "REQ-TEST-001"}],
             "artifacts": [{"identity": "rust:src/lib.rs::save", "span": {"byte_start": 0, "byte_end": 1}}],
-            "proofs": {"obligations": [{"criterion": "REQ-TEST-001#criterion.default", "assessment": {"proofs": []}}]},
+            "proofs": {
+                "obligations": [
+                    {
+                        "assessment": {
+                            "criterion": "REQ-TEST-001#criterion.default",
+                            "proofs": [],
+                        }
+                    }
+                ]
+            },
         },
     }))
     raise SystemExit(0)

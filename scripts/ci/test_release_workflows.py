@@ -29,13 +29,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse((ROOT / ".release-please-manifest.json").exists())
         self.assertFalse((ROOT / "release-please-config.json").exists())
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.2.5"', installer)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.0"', installer)
         self.assertNotIn("__MITASE_RELEASE_TAG__", installer)
         candidate = CANDIDATE.read_text(encoding="utf-8")
         self.assertIn('Path("Cargo.toml")', candidate)
         self.assertIn(r"\[workspace\.package\]", candidate)
 
-    def test_v02_is_the_authoritative_stable_release(self) -> None:
+    def test_v03_is_the_authoritative_stable_release(self) -> None:
         cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
@@ -46,13 +46,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn('version = "0.2.5"', cargo)
+        self.assertIn('version = "0.3.0"', cargo)
         workspace_versions = re.findall(
-            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.2.5"$', lock
+            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.0"$', lock
         )
         # The migration crate was removed by the v0.3 breaking authoring cutover.
         self.assertEqual(len(workspace_versions), 9)
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.2.5"', installer)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.0"', installer)
         self.assertIn("Earlier release tags remain immutable", acceptance)
         self.assertIn("first stable release", release_notes)
         self.assertIn("not supported release channels", release_notes)
@@ -133,12 +133,18 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("fixtures/rejected/authoring-v2", source)
             self.assertIn("MITASE-AUTHORING-001", source)
             self.assertNotIn("mitase migrate", source)
+            self.assertIn('payload.get("schema_version") != "mitase/cli/v2"', source)
+            self.assertIn('payload = payload.get("data", {})', source)
         self.assertIn("0.3.*", package_smoke)
         self.assertIn("0.3.*", installed_smoke)
 
     def test_v3_release_acceptance_requires_the_cutover_debt_audit(self) -> None:
         acceptance = ACCEPTANCE.read_text(encoding="utf-8")
+        acceptance_docs = (ROOT / "docs/project/release-acceptance.md").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("python3 scripts/ci/check-v3-cutover-debt.py", acceptance)
+        self.assertIn("cutover-debt audit", acceptance_docs)
         self.assertTrue(DEBT_AUDIT.is_file())
         result = subprocess.run(
             ["python3", str(DEBT_AUDIT)], capture_output=True, text=True
@@ -216,6 +222,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "report graph",
             'graph.get("operation") != "report graph"',
             'data.get("proofs", {}).get("obligations")',
+            'assessment = obligation.get("assessment", {})',
+            'assessment.get("criterion")',
             "check-architecture.py",
         ):
             self.assertIn(required, script)
