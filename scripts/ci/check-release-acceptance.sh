@@ -96,7 +96,11 @@ if not data.get("snapshot_id") or not data.get("items") or not data.get("artifac
 if not data.get("proofs", {}).get("obligations"):
     raise SystemExit("proof projection is missing or has the wrong contract")
 for obligation in data["proofs"]["obligations"]:
-    if not obligation.get("criterion") or not isinstance(obligation.get("assessment", {}).get("proofs"), list):
+    assessment = obligation.get("assessment", {})
+    if (
+        not isinstance(assessment.get("criterion"), str)
+        or not isinstance(assessment.get("proofs"), list)
+    ):
         raise SystemExit("proof projection omitted a criterion or its derived proof assessment")
 PY
 }

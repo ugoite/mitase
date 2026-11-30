@@ -24,6 +24,8 @@ making architecture jargon the first thing a new user sees.
 - [Release candidate identity](./release-candidate-contract.md) — the
   reproducible source and artifact identity contract for release promotion.
 - [Release train acceptance](./release-acceptance.md) — the v0.3 candidate gates.
+- [0.3.0 release notes](./release-notes-0.3.0.md) — sparse authoring v3,
+  derived proof ownership, and the v0.3 breaking release line.
 - [0.2.0 release notes](./release-notes-0.2.0.md) — the stable v2-only source
   line, explicit migration path, and release boundary.
 - [0.2.2 release notes](./release-notes-0.2.2.md) — the Facet Projection

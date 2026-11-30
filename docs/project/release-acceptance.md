@@ -17,6 +17,12 @@ after `mise run ci`. This is repository release tooling. It does not add
 release, planning, execution, test-running, or mutation responsibilities to
 the Mitase executable.
 
+The candidate gate reruns the v0.3 cutover-debt audit before packaging. It
+checks that retired parsers, proof evaluators, adapters, compatibility
+fixtures, and authoring guides are absent from active product paths. Historical
+release notes and the legacy-schema rejection fixture remain as history and
+negative coverage, not as an alternate input path.
+
 ## v0.3 candidate gates
 
 The release-grade acceptance gate checks:
@@ -40,3 +46,47 @@ records that SHA and artifact digests. Promotion downloads the candidate by
 run ID and candidate ID, verifies the same bytes, then publishes them without
 rebuilding from `main` or a mutable tag. See the [release candidate identity
 contract](./release-candidate-contract.md).
+
+## M5 resource profile
+
+The pre-release profile compared Mitase baseline
+`b33ceba432cfb3f14e7a8323ac51bc1142dc3d60` with the v0.3 cutover candidate
+`6d94a129e856003a83abe7abe34783f78c5e2344` on the same Ugoite source snapshot
+`478eb991be5c191aa343829943896a292a14f835`. Both versions used a strict
+Rust-only native inventory with one `REQ-OPS-006` CLI-configuration criterion,
+the exact `canonical_global_config_path` implementation, and the exact
+`test_cli_req_ops_006_config_path_precedence_and_home_fallback` native test.
+The PR-report run used the same no-op source-comment diff on both snapshots.
+Each workload had ten warm Linux x86_64 debug runs, alternating revisions.
+The reported p95 is the nearest-rank result for ten samples; p50 is the
+median. The self-spec `check:repo` row is an operational before/after
+comparison of each revision's own strict self-spec; those authored graphs are
+not identical and should not be read as a same-input performance result.
+
+| Workload and metric | v0.2.5 baseline | v0.3.0 candidate |
+| --- | ---: | ---: |
+| Ugoite `check` wall p50 / p95 | 8.737 / 9.046 s | 8.880 / 8.989 s |
+| Ugoite `check` RSS p50 / max | 79,834 / 80,032 KiB | 83,382 / 83,692 KiB |
+| Ugoite `report pr` wall p50 / p95 | 17.686 / 18.162 s | 18.189 / 18.579 s |
+| Ugoite `report pr` RSS p50 / max | 105,596 / 105,884 KiB | 110,530 / 110,816 KiB |
+| Self-spec `check:repo` wall p50 / p95 | 1.995 / 2.056 s | 2.133 / 2.259 s |
+| Self-spec `check:repo` RSS p50 / max | 36,380 / 36,556 KiB | 38,908 / 39,112 KiB |
+
+One syscall trace per workload reported `openat` / `getdents64` counts of
+743 / 18 versus 771 / 18 for Ugoite `check`, 10,608 / 1,032 versus 10,665 /
+1,032 for Ugoite `report pr`, and 1,103 / 1,343 versus 986 / 957 for the
+self-spec `check:repo` lane. These counts do not show an additional directory
+walk. Peak map sampling for Ugoite `check` showed about 2,104 KiB of added
+private clean pages and 1,668 KiB of added private anonymous pages. The
+Rust-only profile did not load a TypeScript inventory provider.
+
+At p50, wall time increased by 0.14–0.50 s across the three workloads. At p95,
+Ugoite `check` improved by 0.057 s, while Ugoite `report pr` increased by
+0.417 s and self-spec `check:repo` increased by 0.203 s. Peak RSS increased by
+2.5–4.8 MiB (4.4–7.0%). The increase is real, but the
+profile and independent code review found one inventory snapshot and one
+canonical proof assessment per snapshot, with no duplicate consumer evaluator
+to remove. The v0.3 release accepts this bounded overhead for exact native
+identity and proof ownership. Cold filesystem-cache runs and per-source parse
+counts were not collected; they remain tracked in follow-up #1126 and are not
+part of this warm-run release measurement.
