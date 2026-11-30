@@ -27,8 +27,11 @@ For v0.3.1, the same gate also requires the canonical graph projection to
 include exact discovered native-test statuses and source provenance. The
 focused inventory acceptance covers complete and partial collections,
 unclaimed, unknown, inactive, and owned identities, plus advisory severity
-configuration. Partial inventory scopes remain visible and are not treated as
-complete test discovery.
+configuration. The Ugoite-shaped fixture combines a Cargo/nextest workspace,
+Deno workspace tasks, configured Vitest and Playwright projects, and a trusted
+Mise checker. Its deterministic fixture collector supplies a temporary exact
+inventory snapshot; Mitase does not run those tools. Partial inventory scopes
+remain visible and are not treated as complete test discovery.
 
 ## v0.3 candidate gates
 
@@ -95,5 +98,55 @@ profile and independent code review found one inventory snapshot and one
 canonical proof assessment per snapshot, with no duplicate consumer evaluator
 to remove. The v0.3 release accepts this bounded overhead for exact native
 identity and proof ownership. Cold filesystem-cache runs and per-source parse
-counts were not collected; they remain tracked in follow-up #1126 and are not
-part of this warm-run release measurement.
+counts were not collected for this v0.3.0 comparison; the later multi-runner
+acceptance measurement is recorded below.
+
+## v0.3.1 Ugoite-shaped multi-runner profile
+
+Issue #1126 added a compact synthetic fixture with Cargo/nextest, Deno tasks,
+configured Vitest and Playwright projects, and a Mise checker. It exercises the
+external inventory boundary without copying Ugoite production files or running
+any test tool from Mitase. A deterministic fixture collector supplied exact,
+revision-bound evidence for the configured runners. The fixture intentionally
+contains a partial Playwright scope, so strict `check`, graph, and PR reports
+return `partial`; strict validation exits successfully with no errors. Its
+five informational diagnostics are three resolved configuration conventions
+and two discovered-but-unclaimed tests.
+
+The same committed fixture and external inventory were run with baseline
+`daa375d845e4a757cdbae792531f55b87f679d9c` and measured candidate
+`78668b738bb633227f3025da9f05eafd9a5c18a7`, both Linux x86_64 debug builds.
+The final measurement-record update changes documentation only. This PR
+changes acceptance fixtures and tooling, not Mitase's runtime code. The PR
+report used the same no-op diff on both: a comment-only edit to
+`frontend/src/save.ts`. We ran ten fresh processes per workload, alternating
+baseline and candidate. p50 is the median; p95 is nearest-rank (the maximum
+for ten samples). RSS is the process high-water mark sampled from `/proc`.
+
+| Workload and metric | Baseline | Candidate |
+| --- | ---: | ---: |
+| `check` wall p50 / p95 | 0.0375 / 0.0417 s | 0.0374 / 0.0416 s |
+| `check` RSS p50 / max | 20,212 / 20,496 KiB | 20,722 / 20,980 KiB |
+| `report graph` wall p50 / p95 | 0.0418 / 0.0453 s | 0.0376 / 0.0395 s |
+| `report graph` RSS p50 / max | 21,352 / 21,636 KiB | 21,076 / 21,960 KiB |
+| `report pr` wall p50 / p95 | 0.0781 / 0.0851 s | 0.0789 / 0.0885 s |
+| `report pr` RSS p50 / max | 20,754 / 21,280 KiB | 21,036 / 21,476 KiB |
+
+The graph resolves five proof obligations and eight exact native test
+identities across Rust (1), Deno (1), Vitest (4), and Playwright (2), plus one
+trusted checker. The exact-identity statuses are four owned, two unclaimed,
+one inactive, and one unknown in the partial Playwright scope. The projection
+also reports one source-level test artifact without a native identity as
+unknown. The external evidence has two revision snapshots, four runner scopes,
+six external test records, and 14 distinct collection source/config paths.
+Mitase does not expose an exact source-parse counter, so this profile reports
+resolved inventory and evidence counts instead of inferring parser calls.
+
+No material performance regression is visible in this compact fixture. Wall
+p50 and p95 increase by at most 0.8 ms and 3.4 ms; `report graph` improves by
+4.2 ms at p50 and 5.8 ms at p95. Peak RSS changes by at most 0.5 MiB. These
+sub-0.09-second timings validate the evaluation shape, not latency at Ugoite's
+production repository scale. Cold filesystem cache runs were unavailable
+because this environment does not permit dropping the kernel page cache.
+Production-scale polyglot timing remains an adoption check on the Ugoite side;
+Mitase does not add a benchmark or runner execution to routine CI.

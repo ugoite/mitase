@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "test": "deno run -A vitest run"
+  },
+  "imports": {
+    "vitest": "npm:vitest@5.1.1"
+  }
+}

@@ -1,0 +1,5 @@
+[tasks."test:rust"]
+run = "cargo nextest run --workspace --locked"
+
+[tasks."check:wasm:parity"]
+run = "deno run -A tools/parity_check.ts"
