@@ -94,7 +94,7 @@ jobs:
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             binary: mitase
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             binary: mitase
     runs-on: ${{ matrix.runner }}
@@ -218,7 +218,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
     permissions:

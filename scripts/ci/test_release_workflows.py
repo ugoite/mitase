@@ -108,6 +108,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "aarch64-apple-darwin",
         ):
             self.assertIn(f"target: {target}", workflow)
+        self.assertEqual(
+            workflow.count("runner: macos-15\n            target: aarch64-apple-darwin"),
+            2,
+        )
+        self.assertNotIn("runner: macos-14", workflow)
         self.assertNotIn("x86_64-pc-windows-msvc", workflow)
         self.assertIn('"${{ needs.preflight.outputs.version }}"', workflow)
         self.assertIn("package-smoke:", workflow)
