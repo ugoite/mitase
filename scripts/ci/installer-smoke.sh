@@ -178,8 +178,8 @@ main() {
   binary_name="$(resolve_binary_name "$target")"
   default_version="$(resolve_repo_release_tag)"
 
-  run_install_case "stable" "latest" "v0.3.0" "$target" "$binary_name"
-  run_install_case "stable" "stable" "v0.3.0" "$target" "$binary_name"
+  run_install_case "stable" "latest" "v0.3.1" "$target" "$binary_name"
+  run_install_case "stable" "stable" "v0.3.1" "$target" "$binary_name"
   run_install_case "stable" "0.1.1" "v0.1.1" "$target" "$binary_name"
   run_install_case "stable" "" "$default_version" "$target" "$binary_name"
   run_unsupported_target_case

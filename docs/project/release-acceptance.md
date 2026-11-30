@@ -1,15 +1,15 @@
 ---
 title: "Release train acceptance"
-description: "Release gates for immutable Mitase candidates and the v0.3 authoring cutover."
+description: "Release gates for immutable Mitase candidates on the v0.3 authoring line."
 sidebar_position: 5
 ---
 
 # Release train acceptance
 
-The v0.3 release candidate is the first release built from sparse authoring v3
-and the single derived proof assessment. Earlier release tags remain immutable
-historical artifacts; current source, package, and candidate gates describe
-the v0.3 product contract.
+The v0.3.1 release candidate is the follow-up to the breaking v0.3.0 release
+built from sparse authoring v3 and the single derived proof assessment. Earlier
+release tags remain immutable historical artifacts; current source, package,
+and candidate gates describe the v0.3.1 product contract.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
@@ -33,7 +33,7 @@ Mise checker. Its deterministic fixture collector supplies a temporary exact
 inventory snapshot; Mitase does not run those tools. Partial inventory scopes
 remain visible and are not treated as complete test discovery.
 
-## v0.3 candidate gates
+## v0.3.1 candidate gates
 
 The release-grade acceptance gate checks:
 
@@ -96,7 +96,7 @@ Ugoite `check` improved by 0.057 s, while Ugoite `report pr` increased by
 2.5–4.8 MiB (4.4–7.0%). The increase is real, but the
 profile and independent code review found one inventory snapshot and one
 canonical proof assessment per snapshot, with no duplicate consumer evaluator
-to remove. The v0.3 release accepts this bounded overhead for exact native
+to remove. The v0.3.0 release accepted this bounded overhead for exact native
 identity and proof ownership. Cold filesystem-cache runs and per-source parse
 counts were not collected for this v0.3.0 comparison; the later multi-runner
 acceptance measurement is recorded below.
