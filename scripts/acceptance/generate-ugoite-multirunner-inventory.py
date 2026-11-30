@@ -211,23 +211,28 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument(
         "--revision",
-        action="append",
-        help="Git revision to include; repeat for base/head snapshots. Defaults to workspace HEAD.",
+        help="Full Git revision for this clean fixture snapshot. Defaults to workspace HEAD.",
     )
     args = parser.parse_args()
     root = args.workspace.resolve(strict=True)
     output = args.output.resolve()
     if output == root or root in output.parents:
         raise SystemExit("external inventory output must be outside the fixture checkout")
-    revisions = args.revision or [
-        subprocess.check_output(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            text=True,
-        ).strip()
-    ]
+    head = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    revision = args.revision or head
+    if revision.lower() != head.lower():
+        raise SystemExit("fixture revision must match the checked out workspace HEAD")
+    dirty = subprocess.check_output(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "--", "."],
+        text=True,
+    )
+    if dirty:
+        raise SystemExit("fixture source must be clean before generating exact inventory evidence")
     inventory = {
         "schema": "mitase/test-inventory/v1",
-        "snapshots": [snapshot(root, revision) for revision in revisions],
+        "snapshots": [snapshot(root, revision)],
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8")
