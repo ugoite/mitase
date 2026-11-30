@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import struct
 import subprocess
+import tomllib
 from pathlib import Path
 
 
@@ -19,22 +21,50 @@ def file_digest(root: Path, relative_path: str) -> dict[str, str]:
     }
 
 
-def test_record(
+def runner_version(root: Path, project: str, package: str, task_command: str) -> str:
+    manifest = json.loads((root / project).read_text(encoding="utf-8"))
+    command = manifest.get("tasks", {}).get("test", "")
+    if task_command not in command:
+        raise ValueError(f"{project} test task does not invoke {task_command}")
+    import_spec = manifest.get("imports", {}).get(package, "")
+    version = import_spec.rsplit("@", 1)[-1]
+    if not version or version == import_spec:
+        raise ValueError(f"{project} does not pin {package} in its imports")
+    return version
+
+
+def discovered_test_records(
+    root: Path,
     path: str,
-    name: str,
-    line: int,
     project: str,
-    applicability: str = "active",
-) -> dict[str, object]:
-    return {
-        "path": path,
-        "name": name,
-        "suite": [],
-        "project": project,
-        "harness": "configured-runner",
-        "location": {"start_line": line, "end_line": line},
-        "applicability": applicability,
-    }
+    framework: str,
+) -> list[dict[str, object]]:
+    if framework == "vitest":
+        expression = re.compile(r"^\s*it(?P<skip>\.skip)?\s*\(\s*(['\"])(?P<name>.*?)\2")
+    elif framework == "playwright":
+        expression = re.compile(r"^\s*test\s*\(\s*(['\"])(?P<name>.*?)\1")
+    else:
+        raise ValueError(f"unsupported fixture framework: {framework}")
+
+    records = []
+    for line_number, line in enumerate((root / path).read_text(encoding="utf-8").splitlines(), 1):
+        match = expression.search(line)
+        if match is None:
+            continue
+        records.append(
+            {
+                "path": path,
+                "name": match.group("name"),
+                "suite": [],
+                "project": project,
+                "harness": "configured-runner",
+                "location": {"start_line": line_number, "end_line": line_number},
+                "applicability": "inactive" if match.groupdict().get("skip") else "active",
+            }
+        )
+    if not records:
+        raise ValueError(f"no {framework} tests found in {path}")
+    return records
 
 
 def collection(
@@ -81,71 +111,72 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
     if len(revision) not in {40, 64} or any(char not in "0123456789abcdefABCDEF" for char in revision):
         raise ValueError("revision must be a full hexadecimal Git object id")
 
+    vitest_version = runner_version(root, "frontend/deno.json", "vitest", "vitest run")
+    docsite_vitest_version = runner_version(root, "docsite/deno.json", "vitest", "vitest run")
+    playwright_version = runner_version(
+        root,
+        "e2e/deno.json",
+        "@playwright/test",
+        "@playwright/test test",
+    )
     collections = [
         collection(
             root,
             "vitest",
-            "5.1.1",
+            vitest_version,
             "frontend",
             "complete",
             ["frontend/src/save.test.ts"],
             ["deno.json", "frontend/deno.json", "frontend/vitest.config.ts"],
-            [
-                test_record("frontend/src/save.test.ts", "save-persists-once", 3, "frontend/deno.json"),
-                test_record(
-                    "frontend/src/save.test.ts",
-                    "legacy-helper-remains-unclaimed",
-                    4,
-                    "frontend/deno.json",
-                ),
-                test_record(
-                    "frontend/src/save.test.ts",
-                    "disabled-notification-case",
-                    5,
-                    "frontend/deno.json",
-                    "inactive",
-                ),
-            ],
+            discovered_test_records(
+                root, "frontend/src/save.test.ts", "frontend/deno.json", "vitest"
+            ),
         ),
         collection(
             root,
             "vitest",
-            "5.1.1",
+            docsite_vitest_version,
             "docsite",
             "complete",
             ["docsite/src/site.test.ts"],
             ["deno.json", "docsite/deno.json", "docsite/vitest.config.ts"],
-            [test_record("docsite/src/site.test.ts", "renders-navigation", 3, "docsite/deno.json")],
+            discovered_test_records(
+                root, "docsite/src/site.test.ts", "docsite/deno.json", "vitest"
+            ),
         ),
         collection(
             root,
             "playwright",
-            "1.60.0",
+            playwright_version,
             "e2e",
             "complete",
             ["e2e/portable-space.test.ts"],
             ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-            [test_record("e2e/portable-space.test.ts", "reopens-space", 3, "e2e/deno.json")],
+            discovered_test_records(
+                root, "e2e/portable-space.test.ts", "e2e/deno.json", "playwright"
+            ),
         ),
         collection(
             root,
             "playwright",
-            "1.60.0",
+            playwright_version,
             "e2e",
             "partial",
             ["e2e/optional-recovery.test.ts"],
             ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-            [
-                test_record(
-                    "e2e/optional-recovery.test.ts",
-                    "retries-after-lost-response",
-                    3,
-                    "e2e/deno.json",
-                )
-            ],
+            discovered_test_records(
+                root, "e2e/optional-recovery.test.ts", "e2e/deno.json", "playwright"
+            ),
         ),
     ]
-    checker_inputs = [file_digest(root, path) for path in ["mise.toml", "tools/parity.ts"]]
+    mise_config = tomllib.loads((root / "mise.toml").read_text(encoding="utf-8"))
+    checker_task = mise_config.get("tasks", {}).get("check:wasm:parity", {})
+    if "tools/parity_check.ts" not in checker_task.get("run", ""):
+        raise ValueError("Mise parity task does not invoke its checker entrypoint")
+    checker_inputs = [
+        file_digest(root, path)
+        for path in ["mise.toml", "tools/parity_check.ts", "tools/parity.ts"]
+    ]
     return {
         "revision": revision,
         "profile": "default",
@@ -154,7 +185,7 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
         "checkers": [
             {
                 "provider": "mise",
-                "provider_version": "2026.11",
+                "provider_version": "acceptance-fixture",
                 "inputs": checker_inputs,
                 "checkers": [
                     {
@@ -162,8 +193,8 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
                         "name": "check:wasm:parity",
                         "entrypoint": {
                             "adapter": "typescript",
-                            "path": "tools/parity.ts",
-                            "selector": {"kind": "symbol", "name": "verify_wasm_parity"},
+                        "path": "tools/parity_check.ts",
+                        "selector": {"kind": "symbol", "name": "check_wasm_parity"},
                         },
                         "location": {"start_line": 4, "end_line": 5},
                         "applicability": "active",

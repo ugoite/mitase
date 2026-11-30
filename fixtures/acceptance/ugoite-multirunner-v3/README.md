@@ -7,7 +7,9 @@ arguments, configured Vitest and Playwright projects, and a trusted parity
 checker registered through Mise.
 
 The integration test supplies an ephemeral external inventory snapshot from
-outside the fixture checkout. It models complete Vitest and Playwright
+outside the fixture checkout. The fixture evidence generator reads native test
+names and source lines from the test files, runner versions from Deno imports,
+and the checker task from Mise. It models complete Vitest and Playwright
 collections plus a partial Playwright collection. Mitase consumes those exact
 identities and source locations; it does not invoke Deno, Vitest, Playwright,
 nextest, or the parity check.

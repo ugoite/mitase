@@ -440,6 +440,25 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         status_for("playwright", "retries-after-lost-response"),
         "unknown"
     );
+    for test in native_tests.iter().filter(|test| {
+        test["native_test"]["provider"] == "vitest"
+            || test["native_test"]["provider"] == "playwright"
+    }) {
+        let source = &test["sources"][0];
+        let source_path = repository.path().join(source["path"].as_str().unwrap());
+        let line = source["span"]["line_start"].as_u64().unwrap() as usize;
+        let name = test["native_test"]["name"].as_str().unwrap();
+        let source_line = fs::read_to_string(source_path)
+            .unwrap()
+            .lines()
+            .nth(line - 1)
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            source_line.contains(name),
+            "native test {name:?} must point at its source declaration"
+        );
+    }
     assert!(native_tests.iter().all(|test| {
         test["native_test"]["provider"] != "mise"
             && test["sources"]
@@ -459,6 +478,14 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             .as_str()
             .unwrap()
             .starts_with("declared:mise.toml::check::")
+    );
+    let inventory: serde_json::Value =
+        serde_json::from_slice(&fs::read(inventory_path).unwrap()).unwrap();
+    let checker = &inventory["snapshots"][0]["checkers"][0]["checkers"][0];
+    assert_eq!(checker["entrypoint"]["path"], "tools/parity_check.ts");
+    assert_eq!(
+        checker["entrypoint"]["selector"]["name"],
+        "check_wasm_parity"
     );
 }
 
