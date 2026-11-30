@@ -113,40 +113,46 @@ return `partial`; strict validation exits successfully with no errors. Its
 five informational diagnostics are three resolved configuration conventions
 and two discovered-but-unclaimed tests.
 
-The same committed fixture and external inventory were run with baseline
-`daa375d845e4a757cdbae792531f55b87f679d9c` and measured candidate
-`78668b738bb633227f3025da9f05eafd9a5c18a7`, both Linux x86_64 debug builds.
-The final measurement-record update changes documentation only. This PR
-changes acceptance fixtures and tooling, not Mitase's runtime code. The PR
-report used the same no-op diff on both: a comment-only edit to
-`frontend/src/save.ts`. We ran ten fresh processes per workload, alternating
-baseline and candidate. p50 is the median; p95 is nearest-rank (the maximum
-for ten samples). RSS is the process high-water mark sampled from `/proc`.
+The proof projection now collapses a source-level test symbol only when its
+adapter, path, and full source span match one consistent native identity. A
+source symbol remains `unknown` when that match is missing or ambiguous, such
+as a shared Rust test function built by multiple harnesses.
+
+The same fixture and no-op PR diff were measured with baseline
+`533a174c3a8e2fe59055857f84ffeef68556ebf5` and candidate
+`ed25d17633465ccb2ab89876059cd0b35c88c3c6`, using Linux x86_64 debug builds.
+The PR report used a comment-only edit to `frontend/src/save.ts`. Separate
+revision-bound external inventory snapshots represented the two fixture
+revisions. We ran twenty fresh processes per workload, alternating baseline
+and candidate. p50 is the median; p95 is nearest-rank. RSS is the process
+high-water mark sampled from `/proc`.
 
 | Workload and metric | Baseline | Candidate |
 | --- | ---: | ---: |
-| `check` wall p50 / p95 | 0.0375 / 0.0417 s | 0.0374 / 0.0416 s |
-| `check` RSS p50 / max | 20,212 / 20,496 KiB | 20,722 / 20,980 KiB |
-| `report graph` wall p50 / p95 | 0.0418 / 0.0453 s | 0.0376 / 0.0395 s |
-| `report graph` RSS p50 / max | 21,352 / 21,636 KiB | 21,076 / 21,960 KiB |
-| `report pr` wall p50 / p95 | 0.0781 / 0.0851 s | 0.0789 / 0.0885 s |
-| `report pr` RSS p50 / max | 20,754 / 21,280 KiB | 21,036 / 21,476 KiB |
+| `check` wall p50 / p95 | 0.0344 / 0.0433 s | 0.0344 / 0.0429 s |
+| `check` RSS p50 / max | 20,776 / 21,256 KiB | 20,682 / 21,248 KiB |
+| `report graph` wall p50 / p95 | 0.0370 / 0.0394 s | 0.0364 / 0.0407 s |
+| `report graph` RSS p50 / max | 21,602 / 21,772 KiB | 21,588 / 21,768 KiB |
+| `report pr` wall p50 / p95 | 0.0710 / 0.0840 s | 0.0698 / 0.0803 s |
+| `report pr` RSS p50 / max | 21,200 / 21,376 KiB | 21,306 / 21,572 KiB |
 
-The graph resolves five proof obligations and eight exact native test
-identities across Rust (1), Deno (1), Vitest (4), and Playwright (2), plus one
-trusted checker. The exact-identity statuses are four owned, two unclaimed,
-one inactive, and one unknown in the partial Playwright scope. The projection
-also reports one source-level test artifact without a native identity as
-unknown. The external evidence has two revision snapshots, four runner scopes,
-six external test records, and 14 distinct collection source/config paths.
-Mitase does not expose an exact source-parse counter, so this profile reports
-resolved inventory and evidence counts instead of inferring parser calls.
+The baseline graph contains nine native-test rows, including one source-level
+Rust row without an identity. The candidate contains eight exact identities
+across Rust (1), Deno (1), Vitest (4), and Playwright (2), plus one trusted
+checker; all five Proof obligations remain. The exact-identity statuses are
+four owned, two unclaimed, one inactive, and one unknown in the partial
+Playwright scope. The external evidence has two revision snapshots, four
+runner scopes, six external test records, and 14 distinct collection
+source/config paths. Mitase does not expose an exact source-parse counter, so
+this profile reports resolved inventory and evidence counts instead of
+inferring parser calls.
 
-No material performance regression is visible in this compact fixture. Wall
-p50 and p95 increase by at most 0.8 ms and 3.4 ms; `report graph` improves by
-4.2 ms at p50 and 5.8 ms at p95. Peak RSS changes by at most 0.5 MiB. These
-sub-0.09-second timings validate the evaluation shape, not latency at Ugoite's
-production repository scale. Cold filesystem cache runs were unavailable
-because this environment does not permit dropping the kernel page cache.
-Production-scale polyglot timing remains an adoption check on the Ugoite side;
-Mitase does not add a benchmark or runner execution to routine CI.
+No material regression is visible in this compact fixture. Wall p50 is
+unchanged or improves by up to 1.2 ms. At p95, `report pr` improves by 3.7 ms,
+while the largest increase is 1.3 ms. Peak RSS changes by less than 0.2 MiB.
+These sub-0.09-second timings validate this fixture, not latency at Ugoite's
+production repository
+scale. Cold filesystem cache runs were unavailable because this environment
+does not permit dropping the kernel page cache. Production-scale polyglot
+timing remains an adoption check on the Ugoite side; Mitase does not add a
+benchmark or runner execution to routine CI.

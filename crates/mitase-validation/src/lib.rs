@@ -252,10 +252,86 @@ pub fn build_proof_report_from_assessment(
     }
 }
 
+type NativeTestSourceLocation = (String, RepoPath, usize, usize, usize, usize);
+
+fn native_test_source_location(unit: &ArtifactUnit) -> NativeTestSourceLocation {
+    (
+        unit.adapter.clone(),
+        unit.path.clone(),
+        unit.span.byte_start,
+        unit.span.byte_end,
+        unit.span.line_start,
+        unit.span.line_end,
+    )
+}
+
+fn artifact_test_records_agree(first: &ArtifactUnit, other: &ArtifactUnit) -> bool {
+    first.identity == other.identity
+        && first.adapter == other.adapter
+        && first.path == other.path
+        && first.kind == other.kind
+        && first.exposure == other.exposure
+        && first.reachability == other.reachability
+        && first.span == other.span
+        && first.digest == other.digest
+        && first.structural_digest == other.structural_digest
+        && first.native_test == other.native_test
+}
+
 fn derive_native_test_assessments(
     index: &SpecIndex,
     obligations: &BTreeMap<SpecAnchor, CriterionProofAssessment>,
 ) -> Vec<NativeTestAssessment> {
+    let mut units_by_identity = BTreeMap::<String, Vec<(usize, &ArtifactUnit)>>::new();
+    for (position, unit) in index.artifact_units.iter().enumerate() {
+        if unit.exposure == ArtifactExposure::Test {
+            units_by_identity
+                .entry(unit.identity.clone())
+                .or_default()
+                .push((position, unit));
+        }
+    }
+
+    // A source-level test symbol and its resolved native test are separate
+    // inventory units. Collapse the source symbol only when the exact same
+    // adapter, path, and span has one consistent native identity. Multiple
+    // harnesses can legitimately give one source function several native
+    // identities, so ambiguous and unresolved source rows remain visible.
+    let reliable_native_identities = units_by_identity
+        .iter()
+        .filter_map(|(identity, units)| {
+            let first = units.first()?.1;
+            (first.native_test.is_some()
+                && units
+                    .iter()
+                    .all(|(_, unit)| artifact_test_records_agree(first, unit)))
+            .then(|| identity.clone())
+        })
+        .collect::<BTreeSet<_>>();
+    let mut native_identities_by_location =
+        BTreeMap::<NativeTestSourceLocation, BTreeSet<String>>::new();
+    for identity in &reliable_native_identities {
+        let units = &units_by_identity[identity];
+        let unit = units[0].1;
+        native_identities_by_location
+            .entry(native_test_source_location(unit))
+            .or_default()
+            .insert(identity.clone());
+    }
+    let aliased_source_units = units_by_identity
+        .values()
+        .flatten()
+        .filter_map(|(position, unit)| {
+            if unit.native_test.is_some() {
+                return None;
+            }
+            native_identities_by_location
+                .get(&native_test_source_location(unit))
+                .is_some_and(|identities| identities.len() == 1)
+                .then_some(*position)
+        })
+        .collect::<BTreeSet<_>>();
+
     let mut proofs_by_identity = BTreeMap::<String, BTreeSet<mitase_spec_model::ProofRef>>::new();
     for proof in obligations
         .values()
@@ -269,19 +345,18 @@ fn derive_native_test_assessments(
         }
     }
 
-    let mut units_by_identity = BTreeMap::<String, Vec<&ArtifactUnit>>::new();
-    for unit in &index.artifact_units {
-        if unit.exposure == ArtifactExposure::Test {
-            units_by_identity
-                .entry(unit.identity.clone())
-                .or_default()
-                .push(unit);
-        }
-    }
-
     units_by_identity
         .into_iter()
-        .map(|(identity, units)| {
+        .filter_map(|(identity, indexed_units)| {
+            let units = indexed_units
+                .into_iter()
+                .filter_map(|(position, unit)| {
+                    (!aliased_source_units.contains(&position)).then_some(unit)
+                })
+                .collect::<Vec<_>>();
+            if units.is_empty() {
+                return None;
+            }
             let mut sources = units
                 .iter()
                 .map(|unit| NativeTestSource {
@@ -309,16 +384,9 @@ fn derive_native_test_assessments(
 
             let first_reachability = &units[0].reachability;
             let first_unit = units[0];
-            let records_agree = units.iter().all(|unit| {
-                unit.adapter == first_unit.adapter
-                    && unit.path == first_unit.path
-                    && unit.kind == first_unit.kind
-                    && unit.reachability == first_unit.reachability
-                    && unit.span == first_unit.span
-                    && unit.digest == first_unit.digest
-                    && unit.structural_digest == first_unit.structural_digest
-                    && unit.native_test == first_unit.native_test
-            });
+            let records_agree = units
+                .iter()
+                .all(|unit| artifact_test_records_agree(first_unit, unit));
             let first_native_test = &units[0].native_test;
             let native_identity_agrees = units
                 .iter()
@@ -367,14 +435,14 @@ fn derive_native_test_assessments(
                 Vec::new()
             };
 
-            NativeTestAssessment {
+            Some(NativeTestAssessment {
                 identity,
                 native_test,
                 status,
                 reason,
                 sources,
                 proofs,
-            }
+            })
         })
         .collect()
 }
@@ -3992,6 +4060,52 @@ edition = "2021"
         (tempdir, workspace, index, result)
     }
 
+    fn rust_test_alias_fixture() -> (
+        TempDir,
+        SpecWorkspace,
+        SpecIndex,
+        ArtifactUnit,
+        ArtifactUnit,
+    ) {
+        rust_test_alias_fixture_with_source("#[test]\nfn proof() { assert!(true); }\n")
+    }
+
+    fn rust_test_alias_fixture_with_source(
+        proof_source: &str,
+    ) -> (
+        TempDir,
+        SpecWorkspace,
+        SpecIndex,
+        ArtifactUnit,
+        ArtifactUnit,
+    ) {
+        let (tempdir, workspace, index, _) =
+            verification_fixture("current", &["tests/proof.rs#test=proof"], &[], proof_source);
+        let exact = index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|identity| identity.name == "proof")
+            })
+            .expect("Rust inventory has an exact test identity")
+            .clone();
+        let source_symbol = index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.exposure == ArtifactExposure::Test
+                    && unit.native_test.is_none()
+                    && unit.adapter == exact.adapter
+                    && unit.path == exact.path
+                    && unit.span == exact.span
+            })
+            .expect("Rust inventory has the source-level test symbol")
+            .clone();
+        (tempdir, workspace, index, exact, source_symbol)
+    }
+
     fn split_verification_fixture(
         proof_entries: &str,
         proof_source: &str,
@@ -4296,6 +4410,84 @@ edition = "2021"
         assert_eq!(test.sources.len(), 1);
         assert_eq!(test.sources[0].path.to_string_lossy(), "tests/proof.rs");
         assert_eq!(test.proofs.len(), 1);
+    }
+
+    #[test]
+    fn source_test_symbol_uses_its_unique_exact_native_identity() {
+        let (_tempdir, _workspace, index, exact, source_symbol) = rust_test_alias_fixture();
+        let source_identity = source_symbol.identity.clone();
+
+        let assessment = ProofAssessment::evaluate(&index);
+
+        assert_eq!(assessment.native_tests.len(), 1);
+        let test = &assessment.native_tests[0];
+        assert_eq!(test.identity, exact.identity);
+        assert_eq!(test.native_test, exact.native_test);
+        assert_eq!(test.status, NativeTestOwnershipStatus::Owned);
+        assert_ne!(test.identity, source_identity);
+        assert_eq!(test.sources.len(), 1);
+        assert_eq!(test.sources[0].path, exact.path);
+        assert_eq!(test.sources[0].span, exact.span);
+        assert_eq!(test.proofs.len(), 1);
+    }
+
+    #[test]
+    fn source_test_symbol_stays_unknown_when_native_identity_is_ambiguous() {
+        let (_tempdir, _workspace, mut index, exact, source_symbol) = rust_test_alias_fixture();
+        let source_identity = source_symbol.identity;
+        let mut second_identity = exact.clone();
+        second_identity.native_test.as_mut().unwrap().harness = Some("second".into());
+        second_identity.identity.push_str("::second-harness");
+        index.artifact_units.push(second_identity);
+
+        let assessment = ProofAssessment::evaluate(&index);
+
+        let source_test = assessment
+            .native_tests
+            .iter()
+            .find(|test| test.identity == source_identity)
+            .expect("ambiguous source symbol remains visible");
+        assert_eq!(source_test.native_test, None);
+        assert_eq!(source_test.status, NativeTestOwnershipStatus::Unknown);
+        assert_eq!(
+            source_test.reason,
+            Some(NativeTestOwnershipReason::MissingNativeIdentity)
+        );
+        assert_eq!(assessment.native_tests.len(), 3);
+    }
+
+    #[test]
+    fn source_test_symbol_is_not_aliased_by_path_alone() {
+        let (_tempdir, _workspace, index, exact, _source_symbol) =
+            rust_test_alias_fixture_with_source(
+                "fn helper() {}\n#[test]\nfn proof() { assert!(true); }\n",
+            );
+        let helper = index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.exposure == ArtifactExposure::Test
+                    && unit.native_test.is_none()
+                    && unit.path == exact.path
+                    && unit.identity.ends_with("::helper")
+            })
+            .expect("Rust test-file helper is a source-level unit");
+        assert_ne!(helper.span, exact.span);
+
+        let assessment = ProofAssessment::evaluate(&index);
+
+        let unrelated_test = assessment
+            .native_tests
+            .iter()
+            .find(|test| test.identity == helper.identity)
+            .expect("same-file helper is still inventoried");
+        assert_eq!(unrelated_test.native_test, None);
+        assert_eq!(unrelated_test.status, NativeTestOwnershipStatus::Unknown);
+        assert_eq!(
+            unrelated_test.reason,
+            Some(NativeTestOwnershipReason::MissingNativeIdentity)
+        );
+        assert_eq!(assessment.native_tests.len(), 2);
     }
 
     #[test]
