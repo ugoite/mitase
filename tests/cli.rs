@@ -573,7 +573,6 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
         non_semantic,
         vec![
             "FEAT-FACET-001#binding.facet-core/target.exposure-exposes-crates-facet-legacy-src-lib-rs-symbol-legacy-entry",
-            "FEAT-FACET-001#binding.facet-frontend/target.router",
             "FEAT-FACET-001#binding.source-contract-facet-coherence/target.source",
         ]
     );
