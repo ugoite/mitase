@@ -20,8 +20,9 @@ smallest set of independent declarations.
   an exact implementation and exactly one active native-test owner. Multiple
   independent observation boundaries can be represented with explicit
   `proofs` entries.
-- CLI JSON uses `mitase/cli/v2`. The graph, proof, facets, readiness, query,
-  PR, LSP, and editor surfaces project the same resolved relationships.
+- CLI JSON uses `mitase/cli/v2`. Graph and facet reports plus query, PR, LSP,
+  and editor surfaces consume the shared proof assessment and project its
+  resolved relationships.
 - Inventory and resolution retain exact Rust and TypeScript identities,
   source spans, conditional reachability, and ownership scope. Mitase remains
   read-only and does not execute tests or repository commands.
