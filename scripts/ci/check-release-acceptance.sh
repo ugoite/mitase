@@ -102,6 +102,19 @@ for obligation in data["proofs"]["obligations"]:
         or not isinstance(assessment.get("proofs"), list)
     ):
         raise SystemExit("proof projection omitted a criterion or its derived proof assessment")
+native_tests = data["proofs"].get("native_tests")
+if not isinstance(native_tests, list):
+    raise SystemExit("proof projection omitted the discovered native-test audit")
+for test in native_tests:
+    if (
+        not isinstance(test.get("identity"), str)
+        or test.get("status") not in {"owned", "unclaimed", "unknown", "inactive"}
+        or not isinstance(test.get("sources"), list)
+        or not test["sources"]
+    ):
+        raise SystemExit("native-test audit omitted identity, status, or source provenance")
+    if (test["status"] == "owned") != bool(test.get("proofs")):
+        raise SystemExit("native-test ownership status disagrees with its Proof references")
 PY
 }
 

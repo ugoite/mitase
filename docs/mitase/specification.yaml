@@ -256,6 +256,21 @@ requirements:
         governed_by: [POL-RELATION-001#rule.default]
         implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
         verifies: crates/mitase-validation/src/lib.rs#test=tests::scopes_into_one_guaranteed_contract_share_one_boundary
+      native-test-ownership-status:
+        statement: Exact native test ownership states derive from the canonical Proof assessment, while an unclaimed test remains advisory rather than a new specification obligation.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::discovered_native_test_statuses_use_the_canonical_proof_owners
+      native-test-identity-deduplication:
+        statement: Distinct verification references to one exact native identity produce one Proof owner and one native test inventory entry.
+        governed_by: [POL-RELATION-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::aliases_to_one_native_test_are_reported_once_and_share_the_owner
+      checker-separation-from-native-tests:
+        statement: A trusted checker can own a Proof without being misclassified as a native test.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::exact_external_checker_can_own_an_implicit_proof_without_becoming_a_runner
   REQ-GRAPH-INDEX-001:
     statement: The workspace index loads configured specification roots and derives exact graph and target relations.
     governed_by: [POL-GRAPH-001#rule.default]
@@ -297,6 +312,10 @@ requirements:
         - spec:FEAT-CLI-001#target.graph-assessment
         - spec:FEAT-CLI-001#target.assessment-status
         verifies: tests/cli.rs#test=report_graph_reports_partial_ownership_status
+      graph-native-test-audit:
+        statement: The graph report shows exact discovered native test ownership and source provenance while preserving partial inventory scopes.
+        implements: spec:FEAT-CLI-001#target.graph-assessment
+        verifies: tests/cli.rs#test=cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout
   REQ-LSP-001:
     governed_by: [POL-GRAPH-001#rule.default]
     criteria:

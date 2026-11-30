@@ -23,6 +23,13 @@ fixtures, and authoring guides are absent from active product paths. Historical
 release notes and the legacy-schema rejection fixture remain as history and
 negative coverage, not as an alternate input path.
 
+For v0.3.1, the same gate also requires the canonical graph projection to
+include exact discovered native-test statuses and source provenance. The
+focused inventory acceptance covers complete and partial collections,
+unclaimed, unknown, inactive, and owned identities, plus advisory severity
+configuration. Partial inventory scopes remain visible and are not treated as
+complete test discovery.
+
 ## v0.3 candidate gates
 
 The release-grade acceptance gate checks:

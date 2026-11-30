@@ -27,6 +27,10 @@ Expose workspace validation and deterministic read-only specification discovery.
   - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
   - **targets**:
     - REQ-CLI-001#criterion.graph-assessment-status
+- **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
+  - **targets**:
+    - REQ-CLI-001#criterion.graph-native-test-audit
 
 ## Bindings
 
@@ -104,6 +108,8 @@ Expose workspace validation and deterministic read-only specification discovery.
       - **artifact**: rust:src/query.rs::query::GraphResult
       - **claims**:
         - **criterion**: REQ-CLI-001#criterion.graph-assessment-status
+          - **kind**: satisfies
+        - **criterion**: REQ-CLI-001#criterion.graph-native-test-audit
           - **kind**: satisfies
       - **current**: True
       - **id**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment

@@ -37,13 +37,22 @@ coverage tooling. Its data includes the snapshot ID, active inventory profile
 assessment status and inventory completeness, partial external inventory
 scopes, canonical specification items and relations, exact
 inventory identities with repository-relative paths and UTF-8 byte spans, and
-the proof obligations, canonical boundary identities, and exact owner assessments. `artifacts[].adapter` is
-the resolved provider identity. Inventory can be complete while assessment is
-partial when an ownership scope exceeds its expansion limit. Proof assessment
-statuses distinguish eligible, invalid, catalog-only, and unknown conditional
-evidence; reasons describe static resolution and never mean a test ran or
-passed. Consumer tools join this projection with their own execution or
-coverage data and do not parse authoring YAML.
+the proof obligations, canonical boundary identities, and exact owner assessments.
+`proofs.native_tests` reports each discovered native test identity once, its
+`owned`, `unclaimed`, `unknown`, or `inactive` status, exact source locations,
+and current Proof references when owned. `artifacts[].adapter` is the resolved
+provider identity. Inventory can be complete while assessment is partial when
+an ownership scope exceeds its expansion limit. Partial external inventory
+scopes remain explicit: the report describes discovered identities and does
+not claim that undiscovered tests are absent. Unknown test identities include
+a reason such as conditional reachability, missing native identity, or
+conflicting inventory records. Checkers remain separate artifacts and are not
+included in `proofs.native_tests`.
+
+Proof assessment statuses distinguish eligible, invalid, catalog-only, and
+unknown conditional evidence; reasons describe static resolution and never
+mean a test ran or passed. Consumer tools join this projection with their own
+execution or coverage data and do not parse authoring YAML.
 
 Proof ownership is part of `report graph`; there is no independent
 `report proofs` output with a second evaluation. `report pr` identifies

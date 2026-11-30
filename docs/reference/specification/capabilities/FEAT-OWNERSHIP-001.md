@@ -34,6 +34,10 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
 - **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
   - **targets**:
+    - REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof
 - **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -43,6 +47,14 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
   - **targets**:
     - REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.native-test-ownership-status
 - **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
   - **targets**:
@@ -106,11 +118,17 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
       - **claims**:
         - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
           - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+          - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
           - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
           - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
           - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
           - **kind**: satisfies

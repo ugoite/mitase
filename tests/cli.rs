@@ -121,13 +121,29 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
     )
     .unwrap();
     let implementation = "export function saveOnce() { return true; }\n";
-    let test_source = "import { it } from 'vitest';\nit('returns once', () => {});\n";
+    let test_source = concat!(
+        "import { it } from 'vitest';\n",
+        "it('returns once', () => {});\n",
+        "it('unused registered test', () => {});\n",
+    );
     let vitest_config = "export default { test: { globals: true } };\n";
+    let partial_source = "test('partial collection entry', () => {});\n";
+    let partial_config = "export default { testMatch: ['partial.test.ts'] };\n";
     fs::write(repository.path().join("src/save.ts"), implementation).unwrap();
     fs::write(repository.path().join("src/save.test.ts"), test_source).unwrap();
     fs::write(
         repository.path().join("src/vitest.config.ts"),
         vitest_config,
+    )
+    .unwrap();
+    fs::write(
+        repository.path().join("src/partial.test.ts"),
+        partial_source,
+    )
+    .unwrap();
+    fs::write(
+        repository.path().join("src/playwright.config.ts"),
+        partial_config,
     )
     .unwrap();
     initialize_fixture_git(repository.path());
@@ -151,34 +167,83 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
         RepoPath::new("src/vitest.config.ts").unwrap(),
         vitest_config.as_bytes(),
     );
-    let fingerprint =
-        inventory_snapshot_fingerprint(&[source_file.clone(), config_file.clone()]).unwrap();
+    let partial_test_file = inventory_file_digest(
+        RepoPath::new("src/partial.test.ts").unwrap(),
+        partial_source.as_bytes(),
+    );
+    let partial_config_file = inventory_file_digest(
+        RepoPath::new("src/playwright.config.ts").unwrap(),
+        partial_config.as_bytes(),
+    );
+    let fingerprint = inventory_snapshot_fingerprint(&[
+        source_file.clone(),
+        config_file.clone(),
+        partial_test_file.clone(),
+        partial_config_file.clone(),
+    ])
+    .unwrap();
     let external = ExternalTestInventory {
         schema: mitase_inventory::INVENTORY_SNAPSHOT_SCHEMA.into(),
         snapshots: vec![InventorySnapshot {
             revision,
             profile: "default".into(),
             fingerprint,
-            collections: vec![ExternalTestCollection {
-                provider: "vitest".into(),
-                provider_version: "5.1.1".into(),
-                root: RepoPath::new("src").unwrap(),
-                completeness: InventoryCompleteness::Complete,
-                source_files: vec![source_file],
-                inputs: vec![config_file],
-                tests: vec![ExternalTestRecord {
-                    path: RepoPath::new("src/save.test.ts").unwrap(),
-                    name: "returns once".into(),
-                    suite: Vec::new(),
-                    project: None,
-                    harness: None,
-                    location: InventoryTestLocation {
-                        start_line: 2,
-                        end_line: 2,
-                    },
-                    applicability: InventoryTestApplicability::Active,
-                }],
-            }],
+            collections: vec![
+                ExternalTestCollection {
+                    provider: "vitest".into(),
+                    provider_version: "5.1.1".into(),
+                    root: RepoPath::new("src").unwrap(),
+                    completeness: InventoryCompleteness::Complete,
+                    source_files: vec![source_file],
+                    inputs: vec![config_file],
+                    tests: vec![
+                        ExternalTestRecord {
+                            path: RepoPath::new("src/save.test.ts").unwrap(),
+                            name: "returns once".into(),
+                            suite: Vec::new(),
+                            project: None,
+                            harness: None,
+                            location: InventoryTestLocation {
+                                start_line: 2,
+                                end_line: 2,
+                            },
+                            applicability: InventoryTestApplicability::Active,
+                        },
+                        ExternalTestRecord {
+                            path: RepoPath::new("src/save.test.ts").unwrap(),
+                            name: "unused registered test".into(),
+                            suite: Vec::new(),
+                            project: None,
+                            harness: None,
+                            location: InventoryTestLocation {
+                                start_line: 3,
+                                end_line: 3,
+                            },
+                            applicability: InventoryTestApplicability::Active,
+                        },
+                    ],
+                },
+                ExternalTestCollection {
+                    provider: "playwright".into(),
+                    provider_version: "1.56.0".into(),
+                    root: RepoPath::new("src").unwrap(),
+                    completeness: InventoryCompleteness::Partial,
+                    source_files: vec![partial_test_file],
+                    inputs: vec![partial_config_file],
+                    tests: vec![ExternalTestRecord {
+                        path: RepoPath::new("src/partial.test.ts").unwrap(),
+                        name: "partial collection entry".into(),
+                        suite: Vec::new(),
+                        project: None,
+                        harness: None,
+                        location: InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 1,
+                        },
+                        applicability: InventoryTestApplicability::Active,
+                    }],
+                },
+            ],
             checkers: Vec::new(),
         }],
     };
@@ -208,6 +273,15 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
             .iter()
             .all(|diagnostic| diagnostic["severity"] != "error")
     );
+    let unclaimed = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
+        .collect::<Vec<_>>();
+    assert_eq!(unclaimed.len(), 1);
+    assert_eq!(unclaimed[0]["severity"], "info");
+    assert_eq!(unclaimed[0]["primary"]["path"], "src/save.test.ts");
 
     let graph = Command::cargo_bin("mitase")
         .unwrap()
@@ -222,7 +296,34 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    assert_eq!(graph["data"]["inventory_completeness"], "complete");
+    assert_eq!(graph["data"]["inventory_completeness"], "partial");
+    assert_eq!(graph["status"], "partial");
+    assert_eq!(
+        graph["data"]["inventory_partial_scopes"],
+        serde_json::json!(["playwright under src"])
+    );
+    let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
+    let status_for = |provider: &str, name: &str| {
+        native_tests
+            .iter()
+            .find(|test| {
+                test["native_test"]["provider"] == provider && test["native_test"]["name"] == name
+            })
+            .map(|test| test["status"].as_str().unwrap())
+            .expect("inventory identity appears in proof projection")
+    };
+    assert_eq!(status_for("vitest", "returns once"), "owned");
+    assert_eq!(status_for("vitest", "unused registered test"), "unclaimed");
+    assert_eq!(
+        status_for("playwright", "partial collection entry"),
+        "unknown"
+    );
+    assert!(
+        native_tests
+            .iter()
+            .filter(|test| test["native_test"]["provider"] == "vitest")
+            .all(|test| test["sources"][0]["path"] == "src/save.test.ts")
+    );
     assert!(
         graph["data"]["artifacts"]
             .as_array()
