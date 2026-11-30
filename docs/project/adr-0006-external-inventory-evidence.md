@@ -6,8 +6,8 @@ sidebar_position: 7
 
 # ADR 0006: External inventory evidence
 
-**Status:** Accepted  
-**Date:** 2026-11-30  
+**Status:** Accepted
+**Date:** 2026-11-30
 **Amends:** ADR 0005 for v0.3.1 inventory resolution.
 
 ## Context
