@@ -61,9 +61,12 @@ checker relation; file existence and arbitrary script presence are not proof.
 
 One test may own multiple independent Proofs. A Proof with multiple distinct
 owners is a conflict. Multiple implementation artifacts do not multiply the
-number of Proof obligations. Independent observations that cannot be
-expressed as separate Criterion statements may use an explicit `proofs`
-mapping; ordinary obligations use the implicit default Proof.
+number of Proof obligations. Explicit `proofs` mappings are independent only
+when their scopes resolve to distinct structural boundaries: the Criterion, a
+guaranteed Contract, or an exact implementation identity. Observation text is
+explanatory and cannot create independence. Aliases to one artifact collapse
+to one boundary. Facet reports list shared Criterion and Contract evidence
+once, and associate exact Artifact-scoped evidence only with matching facets.
 
 ## Evaluation and projections
 

@@ -11,17 +11,23 @@ description: "Requirement from the canonical semantic graph."
 
 - REQ-RESOLUTION-001#criterion.active-conditional-variants
 - REQ-RESOLUTION-001#criterion.conditional-proof
+- REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
 - REQ-RESOLUTION-001#criterion.exact-identity
+- REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
 - REQ-RESOLUTION-001#criterion.ownership-conflicts
 - REQ-RESOLUTION-001#criterion.ownership-resolution
 - REQ-RESOLUTION-001#criterion.ownership-scope-limit
+- REQ-RESOLUTION-001#criterion.proof-boundary-aliases
 - REQ-RESOLUTION-001#criterion.zero-obligation-scope
 - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default
 - REQ-RESOLUTION-001#binding.proof-conditional-proof-default
+- REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default
 - REQ-RESOLUTION-001#binding.proof-exact-identity-default
+- REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default
 - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
 - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
 - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default
+- REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default
 - REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default
 
 ## Authored Relations
@@ -37,9 +43,17 @@ description: "Requirement from the canonical semantic graph."
     - POL-EVIDENCE-001#rule.default
     - POL-RELATION-001#rule.default
 - **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **targets**:
+    - POL-RELATION-001#rule.default
+- **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - POL-RESOLUTION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - POL-RELATION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -56,6 +70,10 @@ description: "Requirement from the canonical semantic graph."
     - POL-AUTHORITY-001#rule.repository-meaning
     - POL-EVIDENCE-001#rule.default
 - **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **targets**:
+    - POL-RELATION-001#rule.default
+- **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
     - POL-EVIDENCE-001#rule.default
@@ -68,9 +86,17 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof/proof.default
 - **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.distinct-proof-boundaries/proof.default
+- **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.exact-identity/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries/proof.default
 - **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
   - **targets**:
@@ -83,6 +109,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-scope-limit/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.proof-boundary-aliases/proof.default
 - **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default/target.owner-1
   - **targets**:
@@ -133,6 +163,27 @@ description: "Requirement from the canonical semantic graph."
         - **kind**: test
         - **name**: tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference
 - **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::distinct_exact_boundaries_can_share_one_test_owner","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::distinct_exact_boundaries_can_share_one_test_owner
+- **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-exact-identity-default
   - **owns**:
     - (empty list)
@@ -153,6 +204,27 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::scopes_into_one_guaranteed_contract_share_one_boundary","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::scopes_into_one_guaranteed_contract_share_one_boundary
 - **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
   - **owns**:
@@ -217,6 +289,27 @@ description: "Requirement from the canonical semantic graph."
         - **kind**: test
         - **name**: tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe
 - **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::artifact_aliases_resolve_to_one_proof_boundary","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::artifact_aliases_resolve_to_one_proof_boundary
+- **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-zero-obligation-scope-default
   - **owns**:
     - (empty list)
@@ -256,6 +349,14 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: One exact eligible test may own multiple Proofs when their explicit scopes resolve to distinct exact implementation identities.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.exact-identity
   - **implementation_targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
@@ -264,6 +365,14 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: A guaranteed Contract remains one Proof boundary when implementation aliases resolve to its participants, regardless of participant count.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
@@ -289,6 +398,14 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: Explicit Proof scopes that resolve to the same exact implementation identity cannot form separate obligations.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
@@ -309,9 +426,17 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -326,6 +451,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
@@ -338,9 +467,17 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+- **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -353,6 +490,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
@@ -366,9 +507,17 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -383,6 +532,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
 - **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
@@ -395,9 +548,17 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+- **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.exact-identity
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -410,6 +571,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.zero-obligation-scope
   - **targets**:
@@ -443,6 +608,16 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
 - **assessment**:
     - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default/target.owner-1
+- **assessment**:
+    - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
       - **id**: default
     - **status**: valid
@@ -451,6 +626,16 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
     - **id**: default
   - **verification**: REQ-RESOLUTION-001#binding.proof-exact-identity-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts
@@ -481,6 +666,16 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-RESOLUTION-001#criterion.ownership-scope-limit
     - **id**: default
   - **verification**: REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-proof-boundary-aliases-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.zero-obligation-scope

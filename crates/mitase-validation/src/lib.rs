@@ -76,15 +76,51 @@ pub struct ProofOwnerAssessment {
     pub targets: Vec<BoundTargetRef>,
 }
 
+/// Canonical structural boundary for one proof obligation. Display names,
+/// observations, aliases, facets, and participant counts never create a
+/// boundary; only an existing Criterion, guaranteed Contract, or exact
+/// resolved implementation identity can do so.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ProofBoundary {
+    Criterion { criterion: SpecAnchor },
+    Contract { contract: SpecAnchor },
+    Artifact { identity: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProofBoundaryIssue {
+    ScopeOutsideCriterion,
+    UnresolvedScope,
+    UnknownScopeApplicability,
+    AmbiguousContract,
+}
+
 /// Owner-resolution facts for one explicit or implicit proof obligation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProofObligationAssessment {
     pub proof: mitase_spec_model::ProofRef,
+    pub boundary: Option<ProofBoundary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boundary_issue: Option<ProofBoundaryIssue>,
+    pub boundary_scope: Option<BoundTargetRef>,
+    pub duplicate_with: Vec<mitase_spec_model::ProofRef>,
     pub owners: Vec<ProofOwnerAssessment>,
     pub invalid_claims: Vec<BoundTargetRef>,
     pub catalog_claims: Vec<BoundTargetRef>,
     pub unknown_claims: Vec<BoundTargetRef>,
+}
+
+impl ProofObligationAssessment {
+    pub fn has_unique_boundary(&self) -> bool {
+        self.boundary.is_some() && self.boundary_issue.is_none() && self.duplicate_with.is_empty()
+    }
+
+    pub fn has_one_owner(&self) -> bool {
+        self.has_unique_boundary() && self.owners.len() == 1
+    }
 }
 
 /// The derived proof obligation for one current Criterion.
@@ -102,7 +138,11 @@ impl CriterionProofAssessment {
     }
 
     pub fn has_one_owner(&self) -> bool {
-        !self.proofs.is_empty() && self.proofs.iter().all(|proof| proof.owners.len() == 1)
+        !self.proofs.is_empty()
+            && self
+                .proofs
+                .iter()
+                .all(ProofObligationAssessment::has_one_owner)
     }
 
     pub fn has_owner_conflict(&self) -> bool {
@@ -182,6 +222,23 @@ impl ProofAssessment {
             claims.insert(proof.clone(), assessments);
         }
 
+        let mut contracts_by_criterion = BTreeMap::<SpecAnchor, Vec<SpecAnchor>>::new();
+        for (contract_anchor, contract) in &index.contracts {
+            if index.item_status.get(&contract_anchor.item) != Some(&ItemStatus::Implemented) {
+                continue;
+            }
+            for criterion in &contract.guarantees {
+                contracts_by_criterion
+                    .entry(criterion.clone())
+                    .or_default()
+                    .push(contract_anchor.clone());
+            }
+        }
+        for contracts in contracts_by_criterion.values_mut() {
+            contracts.sort();
+            contracts.dedup();
+        }
+
         let obligations = index
             .criterion_status
             .iter()
@@ -195,7 +252,7 @@ impl ProofAssessment {
                 implementations.sort();
                 implementations.dedup();
 
-                let proofs = match index.anchor(criterion) {
+                let mut proofs: Vec<ProofObligationAssessment> = match index.anchor(criterion) {
                     Some(AnchorValue::Criterion(criterion_value)) => criterion_value
                         .proofs
                         .iter()
@@ -204,6 +261,15 @@ impl ProofAssessment {
                                 criterion: criterion.clone(),
                                 id: proof_value.id.clone(),
                             };
+                            let (boundary, boundary_issue) = resolve_proof_boundary(
+                                index,
+                                criterion,
+                                proof_value.scope.as_ref(),
+                                contracts_by_criterion
+                                    .get(criterion)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or_default(),
+                            );
                             let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
                             let mut invalid_claims = Vec::new();
                             let mut catalog_claims = Vec::new();
@@ -250,6 +316,10 @@ impl ProofAssessment {
                             unknown_claims.dedup();
                             ProofObligationAssessment {
                                 proof,
+                                boundary,
+                                boundary_issue,
+                                boundary_scope: proof_value.scope.clone(),
+                                duplicate_with: Vec::new(),
                                 owners,
                                 invalid_claims,
                                 catalog_claims,
@@ -259,6 +329,33 @@ impl ProofAssessment {
                         .collect(),
                     _ => Vec::new(),
                 };
+
+                let mut proofs_by_boundary = BTreeMap::<ProofBoundary, Vec<usize>>::new();
+                for (position, proof) in proofs.iter().enumerate() {
+                    if let (Some(boundary), None) = (&proof.boundary, proof.boundary_issue) {
+                        proofs_by_boundary
+                            .entry(boundary.clone())
+                            .or_default()
+                            .push(position);
+                    }
+                }
+                let boundary_conflicts = proofs_by_boundary
+                    .values()
+                    .filter(|positions| positions.len() > 1)
+                    .flat_map(|positions| {
+                        positions.iter().map(|position| {
+                            let duplicates = positions
+                                .iter()
+                                .filter(|other| *other != position)
+                                .map(|other| proofs[*other].proof.clone())
+                                .collect::<Vec<_>>();
+                            (*position, duplicates)
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                for (position, duplicates) in boundary_conflicts {
+                    proofs[position].duplicate_with = duplicates;
+                }
                 (
                     criterion.clone(),
                     CriterionProofAssessment {
@@ -2299,81 +2396,6 @@ fn validate_graph(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 }
             }
             AnchorValue::Criterion(criterion) => {
-                if criterion.proofs.len() > 1 {
-                    let mut scopes = BTreeSet::new();
-                    let mut observations = BTreeSet::new();
-                    let implementations = ctx
-                        .index
-                        .all_criteria_to_implementation_targets
-                        .get(anchor)
-                        .cloned()
-                        .unwrap_or_default();
-                    for proof in &criterion.proofs {
-                        if let Some(scope) = &proof.scope {
-                            let is_criterion_boundary = implementations.contains(scope);
-                            let is_contract_boundary =
-                                ctx.index.contracts.values().any(|contract| {
-                                    contract.guarantees.contains(anchor)
-                                        && (contract.source == *scope
-                                            || contract
-                                                .participants
-                                                .iter()
-                                                .any(|participant| participant.target == *scope))
-                                });
-                            if !is_criterion_boundary && !is_contract_boundary {
-                                push(
-                                    out,
-                                    "MITASE-PROOF-004",
-                                    format!(
-                                        "explicit proof {} scope {} is outside the criterion's implementation and contract boundaries",
-                                        proof.id, scope
-                                    ),
-                                    &path,
-                                    Some(anchor.clone()),
-                                );
-                            }
-                            if !scopes.insert(scope.clone()) {
-                                push(
-                                    out,
-                                    "MITASE-PROOF-004",
-                                    format!(
-                                        "explicit proof scope {scope} is repeated within criterion {anchor}"
-                                    ),
-                                    &path,
-                                    Some(anchor.clone()),
-                                );
-                            }
-                        } else if let Some(observation) = &proof.observation {
-                            let normalized = observation
-                                .split_whitespace()
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                                .to_lowercase();
-                            if !observations.insert(normalized) {
-                                push(
-                                    out,
-                                    "MITASE-PROOF-004",
-                                    format!(
-                                        "explicit proof observation is repeated within criterion {anchor}"
-                                    ),
-                                    &path,
-                                    Some(anchor.clone()),
-                                );
-                            }
-                        } else {
-                            push(
-                                out,
-                                "MITASE-PROOF-004",
-                                format!(
-                                    "explicit proof {} has no independent scope or observation",
-                                    proof.id
-                                ),
-                                &path,
-                                Some(anchor.clone()),
-                            );
-                        }
-                    }
-                }
                 // An empty governing relation is the explicit seed form used
                 // by the v2 short authoring contract. When rules are present,
                 // every authored relation is still checked below.
@@ -2818,6 +2840,95 @@ fn is_proof_owner_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool 
         })
 }
 
+fn resolve_proof_boundary(
+    index: &SpecIndex,
+    criterion: &SpecAnchor,
+    scope: Option<&BoundTargetRef>,
+    guaranteed_contracts: &[SpecAnchor],
+) -> (Option<ProofBoundary>, Option<ProofBoundaryIssue>) {
+    if let Some(scope) = scope {
+        let scope_identity = index.target_to_artifact.get(scope);
+        if scope_identity.is_none() && index.conditional_target_to_artifact.contains_key(scope) {
+            return (None, Some(ProofBoundaryIssue::UnknownScopeApplicability));
+        }
+        let matching_contracts = guaranteed_contracts
+            .iter()
+            .filter(|contract_anchor| {
+                index
+                    .contracts
+                    .get(*contract_anchor)
+                    .is_some_and(|contract| {
+                        std::iter::once(&contract.source)
+                            .chain(
+                                contract
+                                    .participants
+                                    .iter()
+                                    .map(|participant| &participant.target),
+                            )
+                            .any(|target| {
+                                target == scope
+                                    || scope_identity.is_some_and(|identity| {
+                                        index.target_to_artifact.get(target) == Some(identity)
+                                    })
+                            })
+                    })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        match matching_contracts.as_slice() {
+            [contract] => {
+                if scope_identity.is_none() {
+                    return (None, Some(ProofBoundaryIssue::UnresolvedScope));
+                }
+                return (
+                    Some(ProofBoundary::Contract {
+                        contract: contract.clone(),
+                    }),
+                    None,
+                );
+            }
+            [_, _, ..] => return (None, Some(ProofBoundaryIssue::AmbiguousContract)),
+            [] => {}
+        }
+
+        let implementation_targets = index
+            .all_criteria_to_implementation_targets
+            .get(criterion)
+            .or_else(|| index.criteria_to_implementation_targets.get(criterion));
+        if !implementation_targets.is_some_and(|targets| targets.contains(scope)) {
+            return (None, Some(ProofBoundaryIssue::ScopeOutsideCriterion));
+        }
+        if let Some(identity) = scope_identity {
+            return (
+                Some(ProofBoundary::Artifact {
+                    identity: identity.clone(),
+                }),
+                None,
+            );
+        }
+        if index.conditional_target_to_artifact.contains_key(scope) {
+            return (None, Some(ProofBoundaryIssue::UnknownScopeApplicability));
+        }
+        return (None, Some(ProofBoundaryIssue::UnresolvedScope));
+    }
+
+    match guaranteed_contracts {
+        [] => (
+            Some(ProofBoundary::Criterion {
+                criterion: criterion.clone(),
+            }),
+            None,
+        ),
+        [contract] => (
+            Some(ProofBoundary::Contract {
+                contract: contract.clone(),
+            }),
+            None,
+        ),
+        _ => (None, Some(ProofBoundaryIssue::AmbiguousContract)),
+    }
+}
+
 /// Assess one declared verification relationship without running the linked
 /// test. Catalog-only claims remain visible for planned, deprecated, or absent
 /// items; invalid claims describe why a current relationship is not trusted.
@@ -3233,6 +3344,56 @@ fn validate_targets(
             );
         }
         for proof in &obligation.proofs {
+            if let Some(issue) = proof.boundary_issue {
+                let (rule, message) = match issue {
+                    ProofBoundaryIssue::UnknownScopeApplicability => (
+                        "MITASE-PROOF-005",
+                        format!(
+                            "proof {} has a boundary whose applicability is unknown",
+                            proof.proof.id
+                        ),
+                    ),
+                    ProofBoundaryIssue::ScopeOutsideCriterion => (
+                        "MITASE-PROOF-004",
+                        format!(
+                            "proof {} scope is outside criterion {} implementation and contract boundaries",
+                            proof.proof.id, obligation.criterion
+                        ),
+                    ),
+                    ProofBoundaryIssue::UnresolvedScope => (
+                        "MITASE-PROOF-004",
+                        format!(
+                            "proof {} scope does not resolve to a current exact boundary",
+                            proof.proof.id
+                        ),
+                    ),
+                    ProofBoundaryIssue::AmbiguousContract => (
+                        "MITASE-PROOF-004",
+                        format!(
+                            "proof {} cannot select one contract boundary for criterion {}",
+                            proof.proof.id, obligation.criterion
+                        ),
+                    ),
+                };
+                push_proof_diagnostic(ctx, out, rule, message, &path, obligation.criterion.clone());
+            }
+            if let Some(other) = proof
+                .duplicate_with
+                .iter()
+                .find(|other| proof.proof < **other)
+            {
+                push_proof_diagnostic(
+                    ctx,
+                    out,
+                    "MITASE-PROOF-004",
+                    format!(
+                        "proofs {} and {} resolve to the same canonical boundary",
+                        proof.proof.id, other.id
+                    ),
+                    &path,
+                    obligation.criterion.clone(),
+                );
+            }
             if !proof.unknown_claims.is_empty() {
                 push_proof_diagnostic(
                     ctx,
@@ -3618,6 +3779,56 @@ edition = "2021"
         (tempdir, workspace, index, result)
     }
 
+    fn split_verification_fixture_with_second_target(
+        proof_entries: &str,
+        proof_source: &str,
+        second_target: &str,
+        second_path: &str,
+        second_symbol: &str,
+    ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
+        let (tempdir, _, _, _) = verification_fixture("current", &[], &[], proof_source);
+        if second_path != "src/lib.rs" {
+            fs::create_dir_all(
+                tempdir
+                    .path()
+                    .join(second_path)
+                    .parent()
+                    .expect("second target parent"),
+            )
+            .expect("create second target parent");
+            fs::write(
+                tempdir.path().join(second_path),
+                format!("pub fn {second_symbol}() {{}}\n"),
+            )
+            .expect("second implementation source");
+        } else if second_symbol != "implementation" {
+            let source_path = tempdir.path().join("src/lib.rs");
+            let mut source = fs::read_to_string(&source_path).expect("read implementation source");
+            source.push_str(&format!("pub fn {second_symbol}() {{}}\n"));
+            fs::write(source_path, source).expect("append second implementation");
+        }
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).expect("read sparse specification");
+        let source = source.replacen(
+            "        implements: spec:FEAT-TEST-001#target.implementation\n",
+            &format!(
+                "        implements:\n          - spec:FEAT-TEST-001#target.implementation\n          - spec:FEAT-TEST-001#target.{second_target}\n        proofs:\n{proof_entries}"
+            ),
+            1,
+        );
+        let source = source.replace(
+            "      implementation: src/lib.rs#symbol=implementation\n",
+            &format!(
+                "      implementation: src/lib.rs#symbol=implementation\n      {second_target}: {second_path}#symbol={second_symbol}\n"
+            ),
+        );
+        fs::write(&path, source).expect("write split target proofs");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        (tempdir, workspace, index, result)
+    }
+
     fn verification_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
         result
             .diagnostics
@@ -3742,28 +3953,191 @@ fn proof() { assert!(true); }
     }
 
     #[test]
-    fn explicit_proofs_are_independent_and_one_test_can_own_both() {
-        let (_tempdir, _workspace, index, result) = split_verification_fixture(
-            "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released:\n            observation: The shipped command reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n",
+    fn distinct_exact_boundaries_can_share_one_test_owner() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture_with_second_target(
+            "          local:\n            scope: spec:FEAT-TEST-001#target.implementation\n            verifies: tests/proof.rs#test=proof\n          remote:\n            scope: spec:FEAT-TEST-001#target.remote\n            verifies: tests/proof.rs#test=proof\n",
             "#[test]\nfn proof() { assert!(true); }\n",
+            "remote",
+            "src/lib.rs",
+            "remote_implementation",
         );
         let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
         let assessment = ProofAssessment::evaluate(&index);
         let obligation = assessment.obligation(&criterion).unwrap();
         assert_eq!(obligation.proofs.len(), 2);
-        assert!(obligation.has_one_owner());
+        assert!(obligation.has_one_owner(), "{obligation:#?}");
+        assert_ne!(obligation.proofs[0].boundary, obligation.proofs[1].boundary);
         assert_eq!(
             obligation.proofs[0].owners[0].identity,
             obligation.proofs[1].owners[0].identity
         );
-        assert!(verification_diagnostics(&result).is_empty());
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-004"
+                && diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == criterion.to_string())
+        }));
+    }
+
+    #[test]
+    fn different_observation_text_cannot_create_independent_boundaries() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture(
+            "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released:\n            observation: The shipped command reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let obligation = ProofAssessment::evaluate(&index)
+            .obligation(&criterion)
+            .unwrap()
+            .clone();
+        assert_eq!(obligation.proofs.len(), 2);
+        assert!(!obligation.has_one_owner());
+        assert_eq!(
+            obligation.proofs[0].duplicate_with,
+            [obligation.proofs[1].proof.clone()]
+        );
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic.rule_id == "MITASE-PROOF-004"
+                        && diagnostic
+                            .subject
+                            .as_ref()
+                            .is_some_and(|subject| subject.value == criterion.to_string())
+                })
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn artifact_aliases_resolve_to_one_proof_boundary() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture_with_second_target(
+            "          first:\n            scope: spec:FEAT-TEST-001#target.implementation\n            verifies: tests/proof.rs#test=proof\n          alias:\n            scope: spec:FEAT-TEST-001#target.alias\n            verifies: tests/proof.rs#test=proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
+            "alias",
+            "src/lib.rs",
+            "implementation",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let obligation = ProofAssessment::evaluate(&index)
+            .obligation(&criterion)
+            .unwrap()
+            .clone();
+        assert_eq!(obligation.proofs.len(), 2);
+        assert_eq!(
+            obligation.proofs[0].boundary, obligation.proofs[1].boundary,
+            "two target aliases of one artifact share a boundary"
+        );
+        assert!(!obligation.has_one_owner());
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-004"
+                && diagnostic.message.contains("same canonical boundary")
+        }));
+    }
+
+    #[test]
+    fn scopes_into_one_guaranteed_contract_share_one_boundary() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/acceptance/facet-oriented-v3");
+        let tempdir = tempdir().expect("tempdir");
+        copy_dir(&fixture, tempdir.path());
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).expect("read facet fixture");
+        let source = source.replace(
+            "          - spec:FEAT-FACET-001#target.batch-tool\n",
+            "          - spec:FEAT-FACET-001#target.batch-tool\n          - spec:FEAT-FACET-001#target.create-entry-alias\n",
+        );
+        let source = source.replace(
+            "    core: [create-entry, delete-entry]\n",
+            "    core: [create-entry, delete-entry, create-entry-alias]\n",
+        );
+        let source = source.replace(
+            "      batch-tool: crates/facet-batch/src/lib.rs#symbol=batch_tool\n",
+            "      batch-tool: crates/facet-batch/src/lib.rs#symbol=batch_tool\n      create-entry-alias: crates/facet-core/src/lib.rs#symbol=create_entry_core\n",
+        );
+        let source = source.replace(
+            "        verifies: crates/facet-tests/tests/test_facet.rs#test=test_all_facets_creation\n        contract: spec:FEAT-FACET-001#contract.facet-coherence\n",
+            concat!(
+                "        proofs:\n",
+                "          core-boundary:\n",
+                "            scope: spec:FEAT-FACET-001#target.create-entry\n",
+                "            verifies: crates/facet-tests/tests/test_facet.rs#test=test_all_facets_creation\n",
+                "          frontend-boundary:\n",
+                "            scope: spec:FEAT-FACET-001#target.create-entry-alias\n",
+                "            verifies: crates/facet-tests/tests/test_facet.rs#test=test_all_facets_creation\n",
+                "        contract: spec:FEAT-FACET-001#contract.facet-coherence\n",
+            ),
+        );
+        fs::write(path, source).expect("write split contract proofs");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        let criterion: SpecAnchor = "REQ-FACET-001#criterion.creation".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("current proof obligation");
+        assert_eq!(obligation.proofs.len(), 2);
+        assert!(
+            obligation
+                .proofs
+                .iter()
+                .all(|proof| matches!(proof.boundary, Some(ProofBoundary::Contract { .. })))
+        );
+        assert_eq!(
+            obligation.proofs[0].boundary, obligation.proofs[1].boundary,
+            "different Contract participant refs remain one Contract boundary"
+        );
+        assert!(!obligation.has_one_owner());
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-004"
+                && diagnostic.message.contains("same canonical boundary")
+        }));
+    }
+
+    #[test]
+    fn planned_contract_does_not_define_a_current_proof_boundary() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/acceptance/facet-oriented-v3");
+        let tempdir = tempdir().expect("tempdir");
+        copy_dir(&fixture, tempdir.path());
+        let path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&path).expect("read facet fixture");
+        let source = source.replace(
+            "  FEAT-FACET-001:\n    description:",
+            "  FEAT-FACET-001:\n    status: planned\n    description:",
+        );
+        assert_ne!(
+            source,
+            fs::read_to_string(&path).expect("read original facet fixture")
+        );
+        fs::write(path, source).expect("write planned feature fixture");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let criterion: SpecAnchor = "REQ-FACET-001#criterion.creation".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("current criterion obligation");
+        assert_eq!(obligation.proofs.len(), 1);
+        assert!(matches!(
+            obligation.proofs[0].boundary,
+            Some(ProofBoundary::Criterion { .. })
+        ));
     }
 
     #[test]
     fn explicit_proof_without_owner_is_not_hidden_by_another_proof_owner() {
-        let (_tempdir, _workspace, index, result) = split_verification_fixture(
-            "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released-cli:\n            observation: The shipped command reopens the stored value.\n",
+        let (_tempdir, _workspace, index, result) = split_verification_fixture_with_second_target(
+            "          local:\n            scope: spec:FEAT-TEST-001#target.implementation\n            verifies: tests/proof.rs#test=proof\n          released-cli:\n            scope: spec:FEAT-TEST-001#target.remote\n",
             "#[test]\nfn proof() { assert!(true); }\n",
+            "remote",
+            "src/remote.rs",
+            "remote_implementation",
         );
         let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
         let obligation = ProofAssessment::evaluate(&index)
@@ -3773,6 +4147,8 @@ fn proof() { assert!(true); }
         assert!(!obligation.has_one_owner());
         assert!(obligation.proofs[0].owners.len() == 1);
         assert!(obligation.proofs[1].owners.is_empty());
+        assert!(obligation.proofs[0].duplicate_with.is_empty());
+        assert!(obligation.proofs[1].duplicate_with.is_empty());
         let missing_released = result
             .diagnostics
             .iter()
@@ -4830,6 +5206,7 @@ fn proof() { assert!(true); }
                 "pub fn frag_f() {}\n",
                 "pub fn cohesive() {}\n",
                 "pub fn duplicate() {}\n",
+                "pub fn duplicate_other() {}\n",
                 "pub fn twin_a() {}\n",
                 "pub fn twin_b() {}\n",
                 "pub fn q2_solo() {}\n",
@@ -5000,6 +5377,20 @@ fn proof() { assert!(true); }
                 "    statement: Widget exports must include a distinct color for every retained entry.\n",
                 "    governed_by: [POL-Q-001#rule.common]\n",
                 "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-015:\n",
+                "    statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-018:\n",
+                "    statement: Widget archives must retain every entry exactly as submitted with no silent mutation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.other-archive\n",
+                "  REQ-Q-019:\n",
+                "    criteria:\n",
+                "      first:\n",
+                "        statement: One current implementation preserves this duplicated criterion exactly.\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "      second:\n",
+                "        statement: One current implementation preserves this duplicated criterion exactly.\n",
+                "        implements: spec:FEAT-Q-DUP#target.archive\n",
                 "  REQ-Q2-001:\n",
                 "    statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
                 "    governed_by: [POL-Q2-001#rule.solo]\n",
@@ -5031,7 +5422,7 @@ fn proof() { assert!(true); }
             "  FEAT-Q-C:\n    targets: { c1: src/lib.rs#symbol=frag_e, c2: src/lib.rs#symbol=frag_f }\n",
             "  FEAT-Q-COH:\n    targets: { search: src/lib.rs#symbol=cohesive }\n",
             "  FEAT-Q-SPARSE:\n    targets: { filters: src/lib.rs#symbol=cohesive }\n",
-            "  FEAT-Q-DUP:\n    targets: { archive: src/lib.rs#symbol=duplicate }\n",
+            "  FEAT-Q-DUP:\n    targets: { archive: src/lib.rs#symbol=duplicate, other-archive: src/lib.rs#symbol=duplicate_other }\n",
             "  FEAT-Q2:\n    targets:\n      solo: src/lib.rs#symbol=q2_solo\n      guarded: src/lib.rs#symbol=q2_guarded\n      coin: src/lib.rs#symbol=q2_coin\n      multi: src/lib.rs#symbol=q2_multi\n",
         );
         fs::write(tempdir.path().join("spec/features.yaml"), features).expect("feature fixture");
@@ -5116,7 +5507,7 @@ fn proof() { assert!(true); }
     }
 
     #[test]
-    fn quality_duplicate_obligation_requires_text_rule_and_target() {
+    fn quality_duplicate_obligation_uses_exact_text_and_current_target_without_policy() {
         let (_tempdir, workspace, index) = quality_graph_fixture();
         let result = validate_loaded_workspace(&workspace, &index);
         let duplicates: Vec<&Diagnostic> = quality_diagnostics(&result)
@@ -5125,8 +5516,8 @@ fn proof() { assert!(true); }
             .collect();
         assert_eq!(
             duplicates.len(),
-            1,
-            "only the full-conjunction pair fires: {:?}",
+            7,
+            "all pairs with exact text and the same current implementation fire: {:?}",
             duplicates
                 .iter()
                 .map(|diagnostic| (
@@ -5141,7 +5532,20 @@ fn proof() { assert!(true); }
                 ))
                 .collect::<Vec<_>>()
         );
-        let finding = duplicates[0];
+        let finding = duplicates
+            .iter()
+            .copied()
+            .find(|diagnostic| {
+                diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-010#criterion.default")
+                    && diagnostic
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| reference.value == "REQ-Q-011#criterion.default")
+            })
+            .expect("shared-policy pair remains visible");
         assert_eq!(
             finding
                 .subject
@@ -5177,15 +5581,62 @@ fn proof() { assert!(true); }
             .map(|evidence| (evidence.kind.as_str(), evidence.value.as_str()))
             .collect::<Vec<_>>();
         assert_eq!(evidence[0], ("normalized_statement_equal", "true"));
-        assert_eq!(evidence[1].0, "common_policy_rule");
-        assert!(evidence[1].1.contains("POL-Q-001#rule.common"));
-        assert_eq!(evidence[2].0, "common_implementation_target");
+        assert_eq!(evidence[1].0, "common_implementation_target");
+        assert_eq!(evidence[2].0, "common_policy_rule");
+        assert!(evidence[2].1.contains("POL-Q-001#rule.common"));
         assert!(
             finding
                 .help
                 .as_deref()
                 .unwrap_or("")
-                .contains("genuinely need parallel acceptance")
+                .contains("independently needed obligations")
+        );
+        assert!(duplicates.iter().any(|diagnostic| {
+            diagnostic
+                .subject
+                .as_ref()
+                .is_some_and(|subject| subject.value == "REQ-Q-019#criterion.first")
+                && diagnostic
+                    .reference
+                    .as_ref()
+                    .is_some_and(|reference| reference.value == "REQ-Q-019#criterion.second")
+        }));
+
+        let no_policy = duplicates
+            .iter()
+            .copied()
+            .find(|diagnostic| {
+                diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-010#criterion.default")
+                    && diagnostic
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| reference.value == "REQ-Q-015#criterion.default")
+            })
+            .expect("Policy-free duplicate is detected");
+        assert!(no_policy.related.is_empty());
+        assert!(
+            no_policy
+                .evidence
+                .iter()
+                .any(|evidence| { evidence.kind == "common_implementation_target" })
+        );
+        assert!(
+            no_policy
+                .evidence
+                .iter()
+                .all(|evidence| evidence.kind != "common_policy_rule")
+        );
+        assert!(
+            !duplicates.iter().any(|diagnostic| {
+                diagnostic
+                    .reference
+                    .as_ref()
+                    .is_some_and(|reference| reference.value == "REQ-Q-018#criterion.default")
+            }),
+            "same text with a different current implementation stays silent"
         );
     }
 

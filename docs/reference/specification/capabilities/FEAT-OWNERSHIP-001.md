@@ -36,6 +36,18 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
   - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof
 - **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+- **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.proof-boundary-aliases
+- **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.scope-completeness
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-scope-limit
@@ -95,6 +107,12 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
         - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
           - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+          - **kind**: satisfies
+        - **criterion**: REQ-RESOLUTION-001#criterion.proof-boundary-aliases
           - **kind**: satisfies
       - **current**: True
       - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment

@@ -27,4 +27,10 @@ requirements:
 
 Mitase treats facet names as opaque strings. Missing facets are not validation failures, and a facet label alone never creates an authored Contract. Declare a contract only when the boundary has independent participants or guarantees. Declare exact ownership scope only when repository inventory cannot derive the real boundary safely.
 
-One exact artifact should have one canonical Feature owner. A single Proof owner can support the Criterion implemented across several targets; this declares a relationship and does not claim that a test ran or passed. The projection is read-only and does not decide which surfaces a product requires.
+One exact artifact should have one canonical Feature owner. The facet report
+keeps implementation rows separate from Proof evidence: shared Criterion and
+Contract evidence appears once at its canonical boundary, while exact
+Artifact-scoped evidence is associated only with matching facets. A shared
+Proof owner does not imply separate evidence for every surface. The report
+declares relationships and does not claim that a test ran or passed. It is
+read-only and does not decide which surfaces a product requires.
