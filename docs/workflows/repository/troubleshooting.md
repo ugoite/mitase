@@ -14,7 +14,7 @@ A current Criterion is an obligation even when no test is declared. Link an exac
 
 ## Current Criterion has no Proof owner
 
-Every current Criterion derives one implicit proof obligation. Link one exact native test with `verifies`, or a trusted checker when it independently checks the obligation. Runner commands and test execution results belong to external repository tooling.
+Every current Criterion derives one implicit proof obligation. Link one exact native test with `verifies`, or an exact registered checker such as `mise.toml#check=check:wasm:parity` when it independently checks the obligation. If an existing dynamic runner configuration prevents static test discovery, supply a current [external test inventory](../../project/external-test-inventory.md) through `MITASE_TEST_INVENTORY`. Runner commands and test execution results belong to external repository tooling.
 
 ## Generated target is rejected
 

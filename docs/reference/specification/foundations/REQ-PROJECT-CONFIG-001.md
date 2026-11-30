@@ -33,7 +33,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::test::tests::project_config_preserves_scope_limits_and_rejects_retired_readiness@0::harness::crates/mitase-project-model/Cargo.toml::mitase_project_model
+      - **artifact**: rust:crates/mitase-project-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::project_config_preserves_scope_limits_and_rejects_retired_readiness","harness":"crates/mitase-project-model/Cargo.toml::mitase_project_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

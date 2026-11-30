@@ -43,7 +43,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/lsp/handlers.rs::test::&#123;"provider":"rust","name":"tests::handle_initialized_publishes_deterministic_notifications_for_known_documents","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -64,7 +64,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/lsp/handlers.rs::test::tests::handle_hover_renders_each_spec_layer@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/lsp/handlers.rs::test::&#123;"provider":"rust","name":"tests::handle_hover_renders_each_spec_layer","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

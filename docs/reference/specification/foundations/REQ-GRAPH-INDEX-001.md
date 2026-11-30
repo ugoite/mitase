@@ -33,7 +33,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::nested_spec_directories_load_from_noncanonical_workspace_roots@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::&#123;"provider":"rust","name":"tests::nested_spec_directories_load_from_noncanonical_workspace_roots","harness":"crates/mitase-workspace/Cargo.toml::mitase_workspace"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

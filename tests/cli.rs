@@ -1,6 +1,11 @@
 use assert_cmd::Command;
 use mitase_authoring::AuthoringDocument;
-use mitase_spec_model::BoundTargetRef;
+use mitase_inventory::{
+    ExternalTestCollection, ExternalTestInventory, ExternalTestRecord, InventoryCompleteness,
+    InventorySnapshot, InventoryTestApplicability, InventoryTestLocation, inventory_file_digest,
+    inventory_snapshot_fingerprint,
+};
+use mitase_spec_model::{BoundTargetRef, RepoPath};
 use mitase_workspace::SpecWorkspace;
 use serde::Deserialize;
 use std::{
@@ -72,6 +77,150 @@ fn graph_report_contains_the_canonical_proof_assessment() {
         obligations
             .iter()
             .all(|entry| entry["assessment"]["proofs"].is_array())
+    );
+}
+
+#[test]
+fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
+    let repository = tempdir().unwrap();
+    let evidence = tempdir().unwrap();
+    fs::create_dir_all(repository.path().join("spec")).unwrap();
+    fs::create_dir_all(repository.path().join("src")).unwrap();
+    fs::write(
+        repository.path().join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\n",
+            "workspace: { spec_roots: [spec], excludes: [] }\n",
+            "inventory:\n  active_profile: default\n  profiles:\n",
+            "    - id: default\n      providers:\n",
+            "        typescript: { roots: [src] }\n",
+            "validation: { preset: strict }\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        repository.path().join("spec/requirements.yaml"),
+        concat!(
+            "requirements:\n",
+            "  REQ-EXTERNAL-001:\n",
+            "    statement: A Vitest owner is resolved from exact collected identity.\n",
+            "    implements: src/save.ts#symbol=saveOnce\n",
+            "    verifies: src/save.test.ts#test=returns once\n",
+        ),
+    )
+    .unwrap();
+    let implementation = "export function saveOnce() { return true; }\n";
+    let test_source = "import { it } from 'vitest';\nit('returns once', () => {});\n";
+    let vitest_config = "export default { test: { globals: true } };\n";
+    fs::write(repository.path().join("src/save.ts"), implementation).unwrap();
+    fs::write(repository.path().join("src/save.test.ts"), test_source).unwrap();
+    fs::write(
+        repository.path().join("src/vitest.config.ts"),
+        vitest_config,
+    )
+    .unwrap();
+    initialize_fixture_git(repository.path());
+    let revision = String::from_utf8(
+        ProcessCommand::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(repository.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    let source_file = inventory_file_digest(
+        RepoPath::new("src/save.test.ts").unwrap(),
+        test_source.as_bytes(),
+    );
+    let config_file = inventory_file_digest(
+        RepoPath::new("src/vitest.config.ts").unwrap(),
+        vitest_config.as_bytes(),
+    );
+    let fingerprint =
+        inventory_snapshot_fingerprint(&[source_file.clone(), config_file.clone()]).unwrap();
+    let external = ExternalTestInventory {
+        schema: mitase_inventory::INVENTORY_SNAPSHOT_SCHEMA.into(),
+        snapshots: vec![InventorySnapshot {
+            revision,
+            profile: "default".into(),
+            fingerprint,
+            collections: vec![ExternalTestCollection {
+                provider: "vitest".into(),
+                provider_version: "5.1.1".into(),
+                root: RepoPath::new("src").unwrap(),
+                completeness: InventoryCompleteness::Complete,
+                source_files: vec![source_file],
+                inputs: vec![config_file],
+                tests: vec![ExternalTestRecord {
+                    path: RepoPath::new("src/save.test.ts").unwrap(),
+                    name: "returns once".into(),
+                    suite: Vec::new(),
+                    project: None,
+                    harness: None,
+                    location: InventoryTestLocation {
+                        start_line: 2,
+                        end_line: 2,
+                    },
+                    applicability: InventoryTestApplicability::Active,
+                }],
+            }],
+            checkers: Vec::new(),
+        }],
+    };
+    let evidence_path = evidence.path().join("test-inventory.json");
+    fs::write(&evidence_path, serde_json::to_vec(&external).unwrap()).unwrap();
+
+    let output = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .arg("--format")
+        .arg("json")
+        .env("MITASE_TEST_INVENTORY", &evidence_path)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] != "error")
+    );
+
+    let graph = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph"])
+        .arg(repository.path())
+        .env("MITASE_TEST_INVENTORY", &evidence_path)
+        .output()
+        .unwrap();
+    assert!(
+        graph.status.success(),
+        "{}",
+        String::from_utf8_lossy(&graph.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+    assert_eq!(graph["data"]["inventory_completeness"], "complete");
+    assert!(
+        graph["data"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|artifact| {
+                artifact["native_test"]["provider"] == "vitest"
+                    && artifact["native_test"]["name"] == "returns once"
+            })
     );
 }
 

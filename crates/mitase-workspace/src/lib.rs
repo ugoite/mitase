@@ -4,9 +4,8 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
-    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, InventoryContext, InventoryRegistry,
-    TestResolution, discover_tests_in_path, explicit_marker_units, literal_marker_spans,
-    resolve_test_from_tests_with_qualifiers,
+    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, ExternalTestInventory, InventoryContext,
+    InventoryRegistry, explicit_marker_units, literal_marker_spans,
 };
 use mitase_project_model::{
     CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig, is_legacy_config_source,
@@ -152,6 +151,8 @@ pub struct SpecWorkspace {
     /// These diagnostics are informational and are rendered alongside
     /// validation diagnostics by CLI and LSP consumers.
     pub frontend_diagnostics: Vec<FrontendDiagnostic>,
+    external_test_inventory: Option<ExternalTestInventory>,
+    external_test_inventory_revision: Option<String>,
     matcher: WorkspaceMatcher,
 }
 #[derive(Debug, Clone)]
@@ -190,6 +191,9 @@ pub struct SpecIndex {
     pub artifact_owners: BTreeMap<String, Vec<OwnershipRef>>,
     /// Scope expansion is atomic: an over-limit scope contributes no owners.
     pub ownership_scope_limits: Vec<OwnershipScopeLimit>,
+    /// External runner collections that are inspectable but do not provide
+    /// complete test ownership for their declared roots.
+    pub external_inventory_partial_scopes: Vec<String>,
     /// Distinct Features that claim canonical ownership of one exact artifact.
     pub ownership_conflicts: Vec<OwnershipConflict>,
     /// Authored exact target identities, including planned items and targets
@@ -228,7 +232,9 @@ pub struct SpecIndex {
 impl SpecIndex {
     /// Whether a machine projection is incomplete for this snapshot.
     pub fn assessment_is_partial(&self) -> bool {
-        self.inventory_error.is_some() || !self.ownership_scope_limits.is_empty()
+        self.inventory_error.is_some()
+            || !self.external_inventory_partial_scopes.is_empty()
+            || !self.ownership_scope_limits.is_empty()
     }
 }
 
@@ -264,6 +270,17 @@ pub enum AnchorValue {
 
 impl SpecWorkspace {
     pub fn load(start: impl AsRef<Path>) -> Result<Self> {
+        Self::load_with_test_inventory(start, None, None)
+    }
+
+    /// Load one repository snapshot with an externally collected test
+    /// inventory. The inventory contains runner observations only; it cannot
+    /// add specification relations or test outcomes.
+    pub fn load_with_test_inventory(
+        start: impl AsRef<Path>,
+        inventory: Option<ExternalTestInventory>,
+        revision: Option<String>,
+    ) -> Result<Self> {
         let root = find_root(start.as_ref())?;
         let config_path = root.join("mitase.yaml");
         let config_source = fs::read_to_string(&config_path)
@@ -338,6 +355,8 @@ impl SpecWorkspace {
             config: effective_config,
             documents,
             frontend_diagnostics,
+            external_test_inventory: inventory,
+            external_test_inventory_revision: revision,
             matcher,
         })
     }
@@ -433,7 +452,12 @@ fn semantic_targets(document: &SemanticDocument) -> Vec<&ArtifactTarget> {
         .collect()
 }
 
-fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<Vec<ArtifactUnit>> {
+struct WorkspaceInventory {
+    units: Vec<ArtifactUnit>,
+    partial_scopes: Vec<String>,
+}
+
+fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceInventory> {
     let profile = workspace
         .config
         .inventory
@@ -455,6 +479,50 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<Vec<Artifac
         overlays: BTreeMap::new(),
     };
     let mut units = InventoryRegistry::discover(&context, profile)?;
+    let mut partial_scopes = Vec::new();
+    if let Some(external) = &workspace.external_test_inventory {
+        let source_files = units
+            .iter()
+            .filter(|unit| {
+                unit.kind == ArtifactUnitKind::File
+                    && matches!(unit.adapter.as_str(), "javascript" | "typescript")
+            })
+            .map(|unit| unit.path.clone())
+            .collect::<BTreeSet<_>>();
+        let resolved = external.resolve(
+            &workspace.root,
+            &workspace.config.inventory.active_profile,
+            workspace.external_test_inventory_revision.as_deref(),
+            &source_files,
+            |path| workspace.path_is_excluded(path.as_path()),
+        )?;
+        partial_scopes = resolved.partial_scopes;
+        for entrypoint in &resolved.checker_entrypoints {
+            let target_exists = units.iter().any(|unit| {
+                unit.adapter == entrypoint.adapter
+                    && unit.path == entrypoint.path
+                    && unit.reachability == ArtifactReachability::Active
+                    && artifact_unit_matches_selector(unit, &entrypoint.selector)
+            });
+            if !target_exists {
+                bail!(
+                    "external checker {}#{} has no active exact source entrypoint in {}",
+                    entrypoint.path.to_string_lossy(),
+                    selector_kind(&entrypoint.selector).as_str(),
+                    entrypoint.path.to_string_lossy()
+                );
+            }
+        }
+        for external_unit in resolved.units {
+            if let Some(existing) = units.iter_mut().find(|unit| {
+                unit.path == external_unit.path && unit.native_test == external_unit.native_test
+            }) {
+                *existing = external_unit;
+            } else {
+                units.push(external_unit);
+            }
+        }
+    }
     let active_files = units
         .iter()
         .filter(|unit| unit.kind == ArtifactUnitKind::File)
@@ -481,7 +549,12 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<Vec<Artifac
         }
         units.extend(explicit_marker_units(&context, &adapter, &path, &markers)?);
     }
-    Ok(units)
+    partial_scopes.sort();
+    partial_scopes.dedup();
+    Ok(WorkspaceInventory {
+        units,
+        partial_scopes,
+    })
 }
 
 fn parse_spec_document(source: &str, path: &Path) -> Result<AuthoringDocument> {
@@ -966,8 +1039,18 @@ impl SpecIndex {
             values.sort();
             values.dedup();
         }
-        match inventory.unwrap_or_else(|| discover_workspace_inventory(workspace)) {
-            Ok(units) => out.artifact_units = units,
+        let inventory = match inventory {
+            Some(inventory) => inventory.map(|units| WorkspaceInventory {
+                units,
+                partial_scopes: Vec::new(),
+            }),
+            None => discover_workspace_inventory(workspace),
+        };
+        match inventory {
+            Ok(inventory) => {
+                out.artifact_units = inventory.units;
+                out.external_inventory_partial_scopes = inventory.partial_scopes;
+            }
             Err(error) => out.inventory_error = Some(error.to_string()),
         }
         // A current relation is evidence only when both its owner and its
@@ -1354,7 +1437,15 @@ fn artifact_unit_matches_selector(unit: &ArtifactUnit, selector: &Selector) -> b
                         && (qualifiers.project.is_none() || native.project == qualifiers.project)
                         && (qualifiers.harness.is_none()
                             || native.harness.as_deref() == qualifiers.harness.as_deref())
+                        && (qualifiers.runner.is_none()
+                            || native.provider == qualifiers.runner.as_deref().unwrap_or_default())
                 })
+        }
+        Selector::Check { name } => {
+            unit.kind == ArtifactUnitKind::Checker
+                && identity
+                    .strip_prefix("check::")
+                    .is_some_and(|identity| identity == name)
         }
         Selector::Operation { method, path } => {
             unit.kind == ArtifactUnitKind::Operation
@@ -1554,6 +1645,7 @@ pub enum SelectorKind {
     File,
     Symbol,
     Test,
+    Check,
     Operation,
     Heading,
     JsonPointer,
@@ -1566,6 +1658,7 @@ impl SelectorKind {
             Self::File => "file",
             Self::Symbol => "symbol",
             Self::Test => "test",
+            Self::Check => "check",
             Self::Operation => "operation",
             Self::Heading => "heading",
             Self::JsonPointer => "json-pointer",
@@ -1579,6 +1672,7 @@ pub fn selector_kind(selector: &Selector) -> SelectorKind {
         Selector::File => SelectorKind::File,
         Selector::Symbol { .. } => SelectorKind::Symbol,
         Selector::Test { .. } => SelectorKind::Test,
+        Selector::Check { .. } => SelectorKind::Check,
         Selector::Operation { .. } => SelectorKind::Operation,
         Selector::Heading { .. } => SelectorKind::Heading,
         Selector::JsonPointer { .. } => SelectorKind::JsonPointer,
@@ -1587,6 +1681,11 @@ pub fn selector_kind(selector: &Selector) -> SelectorKind {
 }
 
 const FILE_SELECTORS: &[SelectorKind] = &[SelectorKind::File, SelectorKind::Marker];
+const DECLARED_SELECTORS: &[SelectorKind] = &[
+    SelectorKind::File,
+    SelectorKind::Marker,
+    SelectorKind::Check,
+];
 const SYMBOL_SELECTORS: &[SelectorKind] = &[
     SelectorKind::File,
     SelectorKind::Symbol,
@@ -1625,7 +1724,7 @@ pub fn supported_selector_kinds(adapter: &str) -> &'static [SelectorKind] {
         "json" | "json-schema" => STRUCTURED_SELECTORS,
         "yaml" => FILE_SELECTORS,
         "html" => HTML_SELECTORS,
-        "declared" => FILE_SELECTORS,
+        "declared" => DECLARED_SELECTORS,
         _ => &[],
     }
 }
@@ -1723,8 +1822,18 @@ pub fn resolve_artifact_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> 
             candidates: vec![],
         });
     }
-    if unit.identity.contains("::test::") {
-        return resolve_test_unit(workspace, unit);
+    if unit.native_test.is_some() || unit.kind == ArtifactUnitKind::Checker {
+        let bytes = match workspace.read_bytes(&workspace.root.join(unit.path.as_path())) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return ArtifactResolution::Unresolved(failure_for_unit(
+                    unit,
+                    format!("read inventory target source: {error}"),
+                    vec![],
+                ));
+            }
+        };
+        return resolve_inventory_span(unit, &bytes);
     }
     if unit.kind == ArtifactUnitKind::Symbol
         && matches!(unit.adapter.as_str(), "python" | "go" | "shell")
@@ -1829,6 +1938,8 @@ pub fn resolve_artifact_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> 
                 description: format!("semantic artifact {}", unit.identity),
                 symbols: if matches!(unit.kind, ArtifactUnitKind::File) {
                     vec![]
+                } else if let Some(test) = &unit.native_test {
+                    vec![test.name.clone()]
                 } else {
                     vec![
                         unit.identity
@@ -1879,89 +1990,70 @@ pub fn resolve_artifact_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> 
     }
 }
 
-fn resolve_test_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> ArtifactResolution {
-    resolve_test_unit_with(workspace, unit, None)
-}
-
-fn resolve_test_unit_with(
-    workspace: &SpecWorkspace,
-    unit: &ArtifactUnit,
-    parsed: Option<(&[u8], &[TestResolution])>,
-) -> ArtifactResolution {
-    let Some(native) = unit.native_test.as_ref() else {
+fn resolve_inventory_span(unit: &ArtifactUnit, bytes: &[u8]) -> ArtifactResolution {
+    if unit.span.byte_start > bytes.len() || unit.span.byte_end > bytes.len() {
         return ArtifactResolution::Unresolved(failure_for_unit(
             unit,
-            format!("test identity is malformed: {}", unit.identity),
+            "inventory span no longer matches the current source; reload the workspace".into(),
             vec![],
         ));
-    };
-    let name = native.name.as_str();
-    let content = match parsed
-        .map(|(content, _)| Ok(content.to_vec()))
-        .unwrap_or_else(|| workspace.read_bytes(&workspace.root.join(unit.path.as_path())))
-    {
-        Ok(content) => content,
+    }
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
         Err(error) => {
             return ArtifactResolution::Unresolved(failure_for_unit(
                 unit,
-                format!("read inventory target source: {error}"),
+                format!("inventory target source is not UTF-8: {error}"),
                 vec![],
             ));
         }
     };
-    let target = ArtifactTarget {
-        id: LocalId::from("semantic-test"),
-        adapter: unit.adapter.clone(),
-        path: unit.path.clone(),
-        selector: Selector::Test {
-            name: name.to_owned(),
-            // The inventory unit already contains the exact native owner
-            // identity. These qualifiers select that unit in the workspace
-            // index; replaying them against a source-only parser would lose
-            // metadata that is intentionally external to the file.
-            qualifiers: Default::default(),
-        },
-        provider: None,
-        lifecycle: mitase_spec_model::ArtifactTargetLifecycle::Present,
-        claims: vec![],
-    };
-    let mut tests = if let Some((_, tests)) = parsed {
-        tests.to_vec()
-    } else {
-        match discover_tests_in_path(
-            &target.adapter,
-            &target.path,
-            &String::from_utf8_lossy(&content),
-        ) {
-            Ok(tests) => tests,
-            Err(error) => {
-                return ArtifactResolution::Unresolved(failure_for_unit(
-                    unit,
-                    format!("discover native test identity: {error}"),
-                    vec![],
-                ));
-            }
+    let start = unit.span.byte_start;
+    let end = unit.span.byte_end.max(start);
+    let excerpt = match text.get(start..end) {
+        Some(excerpt) => excerpt,
+        None => {
+            return ArtifactResolution::Unresolved(failure_for_unit(
+                unit,
+                format!(
+                    "inventory span is not on UTF-8 boundaries: {}",
+                    unit.identity
+                ),
+                vec![],
+            ));
         }
     };
-    let Some(test) = tests.iter_mut().find(|test| test.identity == name) else {
+    if hash_bytes(excerpt.as_bytes()) != unit.digest {
         return ArtifactResolution::Unresolved(failure_for_unit(
             unit,
-            format!("native test identity {name} disappeared from source"),
+            "inventory span no longer matches the current source; reload the workspace".into(),
             vec![],
         ));
-    };
-    {
-        test.harness = native.harness.clone();
-        test.suite = native.suite.clone();
-        test.project = native.project.clone();
     }
-    match resolve_target_from_content_with_tests(&target, content, Some(&tests)) {
-        Ok(mut resolved) => {
-            resolved.identity = unit.identity.clone();
-            ArtifactResolution::Resolved(resolved)
-        }
-        Err(error) => classify_content_error(&target, error),
-    }
+    ArtifactResolution::Resolved(ResolvedTarget {
+        identity: unit.identity.clone(),
+        path: unit.path.as_path().to_path_buf(),
+        description: format!("semantic artifact {}", unit.identity),
+        symbols: if let Some(test) = &unit.native_test {
+            vec![test.name.clone()]
+        } else {
+            vec![
+                unit.identity
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(&unit.identity)
+                    .into(),
+            ]
+        },
+        content_hash: hash_bytes(bytes),
+        bytes: bytes.len(),
+        byte_start: start,
+        byte_end: end,
+        line_start: unit.span.line_start,
+        line_end: unit.span.line_end,
+        excerpt: excerpt.into(),
+        excerpt_hash: hash_bytes(excerpt.as_bytes()),
+    })
 }
 
 fn resolve_text_symbol_unit(workspace: &SpecWorkspace, unit: &ArtifactUnit) -> ArtifactResolution {
@@ -2018,9 +2110,8 @@ pub fn resolve_target_against_inventory(
     }
 }
 
-/// Resolve a batch in input order, parsing each valid native test source once.
-/// Parsed sources live only for the duration of their file's group. The mapper
-/// can discard successful payloads immediately when only failures are needed.
+/// Resolve a batch in input order against the identities and source ranges
+/// already established by the canonical inventory.
 pub fn map_target_resolutions<T>(
     workspace: &SpecWorkspace,
     targets: &[&ArtifactTarget],
@@ -2029,7 +2120,7 @@ pub fn map_target_resolutions<T>(
 ) -> Vec<T> {
     let mut results = (0..targets.len()).map(|_| None).collect::<Vec<_>>();
     let units_by_path = inventory_units_by_path(units);
-    let mut test_groups = BTreeMap::<_, Vec<_>>::new();
+    let mut exact_groups = BTreeMap::<RepoPath, Vec<(usize, &ArtifactUnit)>>::new();
     for (position, target) in targets.iter().enumerate() {
         match matching_inventory_unit(
             workspace,
@@ -2040,9 +2131,9 @@ pub fn map_target_resolutions<T>(
                 .flatten()
                 .copied(),
         ) {
-            Ok(unit) if unit.identity.contains("::test::") => {
-                test_groups
-                    .entry((&unit.adapter, &unit.path))
+            Ok(unit) if unit.native_test.is_some() || unit.kind == ArtifactUnitKind::Checker => {
+                exact_groups
+                    .entry(unit.path.clone())
                     .or_default()
                     .push((position, unit));
             }
@@ -2050,25 +2141,18 @@ pub fn map_target_resolutions<T>(
             Err(resolution) => results[position] = Some(map(*resolution)),
         }
     }
-    for ((adapter, path), group) in test_groups {
-        let parsed = workspace
-            .read_bytes(&workspace.root.join(path.as_path()))
-            .and_then(|content| {
-                let tests =
-                    discover_tests_in_path(adapter, path, &String::from_utf8_lossy(&content))?;
-                Ok((content, tests))
-            });
+    for (path, group) in exact_groups {
+        let content = workspace.read_bytes(&workspace.root.join(path.as_path()));
         for (position, unit) in group {
-            // On a read or parse failure, retain the single-target error path
-            // so error classification and messages stay identical.
-            results[position] = Some(map(resolve_test_unit_with(
-                workspace,
-                unit,
-                parsed
-                    .as_ref()
-                    .ok()
-                    .map(|(content, tests)| (content.as_slice(), tests.as_slice())),
-            )));
+            let resolution = match &content {
+                Ok(bytes) => resolve_inventory_span(unit, bytes),
+                Err(error) => ArtifactResolution::Unresolved(failure_for_unit(
+                    unit,
+                    format!("read inventory target source: {error}"),
+                    vec![],
+                )),
+            };
+            results[position] = Some(map(resolution));
         }
     }
     results
@@ -2101,6 +2185,7 @@ fn matching_inventory_unit<'a>(
         .iter()
         .find(|profile| profile.id == workspace.config.inventory.active_profile)
         .is_some_and(|profile| profile.providers.contains_key(&target.adapter))
+        && !matches!(&target.selector, Selector::Check { .. })
     {
         return Err(Box::new(ArtifactResolution::Unsupported(failure(
             target,
@@ -2150,7 +2235,8 @@ fn matching_inventory_unit<'a>(
     if let Selector::Test { name, qualifiers } = &target.selector
         && (!qualifiers.suite.is_empty()
             || qualifiers.project.is_some()
-            || qualifiers.harness.is_some())
+            || qualifiers.harness.is_some()
+            || qualifiers.runner.is_some())
     {
         let unqualified = Selector::Test {
             name: name.clone(),
@@ -2207,14 +2293,6 @@ fn resolve_target_from_content(
     target: &ArtifactTarget,
     content: Vec<u8>,
 ) -> Result<ResolvedTarget> {
-    resolve_target_from_content_with_tests(target, content, None)
-}
-
-fn resolve_target_from_content_with_tests(
-    target: &ArtifactTarget,
-    content: Vec<u8>,
-    tests: Option<&[TestResolution]>,
-) -> Result<ResolvedTarget> {
     let text = String::from_utf8_lossy(&content);
     let (description, symbols, byte_start, byte_end, line_start, line_end, excerpt, excerpt_hash) =
         match &target.selector {
@@ -2250,29 +2328,8 @@ fn resolve_target_from_content_with_tests(
                     hash_bytes(excerpt.as_bytes()),
                 )
             }
-            Selector::Test { name, qualifiers } => {
-                let resolved = match tests {
-                    Some(tests) => {
-                        resolve_test_from_tests_with_qualifiers(tests, name, qualifiers)?
-                    }
-                    None => {
-                        let tests = discover_tests_in_path(&target.adapter, &target.path, &text)?;
-                        resolve_test_from_tests_with_qualifiers(&tests, name, qualifiers)?
-                    }
-                };
-                let start = resolved.byte_start;
-                let end = resolved.byte_end;
-                let excerpt = text[start..end].to_string();
-                (
-                    format!("test {name}"),
-                    vec![name.clone()],
-                    start,
-                    end,
-                    resolved.line_start,
-                    resolved.line_end,
-                    excerpt.clone(),
-                    hash_bytes(excerpt.as_bytes()),
-                )
+            Selector::Test { .. } | Selector::Check { .. } => {
+                bail!("native test and checker selectors must resolve from the canonical inventory")
             }
             Selector::Operation { method, path } => {
                 if method.trim().is_empty() || path.trim().is_empty() {
@@ -2458,6 +2515,7 @@ fn failure_for_unit(
 fn artifact_unit_kind_selector(kind: &ArtifactUnitKind) -> SelectorKind {
     match kind {
         ArtifactUnitKind::File | ArtifactUnitKind::Generated => SelectorKind::File,
+        ArtifactUnitKind::Checker => SelectorKind::Check,
         ArtifactUnitKind::Symbol => SelectorKind::Symbol,
         ArtifactUnitKind::Marker => SelectorKind::Marker,
         ArtifactUnitKind::Operation => SelectorKind::Operation,
@@ -2470,6 +2528,7 @@ fn unresolved_message(target: &ArtifactTarget) -> String {
     match &target.selector {
         Selector::Symbol { name } => format!("symbol {name} not found"),
         Selector::Test { name, .. } => format!("test {name} not found"),
+        Selector::Check { name } => format!("trusted checker {name} not found"),
         Selector::Operation { method, path } => {
             format!("operation {} {path} not found", method.to_ascii_uppercase())
         }
@@ -2484,6 +2543,7 @@ fn ambiguous_message(target: &ArtifactTarget, matches: usize) -> String {
     let subject = match &target.selector {
         Selector::Symbol { name } => format!("symbol {name}"),
         Selector::Test { name, .. } => format!("test {name}"),
+        Selector::Check { name } => format!("trusted checker {name}"),
         Selector::Operation { method, path } => {
             format!("operation {} {path}", method.to_ascii_uppercase())
         }
@@ -2510,6 +2570,7 @@ fn target_identity(target: &ArtifactTarget, text: &str, byte_start: usize) -> St
         Selector::File => format!("{}:{path}", target.adapter),
         Selector::Symbol { name } => format!("{}:{path}::{name}", target.adapter),
         Selector::Test { name, .. } => format!("{}:{path}::test::{name}", target.adapter),
+        Selector::Check { name } => format!("{}:{path}::check::{name}", target.adapter),
         Selector::Operation {
             method,
             path: route,
@@ -3066,7 +3127,12 @@ mod tests {
             "mod suite { #[test] fn first() { assert!(true); } }\n#[test] fn second() {}\n",
         )
         .unwrap();
-        let tsx = "import { it } from 'vitest';\nit('日本語', () => { const view = <main />; });\nit('duplicate', () => {});\nit('duplicate', () => {});\n";
+        let tsx = concat!(
+            "import { describe, it } from 'vitest';\n",
+            "it('日本語', () => { const view = <main />; });\n",
+            "describe('first', () => { it('duplicate', () => {}); });\n",
+            "describe('second', () => { it('duplicate', () => {}); });\n",
+        );
         fs::write(temp.path().join("native.test.tsx"), tsx).unwrap();
         fs::write(temp.path().join("other.txt"), "another file\n").unwrap();
         let workspace = SpecWorkspace::load(temp.path()).unwrap();
@@ -3166,7 +3232,11 @@ mod tests {
             index
                 .artifact_units
                 .iter()
-                .filter(|unit| unit.identity.contains("::test::second@"))
+                .filter(|unit| {
+                    unit.native_test
+                        .as_ref()
+                        .is_some_and(|test| test.name == "second")
+                })
                 .cloned(),
         );
         // Interleaved duplicates retain the same ambiguity candidates and order.
@@ -3287,12 +3357,12 @@ mod tests {
             &index.artifact_units,
         );
         let resolved = resolved.resolved().expect("native test resolves");
-        assert!(resolved.identity.contains("::test::keyword-first@0"));
+        assert_eq!(resolved.symbols, ["keyword-first"]);
         assert!(resolved.excerpt.contains("expect(true).toBe(true)"));
 
         fs::write(
             tempdir.path().join("src/search.test.tsx"),
-            "import { it } from 'vitest';\nit(\"duplicate\", () => {});\nit(\"duplicate\", () => {});\n",
+            "import { describe, it } from 'vitest';\ndescribe('first', () => { it(\"duplicate\", () => {}); });\ndescribe('second', () => { it(\"duplicate\", () => {}); });\n",
         )
         .expect("duplicate test source");
         let workspace = SpecWorkspace::load(tempdir.path()).expect("updated workspace");
@@ -3310,6 +3380,209 @@ mod tests {
             &index.artifact_units,
         );
         assert!(matches!(ambiguous, ArtifactResolution::Ambiguous(_)));
+    }
+
+    #[test]
+    fn external_runner_inventory_resolves_dynamic_frameworks_by_exact_identity() {
+        let tempdir = tempdir().unwrap();
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).unwrap();
+        fs::create_dir_all(tempdir.path().join("frontend")).unwrap();
+        fs::create_dir_all(tempdir.path().join("scripts")).unwrap();
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n  active_profile: default\n  profiles:\n",
+                "    - id: default\n      providers:\n",
+                "        typescript: { roots: [frontend, scripts] }\n",
+            ),
+        )
+        .unwrap();
+        let source = concat!(
+            "describe('save', () => {\n",
+            "  it('writes once', () => {});\n",
+            "});\n",
+        );
+        let vitest_config = "export default { test: { globals: true } };\n";
+        let playwright_config = "export default { testDir: '.' };\n";
+        let mise_manifest =
+            "[tasks.\"check:wasm:composition-parity\"]\nrun = \"deno task parity\"\n";
+        let checker_source = "export function verify_wasm_parity() { return true; }\n";
+        fs::write(tempdir.path().join("frontend/save.test.ts"), source).unwrap();
+        fs::write(
+            tempdir.path().join("frontend/vitest.config.ts"),
+            vitest_config,
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("frontend/playwright.config.ts"),
+            playwright_config,
+        )
+        .unwrap();
+        fs::write(tempdir.path().join("mise.toml"), mise_manifest).unwrap();
+        fs::write(tempdir.path().join("scripts/parity.ts"), checker_source).unwrap();
+
+        let source_path = RepoPath::new("frontend/save.test.ts").unwrap();
+        let vitest_path = RepoPath::new("frontend/vitest.config.ts").unwrap();
+        let playwright_path = RepoPath::new("frontend/playwright.config.ts").unwrap();
+        let mise_path = RepoPath::new("mise.toml").unwrap();
+        let checker_source_path = RepoPath::new("scripts/parity.ts").unwrap();
+        let source_digest =
+            mitase_inventory::inventory_file_digest(source_path.clone(), source.as_bytes());
+        let vitest_digest =
+            mitase_inventory::inventory_file_digest(vitest_path.clone(), vitest_config.as_bytes());
+        let playwright_digest = mitase_inventory::inventory_file_digest(
+            playwright_path.clone(),
+            playwright_config.as_bytes(),
+        );
+        let mise_digest =
+            mitase_inventory::inventory_file_digest(mise_path.clone(), mise_manifest.as_bytes());
+        let checker_source_digest = mitase_inventory::inventory_file_digest(
+            checker_source_path.clone(),
+            checker_source.as_bytes(),
+        );
+        let all_inputs = vec![
+            source_digest.clone(),
+            vitest_digest.clone(),
+            playwright_digest.clone(),
+            mise_digest.clone(),
+            checker_source_digest.clone(),
+        ];
+        let collection =
+            |provider: &str,
+             version: &str,
+             project: RepoPath,
+             project_digest: mitase_inventory::InventoryFileDigest| {
+                mitase_inventory::ExternalTestCollection {
+                    provider: provider.into(),
+                    provider_version: version.into(),
+                    root: RepoPath::new("frontend").unwrap(),
+                    completeness: mitase_inventory::InventoryCompleteness::Complete,
+                    source_files: vec![source_digest.clone()],
+                    inputs: vec![project_digest],
+                    tests: vec![mitase_inventory::ExternalTestRecord {
+                        path: source_path.clone(),
+                        name: "writes once".into(),
+                        suite: vec!["save".into()],
+                        project: Some(project),
+                        harness: None,
+                        location: mitase_inventory::InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 3,
+                        },
+                        applicability: mitase_inventory::InventoryTestApplicability::Active,
+                    }],
+                }
+            };
+        let inventory = mitase_inventory::ExternalTestInventory {
+            schema: mitase_inventory::INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![mitase_inventory::InventorySnapshot {
+                revision: "0123456789012345678901234567890123456789".into(),
+                profile: "default".into(),
+                fingerprint: mitase_inventory::inventory_snapshot_fingerprint(&all_inputs).unwrap(),
+                checkers: vec![mitase_inventory::ExternalCheckerCollection {
+                    provider: "mise".into(),
+                    provider_version: "2026.11".into(),
+                    inputs: vec![mise_digest, checker_source_digest],
+                    checkers: vec![mitase_inventory::ExternalCheckerRecord {
+                        manifest: mise_path,
+                        name: "check:wasm:composition-parity".into(),
+                        entrypoint: mitase_inventory::ExternalCheckerEntrypoint {
+                            adapter: "typescript".into(),
+                            path: checker_source_path,
+                            selector: Selector::Symbol {
+                                name: "verify_wasm_parity".into(),
+                            },
+                        },
+                        location: mitase_inventory::InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 2,
+                        },
+                        applicability: mitase_inventory::InventoryTestApplicability::Active,
+                    }],
+                }],
+                collections: vec![
+                    collection("vitest", "5.1.1", vitest_path, vitest_digest),
+                    collection("playwright", "1.56.0", playwright_path, playwright_digest),
+                ],
+            }],
+        };
+        let workspace = SpecWorkspace::load_with_test_inventory(
+            tempdir.path(),
+            Some(inventory.clone()),
+            Some("0123456789012345678901234567890123456789".into()),
+        )
+        .unwrap();
+        let index = workspace.index().unwrap();
+        let unqualified = target(
+            "typescript",
+            "frontend/save.test.ts",
+            Selector::Test {
+                name: "writes once".into(),
+                qualifiers: mitase_spec_model::TestQualifiers {
+                    suite: vec!["save".into()],
+                    ..Default::default()
+                },
+            },
+        );
+        assert!(matches!(
+            resolve_target_against_inventory(&workspace, &unqualified, &index.artifact_units),
+            ArtifactResolution::Ambiguous(_)
+        ));
+        let qualified = target(
+            "typescript",
+            "frontend/save.test.ts",
+            Selector::Test {
+                name: "writes once".into(),
+                qualifiers: mitase_spec_model::TestQualifiers {
+                    suite: vec!["save".into()],
+                    runner: Some("vitest".into()),
+                    ..Default::default()
+                },
+            },
+        );
+        let resolved =
+            resolve_target_against_inventory(&workspace, &qualified, &index.artifact_units);
+        let resolved = resolved.resolved().expect("runner qualifies exact owner");
+        assert_eq!(resolved.symbols, ["writes once"]);
+        assert!(resolved.excerpt.contains("it('writes once'"));
+
+        let checker = target(
+            "declared",
+            "mise.toml",
+            Selector::Check {
+                name: "check:wasm:composition-parity".into(),
+            },
+        );
+        let resolved =
+            resolve_target_against_inventory(&workspace, &checker, &index.artifact_units);
+        let resolved = resolved.resolved().expect("trusted checker resolves");
+        assert_eq!(resolved.path, PathBuf::from("mise.toml"));
+        assert!(resolved.excerpt.contains("check:wasm:composition-parity"));
+
+        let mut partial_inventory = inventory;
+        partial_inventory.snapshots[0].collections[0].completeness =
+            mitase_inventory::InventoryCompleteness::Partial;
+        let partial_workspace = SpecWorkspace::load_with_test_inventory(
+            tempdir.path(),
+            Some(partial_inventory),
+            Some("0123456789012345678901234567890123456789".into()),
+        )
+        .expect("partial evidence remains inspectable");
+        let partial_index = partial_workspace.index().unwrap();
+        assert_eq!(
+            partial_index.external_inventory_partial_scopes,
+            ["vitest under frontend"]
+        );
+        assert!(partial_index.assessment_is_partial());
+        assert!(partial_index.artifact_units.iter().any(|unit| {
+            unit.native_test.is_some()
+                && unit.reachability
+                    == ArtifactReachability::Conditional {
+                        profile: "vitest under frontend:applicability".into(),
+                    }
+        }));
     }
 
     #[test]
@@ -3387,7 +3660,7 @@ mod tests {
         assert!(
             resolved
                 .identity
-                .ends_with("::harness::Cargo.toml::integration")
+                .contains("\"harness\":\"Cargo.toml::integration\"")
         );
     }
 
@@ -3437,7 +3710,9 @@ mod tests {
         .expect("spec");
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
-        let mut units = discover_workspace_inventory(&workspace).expect("inventory");
+        let mut units = discover_workspace_inventory(&workspace)
+            .expect("inventory")
+            .units;
         let active = units
             .iter()
             .find(|unit| {

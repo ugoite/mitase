@@ -33,7 +33,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-authoring/src/lib.rs::test::tests::normative_statements_must_contain_non_whitespace_text@0::harness::crates/mitase-authoring/Cargo.toml::mitase_authoring
+      - **artifact**: rust:crates/mitase-authoring/src/lib.rs::test::&#123;"provider":"rust","name":"tests::normative_statements_must_contain_non_whitespace_text","harness":"crates/mitase-authoring/Cargo.toml::mitase_authoring"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

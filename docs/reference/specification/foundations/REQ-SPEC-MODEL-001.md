@@ -53,7 +53,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::sha256_digests_use_the_canonical_lowercase_representation@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::sha256_digests_use_the_canonical_lowercase_representation","harness":"crates/mitase-spec-model/Cargo.toml::mitase_spec_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -74,7 +74,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::semantic_documents_serialize_without_a_schema_field@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::semantic_documents_serialize_without_a_schema_field","harness":"crates/mitase-spec-model/Cargo.toml::mitase_spec_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -95,7 +95,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::artifact_target_lifecycle_defaults_to_present_and_accepts_absent","harness":"crates/mitase-spec-model/Cargo.toml::mitase_spec_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

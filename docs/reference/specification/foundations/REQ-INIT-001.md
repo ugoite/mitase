@@ -43,7 +43,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::initialized_workspace_passes_check_after_commit@0::harness::Cargo.toml::cli
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"initialized_workspace_passes_check_after_commit","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -64,7 +64,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/init.rs::test::tests::default_plan_creates_minimal_config_and_marker@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/init.rs::test::&#123;"provider":"rust","name":"tests::default_plan_creates_minimal_config_and_marker","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

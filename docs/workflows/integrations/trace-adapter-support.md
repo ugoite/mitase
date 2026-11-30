@@ -12,7 +12,9 @@ inventory or execution configuration.
 - Python, Go, and shell: file and supported text-symbol selectors.
 
 Native test support is limited to identities and active harness membership the
-inventory can establish. Test execution and assertion meaning remain external.
+inventory can establish. Existing repository tooling can supply dynamic
+runner identities through the [external test inventory](../../project/external-test-inventory.md).
+Test execution and assertion meaning remain external.
 
 ## Documents and structured artifacts
 
@@ -22,7 +24,8 @@ inventory can establish. Test execution and assertion meaning remain external.
 - YAML: file selectors.
 - HTML: file selectors and exact `data-*` attribute markers.
 - `declared`: explicitly referenced files without a language-specific
-  inventory adapter.
+  inventory adapter, plus exact trusted checker identities collected from
+  `mise.toml` (`mise.toml#check=<task-name>`).
 
 An exact `#marker=` reference may select one literal text occurrence in any
 active inventory file. Duplicate occurrences are ambiguous. The marker creates

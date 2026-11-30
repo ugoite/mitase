@@ -34,7 +34,8 @@ Non-JSON text and YAML output keep their human-oriented forms.
 
 `report graph` is the one shared exchange projection for editors, docs, and
 coverage tooling. Its data includes the snapshot ID, active inventory profile
-assessment status and inventory completeness, canonical specification items and relations, exact
+assessment status and inventory completeness, partial external inventory
+scopes, canonical specification items and relations, exact
 inventory identities with repository-relative paths and UTF-8 byte spans, and
 the proof obligations and exact owner assessments. `artifacts[].adapter` is
 the resolved provider identity. Inventory can be complete while assessment is
