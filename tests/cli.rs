@@ -414,6 +414,16 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         serde_json::json!(["playwright under e2e"])
     );
     let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
+    assert_eq!(
+        native_tests.len(),
+        8,
+        "an exact Rust native identity replaces its source-level alias row"
+    );
+    assert!(
+        native_tests
+            .iter()
+            .all(|test| test["native_test"].is_object())
+    );
     let status_for = |provider: &str, name: &str| {
         native_tests
             .iter()
