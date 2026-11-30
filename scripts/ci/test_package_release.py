@@ -88,9 +88,15 @@ if sys.argv[1:3] == ["report", "graph"]:
     raise SystemExit(0)
 if sys.argv[1] == "normalize":
     print(json.dumps({
-        "contract_version": "mitase/normalization-result/v2",
-        "provenance": {"source_schema": "mitase/authoring/v3"},
-        "semantic": [{"kind": "requirements"}],
+        "schema_version": "mitase/cli/v2",
+        "operation": "normalize",
+        "status": "complete",
+        "diagnostics": [],
+        "data": {
+            "contract_version": "mitase/normalization-result/v2",
+            "provenance": {"source_schema": "mitase/authoring/v3"},
+            "semantic": [{"kind": "requirements"}],
+        },
     }))
     raise SystemExit(0)
 raise SystemExit(2)

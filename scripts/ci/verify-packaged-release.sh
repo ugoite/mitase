@@ -141,7 +141,13 @@ import json
 import os
 from pathlib import Path
 
-payload = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
+response = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
+if (
+    response.get("schema_version") != "mitase/cli/v2"
+    or response.get("operation") != "normalize"
+):
+    raise SystemExit("package smoke normalize output has the wrong CLI envelope")
+payload = response.get("data", {})
 if payload.get("contract_version") != "mitase/normalization-result/v2":
     raise SystemExit("package smoke normalize output lacks the authoring v3 contract")
 if payload.get("provenance", {}).get("source_schema") != "mitase/authoring/v3":
