@@ -337,6 +337,132 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
 }
 
 #[test]
+fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/acceptance/ugoite-multirunner-v3");
+    let repository = tempdir().unwrap();
+    let evidence = tempdir().unwrap();
+    copy_fixture_tree(&fixture, repository.path());
+    initialize_fixture_git(repository.path());
+    let inventory_path = evidence.path().join("test-inventory.json");
+    let generator = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("scripts/acceptance/generate-ugoite-multirunner-inventory.py");
+    let generated = ProcessCommand::new("python3")
+        .arg(generator)
+        .arg("--workspace")
+        .arg(repository.path())
+        .arg("--output")
+        .arg(&inventory_path)
+        .output()
+        .unwrap();
+    assert!(
+        generated.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&generated.stdout),
+        String::from_utf8_lossy(&generated.stderr)
+    );
+
+    let check = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .args(["--format", "json"])
+        .env("MITASE_TEST_INVENTORY", &inventory_path)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+    let check: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert!(
+        check["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| { diagnostic["severity"] != "error" })
+    );
+    assert_eq!(
+        check["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
+            .count(),
+        2,
+        "only the two active, exact but unclaimed tests are advisory"
+    );
+
+    let graph = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph"])
+        .arg(repository.path())
+        .env("MITASE_TEST_INVENTORY", &inventory_path)
+        .output()
+        .unwrap();
+    assert!(
+        graph.status.success(),
+        "{}",
+        String::from_utf8_lossy(&graph.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+    assert_eq!(graph["status"], "partial");
+    assert_eq!(graph["data"]["inventory_completeness"], "partial");
+    assert_eq!(
+        graph["data"]["inventory_partial_scopes"],
+        serde_json::json!(["playwright under e2e"])
+    );
+    let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
+    let status_for = |provider: &str, name: &str| {
+        native_tests
+            .iter()
+            .find(|test| {
+                test["native_test"]["provider"] == provider && test["native_test"]["name"] == name
+            })
+            .map(|test| test["status"].as_str().unwrap())
+            .expect("exact fixture identity appears in native-test projection")
+    };
+    assert_eq!(status_for("rust", "save_is_idempotent"), "owned");
+    assert_eq!(status_for("deno", "stable-state"), "owned");
+    assert_eq!(status_for("vitest", "save-persists-once"), "owned");
+    assert_eq!(
+        status_for("vitest", "legacy-helper-remains-unclaimed"),
+        "unclaimed"
+    );
+    assert_eq!(
+        status_for("vitest", "disabled-notification-case"),
+        "inactive"
+    );
+    assert_eq!(status_for("vitest", "renders-navigation"), "unclaimed");
+    assert_eq!(status_for("playwright", "reopens-space"), "owned");
+    assert_eq!(
+        status_for("playwright", "retries-after-lost-response"),
+        "unknown"
+    );
+    assert!(native_tests.iter().all(|test| {
+        test["native_test"]["provider"] != "mise"
+            && test["sources"]
+                .as_array()
+                .is_some_and(|sources| !sources.is_empty())
+    }));
+    let wasm_obligation = graph["data"]["proofs"]["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| {
+            entry["assessment"]["criterion"] == "REQ-MULTIRUNNER-WASM-001#criterion.default"
+        })
+        .expect("external checker Proof is in canonical assessment");
+    assert!(
+        wasm_obligation["assessment"]["proofs"][0]["owners"][0]["identity"]
+            .as_str()
+            .unwrap()
+            .starts_with("declared:mise.toml::check::")
+    );
+}
+
+#[test]
 fn report_graph_reports_partial_ownership_status() {
     let temp = tempdir().unwrap();
     fs::create_dir_all(temp.path().join("docs/mitase")).unwrap();

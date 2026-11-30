@@ -1,0 +1,13 @@
+schema: mitase/config/v2
+workspace:
+  spec_roots: [spec]
+  excludes: [target/**, node_modules/**]
+inventory:
+  active_profile: default
+  profiles:
+    - id: default
+      providers:
+        rust: { mode: test, include_tests: true }
+        typescript: { roots: [tools, frontend, docsite, e2e] }
+validation:
+  preset: strict

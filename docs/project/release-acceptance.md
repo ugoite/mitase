@@ -27,8 +27,11 @@ For v0.3.1, the same gate also requires the canonical graph projection to
 include exact discovered native-test statuses and source provenance. The
 focused inventory acceptance covers complete and partial collections,
 unclaimed, unknown, inactive, and owned identities, plus advisory severity
-configuration. Partial inventory scopes remain visible and are not treated as
-complete test discovery.
+configuration. The Ugoite-shaped fixture combines a Cargo/nextest workspace,
+Deno workspace tasks, configured Vitest and Playwright projects, and a trusted
+Mise checker. Its deterministic fixture collector supplies a temporary exact
+inventory snapshot; Mitase does not run those tools. Partial inventory scopes
+remain visible and are not treated as complete test discovery.
 
 ## v0.3 candidate gates
 

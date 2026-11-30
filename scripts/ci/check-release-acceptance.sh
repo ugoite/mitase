@@ -127,6 +127,12 @@ case "$version" in
     python3 scripts/ci/check-v3-cutover-debt.py
     run_mitase check .
     run_mitase check fixtures/acceptance/ugoite-current-ops-v3
+    multirunner_fixture="fixtures/acceptance/ugoite-multirunner-v3"
+    python3 scripts/acceptance/generate-ugoite-multirunner-inventory.py \
+      --workspace "$multirunner_fixture" \
+      --output "$tmp_dir/ugoite-multirunner-inventory.json"
+    MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
+      run_mitase check "$multirunner_fixture"
     run_mitase check fixtures/acceptance/facet-oriented-v3
 
     assert_authoring_v2_rejected \

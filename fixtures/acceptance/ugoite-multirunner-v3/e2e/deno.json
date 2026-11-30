@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "test": "deno run --node-modules-dir=none -A @playwright/test test --grep @smoke"
+  },
+  "imports": {
+    "@playwright/test": "npm:@playwright/test@1.60.0"
+  }
+}

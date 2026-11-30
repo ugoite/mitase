@@ -1,0 +1,21 @@
+requirements:
+  REQ-MULTIRUNNER-RUST-001:
+    statement: A repeated save request does not create a second history record.
+    implements: crates/ugoite-core/src/lib.rs#symbol=save_once
+    verifies: crates/ugoite-core/tests/save.rs#test=save_is_idempotent
+  REQ-MULTIRUNNER-DENO-001:
+    statement: State identifiers normalize consistently across repository tooling.
+    implements: tools/state.ts#symbol=canonical_state
+    verifies: tools/state_test.ts#test=stable-state
+  REQ-MULTIRUNNER-FRONTEND-001:
+    statement: The frontend preserves one save result for one input.
+    implements: frontend/src/save.ts#symbol=saveOnce
+    verifies: frontend/src/save.test.ts#test=save-persists-once
+  REQ-MULTIRUNNER-E2E-001:
+    statement: A saved space can be reopened through the browser application.
+    implements: frontend/src/save.ts#symbol=saveOnce
+    verifies: e2e/portable-space.test.ts#test=reopens-space
+  REQ-MULTIRUNNER-WASM-001:
+    statement: The shipped WebAssembly artifact preserves state parity.
+    implements: crates/ugoite-core/src/lib.rs#symbol=save_once
+    verifies: mise.toml#check=check:wasm:parity
