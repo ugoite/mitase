@@ -143,10 +143,10 @@ Mitase does not expose an exact source-parse counter, so this profile reports
 resolved inventory and evidence counts instead of inferring parser calls.
 
 No material performance regression is visible in this compact fixture. Wall
-p50 changes by at most 0.8 ms and peak RSS by at most 0.5 MiB; p95 differs by
-at most 3.4 ms across all three workloads. These sub-0.09-second timings
-validate the evaluation shape, not latency at Ugoite's production repository
-scale. Cold filesystem cache runs were unavailable because this environment
-does not permit dropping the kernel page cache. Production-scale polyglot
-timing remains an adoption check on the Ugoite side; Mitase does not add a
-benchmark or runner execution to routine CI.
+p50 and p95 increase by at most 0.8 ms and 3.4 ms; `report graph` improves by
+4.2 ms at p50 and 5.8 ms at p95. Peak RSS changes by at most 0.5 MiB. These
+sub-0.09-second timings validate the evaluation shape, not latency at Ugoite's
+production repository scale. Cold filesystem cache runs were unavailable
+because this environment does not permit dropping the kernel page cache.
+Production-scale polyglot timing remains an adoption check on the Ugoite side;
+Mitase does not add a benchmark or runner execution to routine CI.
