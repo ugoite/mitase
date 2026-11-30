@@ -148,9 +148,10 @@ this profile reports resolved inventory and evidence counts instead of
 inferring parser calls.
 
 No material regression is visible in this compact fixture. Wall p50 is
-unchanged or improves by up to 1.2 ms, and p95 changes by at most 1.3 ms in
-either direction. Peak RSS changes by less than 0.2 MiB. These sub-0.09-second
-timings validate this fixture, not latency at Ugoite's production repository
+unchanged or improves by up to 1.2 ms. At p95, `report pr` improves by 3.7 ms,
+while the largest increase is 1.3 ms. Peak RSS changes by less than 0.2 MiB.
+These sub-0.09-second timings validate this fixture, not latency at Ugoite's
+production repository
 scale. Cold filesystem cache runs were unavailable because this environment
 does not permit dropping the kernel page cache. Production-scale polyglot
 timing remains an adoption check on the Ugoite side; Mitase does not add a
