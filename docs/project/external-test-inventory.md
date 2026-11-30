@@ -91,4 +91,3 @@ product.
 - Do not add a Mitase-specific runner, static config mirror, test list, or
   exception to the repository manifest. Reuse the repository's existing
   collection interface and provider metadata.
-
