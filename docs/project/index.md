@@ -19,6 +19,7 @@ making architecture jargon the first thing a new user sees.
 - [ADR 0005: Sparse authoring and proof ownership](./adr-0005-sparse-authoring-and-proof-ownership.md) — the accepted v0.3 source and evaluation boundary.
 - [ADR 0006: External inventory evidence](./adr-0006-external-inventory-evidence.md) — exact runner-collected identities and trusted checker entrypoints without test execution in Mitase.
 - [ADR 0007: Canonical Proof boundaries](./adr-0007-canonical-proof-boundaries.md) — derive Proof independence from exact semantic boundaries and project evidence once.
+- [ADR 0008: Native test ownership audit](./adr-0008-native-test-ownership-audit.md) — report discovered native tests that do not have a current Proof owner without requiring a per-test specification ledger.
 - [External test inventory](./external-test-inventory.md) — the snapshot contract for exact runner-collected tests and trusted checkers.
 - [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md) — the authoring, proof, cutover, and release contract.
 - [ADR 0003: Bounded bootstrap initialization](./adr-0003-bounded-bootstrap-initialization.md) —

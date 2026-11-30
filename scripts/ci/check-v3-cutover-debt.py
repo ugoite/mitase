@@ -80,6 +80,16 @@ def audit(root: Path = ROOT) -> list[str]:
         failures.append(
             "proof ownership must have exactly one canonical ProofAssessment definition"
         )
+    native_test_assessments = re.findall(
+        r"(?m)^pub struct NativeTestAssessment\b", validation_source
+    )
+    native_test_evaluators = re.findall(
+        r"(?m)^fn derive_native_test_assessments\b", validation_source
+    )
+    if len(native_test_assessments) != 1 or len(native_test_evaluators) != 1:
+        failures.append(
+            "native-test ownership must have one derived assessment type and evaluator"
+        )
     if (root / "crates/mitase-validation/src/readiness.rs").exists():
         failures.append("retired readiness evaluation module remains active")
 

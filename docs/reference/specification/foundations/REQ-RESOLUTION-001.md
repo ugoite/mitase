@@ -10,20 +10,26 @@ description: "Requirement from the canonical semantic graph."
 ## Anchors
 
 - REQ-RESOLUTION-001#criterion.active-conditional-variants
+- REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
 - REQ-RESOLUTION-001#criterion.conditional-proof
 - REQ-RESOLUTION-001#criterion.distinct-proof-boundaries
 - REQ-RESOLUTION-001#criterion.exact-identity
 - REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+- REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+- REQ-RESOLUTION-001#criterion.native-test-ownership-status
 - REQ-RESOLUTION-001#criterion.ownership-conflicts
 - REQ-RESOLUTION-001#criterion.ownership-resolution
 - REQ-RESOLUTION-001#criterion.ownership-scope-limit
 - REQ-RESOLUTION-001#criterion.proof-boundary-aliases
 - REQ-RESOLUTION-001#criterion.zero-obligation-scope
 - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default
+- REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default
 - REQ-RESOLUTION-001#binding.proof-conditional-proof-default
 - REQ-RESOLUTION-001#binding.proof-distinct-proof-boundaries-default
 - REQ-RESOLUTION-001#binding.proof-exact-identity-default
 - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default
+- REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default
+- REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default
 - REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
 - REQ-RESOLUTION-001#binding.proof-ownership-resolution-default
 - REQ-RESOLUTION-001#binding.proof-ownership-scope-limit-default
@@ -34,6 +40,11 @@ description: "Requirement from the canonical semantic graph."
 
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.active-conditional-variants
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+    - POL-RELATION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
   - **targets**:
     - POL-EVIDENCE-001#rule.default
     - POL-RELATION-001#rule.default
@@ -53,6 +64,15 @@ description: "Requirement from the canonical semantic graph."
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
   - **targets**:
+    - POL-RELATION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **targets**:
+    - POL-RELATION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
     - POL-RELATION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
@@ -82,6 +102,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#criterion.active-conditional-variants/proof.default
 - **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests/proof.default
+- **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.conditional-proof/proof.default
@@ -97,6 +121,14 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
   - **targets**:
     - REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.native-test-identity-deduplication/proof.default
+- **relation**: verifies
+  - **source**: REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
+  - **targets**:
+    - REQ-RESOLUTION-001#criterion.native-test-ownership-status/proof.default
 - **relation**: verifies
   - **source**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default/target.owner-1
   - **targets**:
@@ -141,6 +173,27 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::conditional_alternative_does_not_hide_a_unique_active_test_owner
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::exact_external_checker_can_own_an_implicit_proof_without_becoming_a_runner","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::exact_external_checker_can_own_an_implicit_proof_without_becoming_a_runner
 - **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-conditional-proof-default
   - **owns**:
@@ -225,6 +278,48 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::scopes_into_one_guaranteed_contract_share_one_boundary
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::aliases_to_one_native_test_are_reported_once_and_share_the_owner","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::aliases_to_one_native_test_are_reported_once_and_share_the_owner
+- **facet**: (empty)
+  - **id**: REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::discovered_native_test_statuses_use_the_canonical_proof_owners","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::discovered_native_test_statuses_use_the_canonical_proof_owners
 - **facet**: (empty)
   - **id**: REQ-RESOLUTION-001#binding.proof-ownership-conflicts-default
   - **owns**:
@@ -341,6 +436,14 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: A trusted checker can own a Proof without being misclassified as a native test.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -373,6 +476,22 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: Distinct verification references to one exact native identity produce one Proof owner and one native test inventory entry.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+- **id**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+  - **implementation_targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+  - **kind**: behavior
+  - **statement**: Exact native test ownership states derive from the canonical Proof assessment, while an unclaimed test remains advisory rather than a new specification obligation.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
 - **id**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
@@ -422,6 +541,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -435,6 +558,14 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
 - **relation**: catalog-implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: catalog-implementation-targets
@@ -463,6 +594,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
+- **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
@@ -478,6 +613,14 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -503,6 +646,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
@@ -516,6 +663,14 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
 - **relation**: implementation-targets
   - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **targets**:
+    - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
+- **relation**: implementation-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
   - **targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
 - **relation**: implementation-targets
@@ -544,6 +699,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
 - **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
+- **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.conditional-proof
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-conditional-proof-default/target.owner-1
@@ -559,6 +718,14 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
   - **targets**:
     - REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+  - **targets**:
+    - REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-RESOLUTION-001#criterion.ownership-conflicts
   - **targets**:
@@ -596,6 +763,16 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-RESOLUTION-001#criterion.active-conditional-variants
     - **id**: default
   - **verification**: REQ-RESOLUTION-001#binding.proof-active-conditional-variants-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.checker-separation-from-native-tests
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-checker-separation-from-native-tests-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.conditional-proof
@@ -636,6 +813,26 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-RESOLUTION-001#criterion.guaranteed-contract-boundaries
     - **id**: default
   - **verification**: REQ-RESOLUTION-001#binding.proof-guaranteed-contract-boundaries-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.native-test-identity-deduplication
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-native-test-identity-deduplication-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-RESOLUTION-001#criterion.native-test-ownership-status
+    - **id**: default
+  - **verification**: REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-RESOLUTION-001#criterion.ownership-conflicts

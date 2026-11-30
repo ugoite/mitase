@@ -6,7 +6,10 @@ use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, RelationRef, Severity, ValidationPhase,
     ValidationResult,
 };
-use mitase_inventory::{ArtifactExposure, ArtifactReachability, ArtifactUnitKind};
+use mitase_inventory::{
+    ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind, NativeTestIdentity,
+    SourceSpan,
+};
 use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
     is_legacy_config_source,
@@ -155,6 +158,7 @@ impl CriterionProofAssessment {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProofAssessment {
     pub obligations: BTreeMap<SpecAnchor, CriterionProofAssessment>,
+    pub native_tests: Vec<NativeTestAssessment>,
     claims: BTreeMap<mitase_spec_model::ProofRef, BTreeMap<BoundTargetRef, VerificationAssessment>>,
 }
 
@@ -163,6 +167,48 @@ pub struct ProofAssessment {
 pub struct ProofReport {
     pub obligations: Vec<ProofReportEntry>,
     pub claims: Vec<VerificationAssessment>,
+    pub native_tests: Vec<NativeTestAssessment>,
+}
+
+/// Static ownership state for one exact native test identity found by the
+/// repository inventory. It does not imply that the test ran or passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NativeTestOwnershipStatus {
+    Owned,
+    Unclaimed,
+    Unknown,
+    Inactive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NativeTestOwnershipReason {
+    ConditionalReachability,
+    MissingNativeIdentity,
+    ConflictingInventoryRecords,
+}
+
+/// Exact source provenance for a discovered native test identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestSource {
+    pub path: RepoPath,
+    pub span: SourceSpan,
+}
+
+/// Inventory-derived reverse view of native tests and canonical Proof owners.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestAssessment {
+    pub identity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_test: Option<NativeTestIdentity>,
+    pub status: NativeTestOwnershipStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<NativeTestOwnershipReason>,
+    pub sources: Vec<NativeTestSource>,
+    pub proofs: Vec<mitase_spec_model::ProofRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -202,7 +248,135 @@ pub fn build_proof_report_from_assessment(
     ProofReport {
         obligations,
         claims,
+        native_tests: assessment.native_tests.clone(),
     }
+}
+
+fn derive_native_test_assessments(
+    index: &SpecIndex,
+    obligations: &BTreeMap<SpecAnchor, CriterionProofAssessment>,
+) -> Vec<NativeTestAssessment> {
+    let mut proofs_by_identity = BTreeMap::<String, BTreeSet<mitase_spec_model::ProofRef>>::new();
+    for proof in obligations
+        .values()
+        .flat_map(|obligation| obligation.proofs.iter())
+    {
+        for owner in &proof.owners {
+            proofs_by_identity
+                .entry(owner.identity.clone())
+                .or_default()
+                .insert(proof.proof.clone());
+        }
+    }
+
+    let mut units_by_identity = BTreeMap::<String, Vec<&ArtifactUnit>>::new();
+    for unit in &index.artifact_units {
+        if unit.exposure == ArtifactExposure::Test {
+            units_by_identity
+                .entry(unit.identity.clone())
+                .or_default()
+                .push(unit);
+        }
+    }
+
+    units_by_identity
+        .into_iter()
+        .map(|(identity, units)| {
+            let mut sources = units
+                .iter()
+                .map(|unit| NativeTestSource {
+                    path: unit.path.clone(),
+                    span: unit.span.clone(),
+                })
+                .collect::<Vec<_>>();
+            sources.sort_by(|left, right| {
+                (
+                    &left.path,
+                    left.span.byte_start,
+                    left.span.byte_end,
+                    left.span.line_start,
+                    left.span.line_end,
+                )
+                    .cmp(&(
+                        &right.path,
+                        right.span.byte_start,
+                        right.span.byte_end,
+                        right.span.line_start,
+                        right.span.line_end,
+                    ))
+            });
+            sources.dedup();
+
+            let first_reachability = &units[0].reachability;
+            let first_unit = units[0];
+            let records_agree = units.iter().all(|unit| {
+                unit.adapter == first_unit.adapter
+                    && unit.path == first_unit.path
+                    && unit.kind == first_unit.kind
+                    && unit.reachability == first_unit.reachability
+                    && unit.span == first_unit.span
+                    && unit.digest == first_unit.digest
+                    && unit.structural_digest == first_unit.structural_digest
+                    && unit.native_test == first_unit.native_test
+            });
+            let first_native_test = &units[0].native_test;
+            let native_identity_agrees = units
+                .iter()
+                .all(|unit| unit.native_test == *first_native_test);
+            let native_test = native_identity_agrees
+                .then(|| first_native_test.clone())
+                .flatten();
+
+            let (status, reason) = if !records_agree || !native_identity_agrees {
+                (
+                    NativeTestOwnershipStatus::Unknown,
+                    Some(NativeTestOwnershipReason::ConflictingInventoryRecords),
+                )
+            } else {
+                match first_reachability {
+                    ArtifactReachability::Inactive => (NativeTestOwnershipStatus::Inactive, None),
+                    ArtifactReachability::Conditional { .. } => (
+                        NativeTestOwnershipStatus::Unknown,
+                        Some(NativeTestOwnershipReason::ConditionalReachability),
+                    ),
+                    ArtifactReachability::Active => match &native_test {
+                        None => (
+                            NativeTestOwnershipStatus::Unknown,
+                            Some(NativeTestOwnershipReason::MissingNativeIdentity),
+                        ),
+                        Some(_) => {
+                            if proofs_by_identity
+                                .get(&identity)
+                                .is_some_and(|proofs| !proofs.is_empty())
+                            {
+                                (NativeTestOwnershipStatus::Owned, None)
+                            } else {
+                                (NativeTestOwnershipStatus::Unclaimed, None)
+                            }
+                        }
+                    },
+                }
+            };
+            let proofs = if status == NativeTestOwnershipStatus::Owned {
+                proofs_by_identity
+                    .get(&identity)
+                    .into_iter()
+                    .flat_map(|proofs| proofs.iter().cloned())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            NativeTestAssessment {
+                identity,
+                native_test,
+                status,
+                reason,
+                sources,
+                proofs,
+            }
+        })
+        .collect()
 }
 
 impl ProofAssessment {
@@ -367,8 +541,10 @@ impl ProofAssessment {
             })
             .collect();
 
+        let native_tests = derive_native_test_assessments(index, &obligations);
         Self {
             obligations,
+            native_tests,
             claims,
         }
     }
@@ -450,9 +626,9 @@ macro_rules! fixed_metadata {
         }
     };
 }
-/// Advisory quality findings are never hard errors: they prompt authoring
-/// review in both presets and never change the success condition of
-/// `mitase check` on their own.
+/// Advisory findings are never hard errors: they prompt repository review in
+/// both presets and never change the success condition of `mitase check` on
+/// their own.
 macro_rules! advisory_metadata {
     ($id:literal) => {
         RuleMetadata {
@@ -531,6 +707,7 @@ pub static RULES: &[RuleMetadata] = &[
     graduated_metadata!("MITASE-PROOF-003"),
     fixed_metadata!("MITASE-PROOF-004"),
     graduated_metadata!("MITASE-PROOF-005"),
+    advisory_metadata!("MITASE-TEST-001"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -556,6 +733,7 @@ pub fn phase_for_rule(rule: &str) -> ValidationPhase {
         "MITASE-GENERATED-",
         "MITASE-VERIFICATION-",
         "MITASE-PROOF-",
+        "MITASE-TEST-",
     ]
     .iter()
     .any(|prefix| rule.starts_with(prefix))
@@ -879,6 +1057,9 @@ pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
     validate_targets(ctx, &proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
+    validate_unclaimed_native_tests(&proof_assessment, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
+    let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
     let start = diagnostics.len();
@@ -931,6 +1112,49 @@ fn validate_ownership_conflicts(index: &SpecIndex, root: &Path, out: &mut Vec<Di
                 value: feature.to_string(),
             })
             .collect();
+        out.push(diagnostic);
+    }
+}
+
+fn validate_unclaimed_native_tests(assessment: &ProofAssessment, out: &mut Vec<Diagnostic>) {
+    for test in assessment
+        .native_tests
+        .iter()
+        .filter(|test| test.status == NativeTestOwnershipStatus::Unclaimed)
+    {
+        let Some(source) = test.sources.first() else {
+            continue;
+        };
+        let name = test
+            .native_test
+            .as_ref()
+            .map(|identity| identity.name.as_str())
+            .unwrap_or("<unknown>");
+        let mut diagnostic = Diagnostic::info(
+            "MITASE-TEST-001",
+            format!("discovered native test {name:?} has no current Proof owner"),
+            source.path.to_string_lossy(),
+        )
+        .with_label("unclaimed native test")
+        .with_help(
+            "review whether this test should own an existing independent Proof or is redundant; this advisory does not require a Requirement per test",
+        );
+        diagnostic.primary.line = u32::try_from(source.span.line_start).ok();
+        diagnostic.primary.end_line = u32::try_from(source.span.line_end).ok();
+        diagnostic.subject = Some(DiagnosticSubject {
+            kind: "native-test-identity".into(),
+            value: test.identity.clone(),
+        });
+        diagnostic.evidence.push(Evidence {
+            kind: "native-test-identity".into(),
+            value: test.identity.clone(),
+        });
+        if let Some(native_test) = &test.native_test {
+            diagnostic.evidence.push(Evidence {
+                kind: "native-test-provider".into(),
+                value: native_test.provider.clone(),
+            });
+        }
         out.push(diagnostic);
     }
 }
@@ -1061,11 +1285,20 @@ fn resolve_diagnostic_severities(ctx: &ValidationContext<'_>, diagnostics: &mut 
             .get(&diagnostic.rule_id)
             .copied()
         {
-            diagnostic.severity = match severity {
-                ValidationSeverity::Error => Severity::Error,
-                ValidationSeverity::Warning => Severity::Warning,
-                ValidationSeverity::Info => Severity::Info,
-            };
+            let allowed = rule_metadata(&diagnostic.rule_id).is_some_and(|metadata| match metadata
+                .override_policy
+            {
+                OverridePolicy::FixedError => severity == ValidationSeverity::Error,
+                OverridePolicy::Advisory => severity != ValidationSeverity::Error,
+                OverridePolicy::Suppressible => true,
+            });
+            if allowed {
+                diagnostic.severity = match severity {
+                    ValidationSeverity::Error => Severity::Error,
+                    ValidationSeverity::Warning => Severity::Warning,
+                    ValidationSeverity::Info => Severity::Info,
+                };
+            }
         }
     }
 }
@@ -3838,6 +4071,234 @@ edition = "2021"
     }
 
     #[test]
+    fn discovered_native_test_statuses_use_the_canonical_proof_owners() {
+        let source = concat!(
+            "#[test]\nfn proof() { assert!(true); }\n",
+            "#[test]\nfn unclaimed() { assert!(true); }\n",
+            "#[test]\nfn conditional() { assert!(true); }\n",
+            "#[test]\nfn inactive() { assert!(true); }\n",
+            "#[test]\nfn missing_identity() { assert!(true); }\n",
+            "#[test]\nfn conflicting() { assert!(true); }\n",
+        );
+        let (_tempdir, workspace, mut index, _) =
+            verification_fixture("current", &["tests/proof.rs#test=proof"], &[], source);
+        let mut missing_identity = None;
+        for unit in &mut index.artifact_units {
+            let Some(name) = unit
+                .native_test
+                .as_ref()
+                .map(|identity| identity.name.as_str())
+            else {
+                continue;
+            };
+            match name {
+                "conditional" => {
+                    unit.reachability = ArtifactReachability::Conditional {
+                        profile: "optional-feature".into(),
+                    };
+                }
+                "inactive" => unit.reachability = ArtifactReachability::Inactive,
+                "missing_identity" => {
+                    missing_identity = Some(unit.identity.clone());
+                    unit.native_test = None;
+                }
+                _ => {}
+            }
+        }
+        let missing_identity = missing_identity.expect("fixture test inventory has the test");
+        let mut conflicting = index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.exposure == ArtifactExposure::Test
+                    && unit
+                        .native_test
+                        .as_ref()
+                        .is_some_and(|identity| identity.name == "conflicting")
+            })
+            .expect("conflicting inventory test")
+            .clone();
+        conflicting.span.line_start += 1;
+        conflicting.span.line_end += 1;
+        index.artifact_units.push(conflicting);
+
+        let standard = ProofAssessment::evaluate(&index);
+        let strict = ProofAssessment::evaluate(&index);
+        assert_eq!(standard.native_tests, strict.native_tests);
+        let status_for = |name: &str| {
+            standard
+                .native_tests
+                .iter()
+                .find(|test| {
+                    test.native_test
+                        .as_ref()
+                        .is_some_and(|identity| identity.name == name)
+                })
+                .map(|test| (test.status, test.reason))
+                .expect("native test has an assessment")
+        };
+        assert_eq!(
+            status_for("proof"),
+            (NativeTestOwnershipStatus::Owned, None)
+        );
+        assert_eq!(
+            status_for("unclaimed"),
+            (NativeTestOwnershipStatus::Unclaimed, None)
+        );
+        assert_eq!(
+            status_for("conditional"),
+            (
+                NativeTestOwnershipStatus::Unknown,
+                Some(NativeTestOwnershipReason::ConditionalReachability)
+            )
+        );
+        assert_eq!(
+            status_for("inactive"),
+            (NativeTestOwnershipStatus::Inactive, None)
+        );
+        assert_eq!(
+            status_for("conflicting"),
+            (
+                NativeTestOwnershipStatus::Unknown,
+                Some(NativeTestOwnershipReason::ConflictingInventoryRecords)
+            )
+        );
+        assert_eq!(
+            standard
+                .native_tests
+                .iter()
+                .find(|test| {
+                    test.native_test
+                        .as_ref()
+                        .is_some_and(|identity| identity.name == "conflicting")
+                })
+                .unwrap()
+                .sources
+                .len(),
+            2
+        );
+        let missing = standard
+            .native_tests
+            .iter()
+            .find(|test| test.identity == missing_identity)
+            .expect("missing native identity remains reportable");
+        assert_eq!(missing.status, NativeTestOwnershipStatus::Unknown);
+        assert_eq!(
+            missing.reason,
+            Some(NativeTestOwnershipReason::MissingNativeIdentity)
+        );
+
+        for preset in [ValidationPreset::Standard, ValidationPreset::Strict] {
+            let mut config = workspace.config.clone();
+            config.validation.preset = preset;
+            let result = validate(&ValidationContext {
+                config: &config,
+                workspace: &workspace,
+                index: &index,
+                changed_files: None,
+                reported_changed_files: None,
+                revision: None,
+                change_base_revision: None,
+                baseline: None,
+            });
+            let diagnostics = result
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
+                .collect::<Vec<_>>();
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].severity, Severity::Info);
+            assert_eq!(diagnostics[0].phase, ValidationPhase::Targets);
+            assert_eq!(diagnostics[0].primary.path, "tests/proof.rs");
+            assert_eq!(diagnostics[0].primary.line, Some(3));
+            assert!(diagnostics[0].message.contains("unclaimed"));
+        }
+
+        let mut config = workspace.config.clone();
+        config
+            .validation
+            .rules
+            .insert("MITASE-TEST-001".into(), ValidationSeverity::Warning);
+        let result = validate(&ValidationContext {
+            config: &config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
+                .expect("configurable advisory")
+                .severity,
+            Severity::Warning
+        );
+
+        config
+            .validation
+            .rules
+            .insert("MITASE-TEST-001".into(), ValidationSeverity::Error);
+        let result = validate(&ValidationContext {
+            config: &config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-CONFIG-RULE-002" && diagnostic.severity == Severity::Error
+        }));
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
+                .expect("invalid escalation does not change advisory severity")
+                .severity,
+            Severity::Info
+        );
+    }
+
+    #[test]
+    fn aliases_to_one_native_test_are_reported_once_and_share_the_owner() {
+        let (_tempdir, _workspace, index, _) = verification_fixture(
+            "current",
+            &["tests/proof.rs#test=proof", "tests/proof.rs#test=proof"],
+            &[],
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        let assessment = ProofAssessment::evaluate(&index);
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let owner = &assessment.obligation(&criterion).unwrap().proofs[0].owners[0];
+        assert_eq!(owner.targets.len(), 2);
+        assert_eq!(
+            assessment
+                .native_tests
+                .iter()
+                .filter(|test| test.identity == owner.identity)
+                .count(),
+            1
+        );
+        let test = assessment
+            .native_tests
+            .iter()
+            .find(|test| test.identity == owner.identity)
+            .expect("one canonical native identity");
+        assert_eq!(test.status, NativeTestOwnershipStatus::Owned);
+        assert_eq!(test.sources.len(), 1);
+        assert_eq!(test.sources[0].path.to_string_lossy(), "tests/proof.rs");
+        assert_eq!(test.proofs.len(), 1);
+    }
+
+    #[test]
     fn one_exact_native_test_owns_the_implicit_proof() {
         let (_tempdir, _workspace, index, result) = verification_fixture(
             "current",
@@ -3945,6 +4406,10 @@ fn proof() { assert!(true); }
             .obligation(&criterion)
             .expect("implicit checker-owned obligation");
         assert!(obligation.has_one_owner());
+        assert!(
+            assessment.native_tests.is_empty(),
+            "checker artifacts are not native tests"
+        );
         assert!(
             obligation.proofs[0].owners[0]
                 .identity
