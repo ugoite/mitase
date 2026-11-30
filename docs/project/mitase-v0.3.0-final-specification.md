@@ -165,7 +165,7 @@ Q001/Q004 は再現可能な手続きで出る。現行 Q004 の「正規化し�
 
 `validation.rules` は既知 rule ID への `error / warning / info`。固定エラーの降格と advisory の error への昇格を禁止。未知 ID、無効値を設定診断にする。今回発火しなかった rule の override は `config effective` で由来を追えるようにし、違反を修正した途端に設定違反となる規則は置かない。parser・scope 資源制限の明示 override は severity と分ける。repo-wide validation は全 current 義務を評価する。readiness probe での選別と段階 ladder は retire し、評価の軸別進捗を report の集計で提供する。
 
-検証コマンドは合格 0、評価済み違反または不正入力 1、I/O・Git 読取・内部処理失敗 2。inspection は report を生成できれば 0、評価状態を payload に載せる。severity を違いとして持つ診断は事実の評価後に一箇所で決める。 [Q001–Q005 の実装](https://github.com/ugoite/mitase/blob/ad69b1ee/crates/mitase-validation/src/quality.rs) · [v0.2.5 計画](https://github.com/ugoite/mitase/blob/ad69b1ee/docs/project/mitase-v0.2.5-spec-quality-plan.md)
+検証コマンドは合格 0、評価済み違反または不正入力 1、I/O・Git 読取・内部処理失敗 2。inspection は report を生成できれば 0、評価状態を payload に載せる。severity を違いとして持つ診断は事実の評価後に一箇所で決める。 [Q001–Q005 の実装](https://github.com/ugoite/mitase/blob/ad69b1ee/crates/mitase-validation/src/quality.rs) · [archived v0.2.5 plan](https://github.com/ugoite/mitase/blob/ad69b1ee/docs/project/mitase-v0.2.5-spec-quality-plan.md)
 
 ## 5. 一つの評価経路と public surfaces
 

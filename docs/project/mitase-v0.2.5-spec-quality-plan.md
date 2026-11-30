@@ -1,12 +1,13 @@
 ---
 title: "Mitase v0.2.5 spec quality plan"
-description: "Staged delivery plan for Meaningful Specification Quality (Q001-Q005)."
+description: "Archived v0.2.5 quality-delivery plan retained as historical project context."
 sidebar_position: 5
 ---
 
 # Mitase v0.2.5 spec quality plan
 
-**Status:** active delivery plan, not a completion claim.
+**Status:** Archived historical plan for the completed v0.2.5 release. Current
+product decisions are recorded in ADR 0005–0008 and current release records.
 **Scope:** `ugoite/mitase` v0.2.5 implementation; Ugoite adoption follows only
 after the official immutable release.
 **Source of truth:** `docs/project/mitase-re-foundation-freeze.md`, applicable
