@@ -1,7 +1,7 @@
 {
   "workspace": ["frontend", "docsite", "e2e", "tools"],
   "tasks": {
-    "test": "deno test -A tools/*_test.ts && deno task --cwd frontend:test && deno task --cwd docsite:test",
+    "test": "deno test -A tools/*_test.ts && deno task frontend:test && deno task docsite:test",
     "frontend:test": "deno task --cwd frontend test",
     "docsite:test": "deno task --cwd docsite test",
     "e2e:portable": "deno task --cwd e2e test --grep @portable"

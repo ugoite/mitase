@@ -348,7 +348,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     let generator = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("scripts/acceptance/generate-ugoite-multirunner-inventory.py");
     let generated = ProcessCommand::new("python3")
-        .arg(generator)
+        .arg(&generator)
         .arg("--workspace")
         .arg(repository.path())
         .arg("--output")
@@ -486,6 +486,39 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     assert_eq!(
         checker["entrypoint"]["selector"]["name"],
         "check_wasm_parity"
+    );
+
+    let deno_config_path = repository.path().join("deno.json");
+    let deno_config = fs::read_to_string(&deno_config_path).unwrap();
+    let invalid_deno_config =
+        deno_config.replace("deno task frontend:test", "deno task --cwd frontend:test");
+    assert_ne!(invalid_deno_config, deno_config);
+    fs::write(&deno_config_path, invalid_deno_config).unwrap();
+    for args in [
+        vec!["add", "deno.json"],
+        vec!["commit", "-qm", "invalid Deno task fixture"],
+    ] {
+        assert!(
+            ProcessCommand::new("git")
+                .args(args)
+                .current_dir(repository.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let invalid = ProcessCommand::new("python3")
+        .arg(&generator)
+        .arg("--workspace")
+        .arg(repository.path())
+        .arg("--output")
+        .arg(evidence.path().join("invalid-test-inventory.json"))
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("root Deno test task must invoke the frontend and docsite workspace tasks")
     );
 }
 

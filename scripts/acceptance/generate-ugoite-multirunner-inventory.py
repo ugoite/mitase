@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import struct
 import subprocess
 import tomllib
@@ -31,6 +32,26 @@ def runner_version(root: Path, project: str, package: str, task_command: str) ->
     if not version or version == import_spec:
         raise ValueError(f"{project} does not pin {package} in its imports")
     return version
+
+
+def validate_deno_workspace_tasks(root: Path) -> None:
+    tasks = json.loads((root / "deno.json").read_text(encoding="utf-8")).get("tasks", {})
+    steps = tasks.get("test", "").split(" && ")
+    if steps != [
+        "deno test -A tools/*_test.ts",
+        "deno task frontend:test",
+        "deno task docsite:test",
+    ]:
+        raise ValueError("root Deno test task must invoke the frontend and docsite workspace tasks")
+
+    for name, cwd in [
+        ("frontend:test", "frontend"),
+        ("docsite:test", "docsite"),
+        ("e2e:portable", "e2e"),
+    ]:
+        command = shlex.split(tasks.get(name, ""))
+        if command[:4] != ["deno", "task", "--cwd", cwd] or len(command) < 5:
+            raise ValueError(f"root Deno task {name} must select its cwd and a task name")
 
 
 def discovered_test_records(
@@ -111,6 +132,7 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
     if len(revision) not in {40, 64} or any(char not in "0123456789abcdefABCDEF" for char in revision):
         raise ValueError("revision must be a full hexadecimal Git object id")
 
+    validate_deno_workspace_tasks(root)
     vitest_version = runner_version(root, "frontend/deno.json", "vitest", "vitest run")
     docsite_vitest_version = runner_version(root, "docsite/deno.json", "vitest", "vitest run")
     playwright_version = runner_version(
