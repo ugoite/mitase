@@ -744,6 +744,7 @@ name = "mitase-inventory"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "globset",
  "mitase-project-model",
  "mitase-spec-model",
  "proc-macro2",

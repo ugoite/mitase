@@ -48,7 +48,7 @@ pub enum VerificationAssessmentReason {
     CatalogAbsent,
     NotCurrentExactTarget,
     ConditionalTarget,
-    NotNativeTest,
+    NotProofOwnerTarget,
     CriterionNotFound,
     ProofNotFound,
     MissingCriterionClaim,
@@ -66,8 +66,8 @@ pub struct VerificationAssessment {
     pub reason: Option<VerificationAssessmentReason>,
 }
 
-/// One canonical native test identity and all authored aliases that resolve
-/// to it. Aliases do not create additional proof owners.
+/// One canonical native test or trusted checker identity and all authored
+/// aliases that resolve to it. Aliases do not create additional proof owners.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProofOwnerAssessment {
@@ -2148,8 +2148,10 @@ fn push_proof_diagnostic(
     criterion: SpecAnchor,
 ) {
     let mut diagnostic = Diagnostic::warning(rule, message, path);
-    diagnostic.help =
-        Some("add one exact implementation relation and one eligible native test owner".into());
+    diagnostic.help = Some(
+        "add one exact implementation relation and one eligible test or trusted checker owner"
+            .into(),
+    );
     diagnostic.set_subject_anchor(&criterion);
     diagnostic = diagnostic.with_next_read("show", criterion.item.to_string());
     out.push(diagnostic);
@@ -2806,11 +2808,14 @@ fn check_kind(
     }
 }
 
-fn is_native_test_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool {
+fn is_proof_owner_target(index: &SpecIndex, reference: &BoundTargetRef) -> bool {
     index.target_to_artifact.contains_key(reference)
-        && index
-            .target(reference)
-            .is_some_and(|target| matches!(&target.selector, Selector::Test { .. }))
+        && index.target(reference).is_some_and(|target| {
+            matches!(
+                &target.selector,
+                Selector::Test { .. } | Selector::Check { .. }
+            )
+        })
 }
 
 /// Assess one declared verification relationship without running the linked
@@ -2895,10 +2900,10 @@ fn assess_verification_reference(
             Some(VerificationAssessmentReason::NotCurrentExactTarget),
         );
     }
-    if !is_native_test_target(index, verification) {
+    if !is_proof_owner_target(index, verification) {
         return base(
             VerificationAssessmentStatus::Invalid,
-            Some(VerificationAssessmentReason::NotNativeTest),
+            Some(VerificationAssessmentReason::NotProofOwnerTarget),
         );
     }
 
@@ -3249,7 +3254,10 @@ fn validate_targets(
                     ctx,
                     out,
                     "MITASE-PROOF-002",
-                    format!("proof {} has no valid native test owner", proof.proof.id),
+                    format!(
+                        "proof {} has no valid test or trusted checker owner",
+                        proof.proof.id
+                    ),
                     &path,
                     obligation.criterion.clone(),
                 );
@@ -3636,6 +3644,101 @@ fn proof() { assert!(true); }
             .expect("implicit current obligation");
         assert!(obligation.has_one_owner());
         assert_eq!(obligation.proofs[0].owners[0].targets.len(), 1);
+    }
+
+    #[test]
+    fn exact_external_checker_can_own_an_implicit_proof_without_becoming_a_runner() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("spec")).unwrap();
+        fs::create_dir_all(tempdir.path().join("tools")).unwrap();
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [spec], excludes: [] }\n",
+                "inventory:\n  active_profile: default\n  profiles:\n",
+                "    - id: default\n      providers:\n",
+                "        typescript: { roots: [tools] }\n",
+                "validation: { preset: standard }\n",
+            ),
+        )
+        .unwrap();
+        let manifest = "[tasks.\"check:wasm:parity\"]\nrun = \"deno task parity\"\n";
+        let source = "export function verify_wasm_parity() { return true; }\n";
+        fs::write(tempdir.path().join("mise.toml"), manifest).unwrap();
+        fs::write(tempdir.path().join("tools/parity.ts"), source).unwrap();
+        fs::write(
+            tempdir.path().join("spec/check.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-CHECK-001:\n",
+                "    statement: The shipped WebAssembly artifact preserves parity.\n",
+                "    implements: tools/parity.ts#symbol=verify_wasm_parity\n",
+                "    verifies: mise.toml#check=check:wasm:parity\n",
+            ),
+        )
+        .unwrap();
+        let manifest_path = mitase_spec_model::RepoPath::new("mise.toml").unwrap();
+        let source_path = mitase_spec_model::RepoPath::new("tools/parity.ts").unwrap();
+        let inputs = vec![
+            mitase_inventory::inventory_file_digest(manifest_path.clone(), manifest.as_bytes()),
+            mitase_inventory::inventory_file_digest(source_path.clone(), source.as_bytes()),
+        ];
+        let revision = "0123456789012345678901234567890123456789";
+        let inventory = mitase_inventory::ExternalTestInventory {
+            schema: mitase_inventory::INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![mitase_inventory::InventorySnapshot {
+                revision: revision.into(),
+                profile: "default".into(),
+                fingerprint: mitase_inventory::inventory_snapshot_fingerprint(&inputs).unwrap(),
+                collections: vec![],
+                checkers: vec![mitase_inventory::ExternalCheckerCollection {
+                    provider: "mise".into(),
+                    provider_version: "2026.11".into(),
+                    inputs,
+                    checkers: vec![mitase_inventory::ExternalCheckerRecord {
+                        manifest: manifest_path,
+                        name: "check:wasm:parity".into(),
+                        entrypoint: mitase_inventory::ExternalCheckerEntrypoint {
+                            adapter: "typescript".into(),
+                            path: source_path,
+                            selector: Selector::Symbol {
+                                name: "verify_wasm_parity".into(),
+                            },
+                        },
+                        location: mitase_inventory::InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 2,
+                        },
+                        applicability: mitase_inventory::InventoryTestApplicability::Active,
+                    }],
+                }],
+            }],
+        };
+        let workspace = SpecWorkspace::load_with_test_inventory(
+            tempdir.path(),
+            Some(inventory),
+            Some(revision.into()),
+        )
+        .expect("workspace with exact checker inventory");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(
+            verification_diagnostics(&result).is_empty(),
+            "{:#?}",
+            result.diagnostics
+        );
+        let criterion: SpecAnchor = "REQ-CHECK-001#criterion.default".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("implicit checker-owned obligation");
+        assert!(obligation.has_one_owner());
+        assert!(
+            obligation.proofs[0].owners[0]
+                .identity
+                .contains("::check::check:wasm:parity")
+        );
     }
 
     #[test]

@@ -61,7 +61,8 @@ workspaces remain valid. `MITASE-SCOPE-002` reports an ownership scope whose
 expansion exceeds its configured limit; the affected assessment is partial,
 and the preset controls its severity. `MITASE-PROOF-005` reports proof
 evidence whose applicability is unknown, such as a conditionally reachable
-native test. Unknown evidence is not counted as an owner.
+native test or externally collected checker. Unknown evidence is not counted
+as an owner.
 
 ## Specification quality diagnostics
 

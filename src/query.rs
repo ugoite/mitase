@@ -97,6 +97,7 @@ pub struct GraphResult {
     pub inventory_profile: String,
     pub assessment_status: String,
     pub inventory_completeness: String,
+    pub inventory_partial_scopes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inventory_error: Option<String>,
     pub items: Vec<ShowResult>,
@@ -277,11 +278,14 @@ pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) ->
         } else {
             "complete".into()
         },
-        inventory_completeness: if index.inventory_error.is_some() {
+        inventory_completeness: if index.inventory_error.is_some()
+            || !index.external_inventory_partial_scopes.is_empty()
+        {
             "partial".into()
         } else {
             "complete".into()
         },
+        inventory_partial_scopes: index.external_inventory_partial_scopes.clone(),
         inventory_error: index.inventory_error.clone(),
         items,
         artifacts: index.artifact_units.clone(),
@@ -1270,6 +1274,24 @@ fn verification_reason_label(reason: VerificationAssessmentReason) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_reports_partial_external_inventory_scopes() {
+        let workspace = mitase_workspace::SpecWorkspace::load(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/acceptance/valid-web-app-v3"
+        ))
+        .expect("acceptance workspace");
+        let mut index = workspace.index().expect("index");
+        index.external_inventory_partial_scopes = vec!["vitest under frontend".into()];
+
+        let result = graph(&workspace, &index, "snapshot");
+
+        assert_eq!(result.assessment_status, "partial");
+        assert_eq!(result.inventory_completeness, "partial");
+        assert_eq!(result.inventory_partial_scopes, ["vitest under frontend"]);
+        assert_eq!(result.inventory_error, None);
+    }
 
     #[test]
     fn list_text_uses_two_line_rows_and_preserves_context() {

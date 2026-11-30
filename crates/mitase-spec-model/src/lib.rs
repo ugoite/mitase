@@ -317,6 +317,9 @@ pub enum ExactSelector {
         #[serde(default, skip_serializing_if = "TestQualifiers::is_empty")]
         qualifiers: TestQualifiers,
     },
+    Check {
+        name: String,
+    },
     Operation {
         method: String,
         path: String,
@@ -341,11 +344,18 @@ pub struct TestQualifiers {
     pub suite: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<RepoPath>,
+    /// Native runner/framework, used only when a source file is collected by
+    /// more than one test provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
 }
 
 impl TestQualifiers {
     fn is_empty(&self) -> bool {
-        self.harness.is_none() && self.suite.is_empty() && self.project.is_none()
+        self.harness.is_none()
+            && self.suite.is_empty()
+            && self.project.is_none()
+            && self.runner.is_none()
     }
 }
 

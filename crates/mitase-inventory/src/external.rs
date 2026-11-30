@@ -1,0 +1,976 @@
+use super::{
+    ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind, NativeTestIdentity,
+    SourceSpan,
+};
+use anyhow::{Context, Result, bail};
+use mitase_spec_model::{ExactSelector, RepoPath};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+pub const INVENTORY_SNAPSHOT_SCHEMA: &str = "mitase/test-inventory/v1";
+pub const MAX_EXTERNAL_TEST_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
+
+const MAX_TESTS: usize = 500_000;
+
+/// A bounded, read-only snapshot supplied by a repository's existing runner
+/// or CI. It contains declarations and selection facts, never test results or
+/// authored specification relations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalTestInventory {
+    pub schema: String,
+    pub snapshots: Vec<InventorySnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventorySnapshot {
+    /// The immutable repository revision from which the runner collected the
+    /// inventory. Current files are also hashed before records are accepted.
+    pub revision: String,
+    pub profile: String,
+    pub fingerprint: String,
+    pub collections: Vec<ExternalTestCollection>,
+    #[serde(default)]
+    pub checkers: Vec<ExternalCheckerCollection>,
+}
+
+/// Exact CI check registrations whose implementation entrypoint was resolved
+/// by an external repository tool. Mitase validates identities and snapshot
+/// hashes; it never runs the task or checker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalCheckerCollection {
+    pub provider: String,
+    pub provider_version: String,
+    pub inputs: Vec<InventoryFileDigest>,
+    pub checkers: Vec<ExternalCheckerRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalCheckerRecord {
+    pub manifest: RepoPath,
+    /// Exact task/check name, for example `check:wasm:composition-parity`.
+    pub name: String,
+    pub entrypoint: ExternalCheckerEntrypoint,
+    pub location: InventoryTestLocation,
+    pub applicability: InventoryTestApplicability,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalCheckerEntrypoint {
+    pub adapter: String,
+    pub path: RepoPath,
+    pub selector: ExactSelector,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalTestCollection {
+    pub provider: String,
+    pub provider_version: String,
+    pub root: RepoPath,
+    /// `complete` means every source file admitted by this provider under
+    /// `root` is represented in `source_files` and the runner listing is
+    /// complete for the recorded selection. Partial collections never make
+    /// an active proof owner.
+    pub completeness: InventoryCompleteness,
+    pub source_files: Vec<InventoryFileDigest>,
+    pub inputs: Vec<InventoryFileDigest>,
+    pub tests: Vec<ExternalTestRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InventoryCompleteness {
+    Complete,
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryFileDigest {
+    pub path: RepoPath,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalTestRecord {
+    pub path: RepoPath,
+    pub name: String,
+    #[serde(default)]
+    pub suite: Vec<String>,
+    #[serde(default)]
+    pub project: Option<RepoPath>,
+    #[serde(default)]
+    pub harness: Option<String>,
+    pub location: InventoryTestLocation,
+    pub applicability: InventoryTestApplicability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InventoryTestApplicability {
+    Active,
+    Inactive,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryTestLocation {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+impl ExternalTestInventory {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_EXTERNAL_TEST_INVENTORY_BYTES {
+            bail!("external test inventory exceeds {MAX_EXTERNAL_TEST_INVENTORY_BYTES} bytes");
+        }
+        let inventory: Self =
+            serde_json::from_slice(bytes).context("parse external test inventory")?;
+        inventory.validate()?;
+        Ok(inventory)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.schema != INVENTORY_SNAPSHOT_SCHEMA {
+            bail!("external test inventory schema must be {INVENTORY_SNAPSHOT_SCHEMA}");
+        }
+        if self.snapshots.is_empty() {
+            bail!("external test inventory has no snapshots");
+        }
+        for snapshot in &self.snapshots {
+            validate_revision(&snapshot.revision)?;
+            let files = snapshot_input_map(snapshot)?;
+            let files = files
+                .into_iter()
+                .map(|(path, sha256)| InventoryFileDigest { path, sha256 })
+                .collect::<Vec<_>>();
+            if inventory_snapshot_fingerprint(&files)? != snapshot.fingerprint {
+                bail!("external test inventory snapshot fingerprint does not match its inputs");
+            }
+            if snapshot.profile.trim().is_empty() {
+                bail!("external test inventory profile must not be empty");
+            }
+            let test_count = snapshot
+                .collections
+                .iter()
+                .map(|collection| collection.tests.len())
+                .sum::<usize>();
+            if test_count > MAX_TESTS {
+                bail!("external test inventory exceeds {MAX_TESTS} test declarations");
+            }
+            for collection in &snapshot.collections {
+                validate_collection(collection)?;
+            }
+            for collection in &snapshot.checkers {
+                validate_checker_collection(collection)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Select and verify one snapshot. `source_files` is the set already
+    /// admitted by the configured inventory providers for this repository
+    /// snapshot. File digests bind runner facts to the checked-out contents;
+    /// a complete collection trusts the external provider's declaration that
+    /// it listed every applicable test from the declared test source files.
+    pub fn resolve(
+        &self,
+        root: &Path,
+        profile: &str,
+        expected_revision: Option<&str>,
+        source_files: &BTreeSet<RepoPath>,
+        is_excluded: impl Fn(&RepoPath) -> bool,
+    ) -> Result<ResolvedExternalInventory> {
+        self.validate()?;
+        let mut matching = Vec::new();
+        let mut matching_profile = false;
+        for snapshot in &self.snapshots {
+            if snapshot.profile != profile {
+                continue;
+            }
+            matching_profile = true;
+            if expected_revision.is_some_and(|revision| revision != snapshot.revision) {
+                continue;
+            }
+            if snapshot_matches(root, snapshot, source_files, &is_excluded)? {
+                matching.push(snapshot);
+            }
+        }
+        if matching.is_empty() {
+            if !matching_profile {
+                bail!("external test inventory has no snapshot for profile {profile}");
+            }
+            if let Some(revision) = expected_revision {
+                bail!("external test inventory has no current snapshot for revision {revision}");
+            }
+            bail!(
+                "external test inventory is stale or does not cover the current source inventory"
+            );
+        }
+        let selected = matching[0];
+        if matching
+            .iter()
+            .skip(1)
+            .any(|candidate| *candidate != selected)
+        {
+            bail!(
+                "external test inventory has multiple snapshots for the current repository state"
+            );
+        }
+
+        let mut units = Vec::new();
+        let mut checker_entrypoints = Vec::new();
+        let mut partial_scopes = Vec::new();
+        let mut identities = BTreeSet::new();
+        for collection in &selected.collections {
+            if collection.completeness == InventoryCompleteness::Partial {
+                partial_scopes.push(format!(
+                    "{} under {}",
+                    collection.provider,
+                    collection.root.to_string_lossy()
+                ));
+            }
+            for record in &collection.tests {
+                let unit = record_to_unit(root, collection, record)?;
+                if !identities.insert(unit.identity.clone()) {
+                    bail!("external test inventory repeats identity {}", unit.identity);
+                }
+                units.push(unit);
+            }
+        }
+        for collection in &selected.checkers {
+            for checker in &collection.checkers {
+                let unit = checker_to_unit(collection, checker, root)?;
+                if !identities.insert(unit.identity.clone()) {
+                    bail!("external inventory repeats identity {}", unit.identity);
+                }
+                checker_entrypoints.push(checker.entrypoint.clone());
+                units.push(unit);
+            }
+        }
+        units.sort_by(|left, right| {
+            (left.path.to_string_lossy(), left.identity.as_str())
+                .cmp(&(right.path.to_string_lossy(), right.identity.as_str()))
+        });
+        partial_scopes.sort();
+        Ok(ResolvedExternalInventory {
+            revision: selected.revision.clone(),
+            units,
+            partial_scopes,
+            checker_entrypoints,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedExternalInventory {
+    pub revision: String,
+    pub units: Vec<ArtifactUnit>,
+    pub partial_scopes: Vec<String>,
+    pub checker_entrypoints: Vec<ExternalCheckerEntrypoint>,
+}
+
+fn validate_revision(revision: &str) -> Result<()> {
+    if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        bail!("external test inventory revision must be a full hexadecimal object id");
+    }
+    Ok(())
+}
+
+fn validate_collection(collection: &ExternalTestCollection) -> Result<()> {
+    if collection.provider.trim().is_empty() || collection.provider_version.trim().is_empty() {
+        bail!("external test inventory provider and version must not be empty");
+    }
+    if collection.root.as_path().is_absolute() {
+        bail!("external test inventory root must be repository-relative");
+    }
+    validate_file_digests(&collection.source_files, "source_files")?;
+    validate_file_digests(&collection.inputs, "inputs")?;
+    if collection.source_files.is_empty() {
+        bail!("external test inventory collection must declare source_files");
+    }
+    if collection.inputs.is_empty() {
+        bail!("external test inventory collection must declare runner configuration inputs");
+    }
+    if collection
+        .source_files
+        .iter()
+        .any(|file| !file.path.as_path().starts_with(collection.root.as_path()))
+    {
+        bail!("external test inventory source_files must be inside collection root");
+    }
+    let sources = collection
+        .source_files
+        .iter()
+        .map(|file| file.path.clone())
+        .collect::<BTreeSet<_>>();
+    let mut identities = BTreeSet::new();
+    for test in &collection.tests {
+        if !sources.contains(&test.path) {
+            bail!(
+                "external test {} is outside collection source_files",
+                test.path.to_string_lossy()
+            );
+        }
+        if !test.path.as_path().starts_with(collection.root.as_path()) {
+            bail!(
+                "external test {} is outside collection root",
+                test.path.to_string_lossy()
+            );
+        }
+        if test.name.trim().is_empty() || test.suite.iter().any(|part| part.trim().is_empty()) {
+            bail!("external test identity must not contain empty names");
+        }
+        if test.location.start_line == 0 || test.location.end_line < test.location.start_line {
+            bail!("external test source location is invalid");
+        }
+        if let Some(project) = &test.project
+            && !collection.inputs.iter().any(|input| &input.path == project)
+        {
+            bail!("external test project metadata must be included in inventory inputs");
+        }
+        let key = (
+            test.path.clone(),
+            test.name.clone(),
+            test.suite.clone(),
+            test.project.clone(),
+            test.harness.clone(),
+        );
+        if !identities.insert(key) {
+            bail!("external test collection contains duplicate native identities");
+        }
+    }
+    Ok(())
+}
+
+fn validate_checker_collection(collection: &ExternalCheckerCollection) -> Result<()> {
+    if collection.provider != "mise" {
+        bail!("external checker provider must be mise");
+    }
+    if collection.provider_version.trim().is_empty() {
+        bail!("external checker provider version must not be empty");
+    }
+    validate_file_digests(&collection.inputs, "checker inputs")?;
+    let inputs = collection
+        .inputs
+        .iter()
+        .map(|input| input.path.clone())
+        .collect::<BTreeSet<_>>();
+    let mut identities = BTreeSet::new();
+    for checker in &collection.checkers {
+        if checker.manifest != RepoPath::new("mise.toml").unwrap() {
+            bail!("external checker manifest must be the repository mise.toml");
+        }
+        if !inputs.contains(&checker.manifest) || !inputs.contains(&checker.entrypoint.path) {
+            bail!("external checker manifest and entrypoint must be included in checker inputs");
+        }
+        if checker.name.trim().is_empty() || checker.name.chars().any(char::is_whitespace) {
+            bail!("external checker name must be a non-empty exact task identity");
+        }
+        if !matches!(checker.entrypoint.selector, ExactSelector::Symbol { .. }) {
+            bail!("external checker entrypoint must use an exact symbol selector");
+        }
+        if !matches!(checker.location.start_line, 1..)
+            || checker.location.end_line < checker.location.start_line
+        {
+            bail!("external checker source location is invalid");
+        }
+        let key = (checker.manifest.clone(), checker.name.clone());
+        if !identities.insert(key) {
+            bail!("external checker collection contains duplicate task identities");
+        }
+    }
+    Ok(())
+}
+
+fn validate_file_digests(files: &[InventoryFileDigest], field: &str) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for file in files {
+        if file.path.as_path().is_absolute() {
+            bail!("external test inventory {field} path must be repository-relative");
+        }
+        if !seen.insert(file.path.clone()) {
+            bail!("external test inventory {field} contains duplicate paths");
+        }
+        if !valid_sha256(&file.sha256) {
+            bail!("external test inventory {field} contains an invalid SHA-256 digest");
+        }
+    }
+    Ok(())
+}
+
+fn valid_sha256(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn snapshot_matches(
+    root: &Path,
+    snapshot: &InventorySnapshot,
+    admitted_sources: &BTreeSet<RepoPath>,
+    is_excluded: &impl Fn(&RepoPath) -> bool,
+) -> Result<bool> {
+    let canonical_root = root
+        .canonicalize()
+        .context("canonicalize repository root for external test inventory")?;
+    for collection in &snapshot.collections {
+        let declared_sources = collection
+            .source_files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect::<BTreeSet<_>>();
+        // `source_files` is the runner's exact collection, not every JS/TS
+        // source in the project. A complete runner collection may exclude
+        // ordinary application modules, so compare membership per declared
+        // test source instead of equating it to the language inventory.
+        if declared_sources
+            .iter()
+            .any(|path| !admitted_sources.contains(path))
+        {
+            return Ok(false);
+        }
+        if declared_sources.iter().any(is_excluded) {
+            bail!("external test inventory includes an excluded source path");
+        }
+        for file in collection.source_files.iter().chain(&collection.inputs) {
+            if is_excluded(&file.path) {
+                bail!("external test inventory includes an excluded input path");
+            }
+            let absolute_path = root.join(file.path.as_path());
+            let canonical_file = match absolute_path.canonicalize() {
+                Ok(path) => path,
+                Err(_) => return Ok(false),
+            };
+            if !canonical_file.starts_with(&canonical_root) {
+                bail!("external test inventory input escapes the repository through a symlink");
+            }
+            let bytes = match fs::read(&canonical_file) {
+                Ok(bytes) => bytes,
+                Err(_) => return Ok(false),
+            };
+            if sha256(&bytes) != file.sha256 {
+                return Ok(false);
+            }
+        }
+    }
+    for collection in &snapshot.checkers {
+        for file in &collection.inputs {
+            if is_excluded(&file.path) {
+                bail!("external checker inventory includes an excluded input path");
+            }
+            let absolute_path = root.join(file.path.as_path());
+            let canonical_file = match absolute_path.canonicalize() {
+                Ok(path) => path,
+                Err(_) => return Ok(false),
+            };
+            if !canonical_file.starts_with(&canonical_root) {
+                bail!("external checker input escapes the repository through a symlink");
+            }
+            let bytes = match fs::read(&canonical_file) {
+                Ok(bytes) => bytes,
+                Err(_) => return Ok(false),
+            };
+            if sha256(&bytes) != file.sha256 {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn record_to_unit(
+    root: &Path,
+    collection: &ExternalTestCollection,
+    record: &ExternalTestRecord,
+) -> Result<ArtifactUnit> {
+    let adapter = source_adapter(&record.path)?;
+    let path = root.join(record.path.as_path());
+    let bytes = fs::read(&path).with_context(|| {
+        format!(
+            "read external test source {}",
+            record.path.to_string_lossy()
+        )
+    })?;
+    let source = std::str::from_utf8(&bytes).with_context(|| {
+        format!(
+            "external test source {} is not UTF-8",
+            record.path.to_string_lossy()
+        )
+    })?;
+    let (byte_start, byte_end) = line_range(source, record.location)?;
+    let excerpt = source
+        .get(byte_start..byte_end)
+        .context("external test source location is not on UTF-8 boundaries")?;
+    let native_test = NativeTestIdentity {
+        provider: collection.provider.clone(),
+        name: record.name.clone(),
+        suite: record.suite.clone(),
+        project: record.project.clone(),
+        harness: record.harness.clone(),
+    };
+    let identity_json = serde_json::to_string(&native_test)?;
+    let identity = format!(
+        "{adapter}:{}::test::{identity_json}",
+        record.path.to_string_lossy()
+    );
+    let reachability = match (record.applicability, collection.completeness) {
+        (InventoryTestApplicability::Inactive, _) => ArtifactReachability::Inactive,
+        (InventoryTestApplicability::Active, InventoryCompleteness::Complete) => {
+            ArtifactReachability::Active
+        }
+        _ => ArtifactReachability::Conditional {
+            profile: format!("{}:{}", snapshot_scope_label(collection), "applicability"),
+        },
+    };
+    Ok(ArtifactUnit {
+        adapter: adapter.into(),
+        path: record.path.clone(),
+        identity,
+        kind: ArtifactUnitKind::Symbol,
+        exposure: ArtifactExposure::Test,
+        reachability,
+        span: SourceSpan {
+            byte_start,
+            byte_end,
+            line_start: record.location.start_line,
+            line_end: record.location.end_line,
+        },
+        digest: sha256(excerpt.as_bytes()),
+        structural_digest: sha256(record.name.as_bytes()),
+        native_test: Some(native_test),
+    })
+}
+
+fn checker_to_unit(
+    collection: &ExternalCheckerCollection,
+    checker: &ExternalCheckerRecord,
+    root: &Path,
+) -> Result<ArtifactUnit> {
+    let bytes = fs::read(root.join(checker.manifest.as_path())).with_context(|| {
+        format!(
+            "read external checker manifest {}",
+            checker.manifest.to_string_lossy()
+        )
+    })?;
+    let source = std::str::from_utf8(&bytes).context("mise.toml is not UTF-8")?;
+    let (byte_start, byte_end) = line_range(source, checker.location)?;
+    let excerpt = source
+        .get(byte_start..byte_end)
+        .context("external checker location is not on UTF-8 boundaries")?;
+    let reachability = match checker.applicability {
+        InventoryTestApplicability::Active => ArtifactReachability::Active,
+        InventoryTestApplicability::Inactive => ArtifactReachability::Inactive,
+        InventoryTestApplicability::Unknown => ArtifactReachability::Conditional {
+            profile: format!("{}:{}", collection.provider, checker.name),
+        },
+    };
+    Ok(ArtifactUnit {
+        adapter: "declared".into(),
+        path: checker.manifest.clone(),
+        identity: format!(
+            "declared:{}::check::{}",
+            checker.manifest.to_string_lossy(),
+            checker.name
+        ),
+        kind: ArtifactUnitKind::Checker,
+        exposure: ArtifactExposure::Support,
+        reachability,
+        span: SourceSpan {
+            byte_start,
+            byte_end,
+            line_start: checker.location.start_line,
+            line_end: checker.location.end_line,
+        },
+        digest: sha256(excerpt.as_bytes()),
+        structural_digest: sha256(checker.name.as_bytes()),
+        native_test: None,
+    })
+}
+
+fn snapshot_scope_label(collection: &ExternalTestCollection) -> String {
+    format!(
+        "{} under {}",
+        collection.provider,
+        collection.root.to_string_lossy()
+    )
+}
+
+fn source_adapter(path: &RepoPath) -> Result<&'static str> {
+    match path
+        .as_path()
+        .extension()
+        .and_then(|extension| extension.to_str())
+    {
+        Some("js" | "jsx" | "mjs" | "cjs") => Ok("javascript"),
+        Some("ts" | "tsx" | "mts" | "cts") => Ok("typescript"),
+        _ => bail!("external native test source has an unsupported language extension"),
+    }
+}
+
+fn line_range(source: &str, location: InventoryTestLocation) -> Result<(usize, usize)> {
+    let mut start = None;
+    let mut end = None;
+    let mut offset = 0;
+    for (index, line) in source.split_inclusive('\n').enumerate() {
+        let line_number = index + 1;
+        if line_number == location.start_line {
+            start = Some(offset);
+        }
+        if line_number == location.end_line {
+            end = Some(offset + line.trim_end_matches(['\r', '\n']).len());
+            break;
+        }
+        offset += line.len();
+    }
+    match (start, end) {
+        (Some(start), Some(end)) if end >= start => Ok((start, end)),
+        _ => bail!("external test source location is outside the source file"),
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    mitase_spec_model::format_sha256(digest)
+}
+
+/// Compute the source/configuration fingerprint used in inventory fixtures
+/// and external collectors. Paths must be unique and already normalized.
+pub fn inventory_snapshot_fingerprint(files: &[InventoryFileDigest]) -> Result<String> {
+    validate_file_digests(files, "fingerprint inputs")?;
+    let mut ordered = files.iter().collect::<Vec<_>>();
+    ordered.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut hasher = Sha256::new();
+    for file in ordered {
+        let path = file.path.to_string_lossy();
+        hasher.update((path.len() as u64).to_be_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update(file.sha256.as_bytes());
+    }
+    Ok(mitase_spec_model::format_sha256(hasher.finalize()))
+}
+
+/// Bind an external collection input to the exact bytes in a repository
+/// snapshot.
+pub fn inventory_file_digest(path: RepoPath, bytes: &[u8]) -> InventoryFileDigest {
+    InventoryFileDigest {
+        path,
+        sha256: sha256(bytes),
+    }
+}
+
+fn snapshot_input_map(snapshot: &InventorySnapshot) -> Result<BTreeMap<RepoPath, String>> {
+    let mut files = BTreeMap::new();
+    for collection in &snapshot.collections {
+        for file in collection.source_files.iter().chain(&collection.inputs) {
+            if let Some(previous) = files.insert(file.path.clone(), file.sha256.clone())
+                && previous != file.sha256
+            {
+                bail!(
+                    "external test inventory records conflicting digests for {}",
+                    file.path.to_string_lossy()
+                );
+            }
+        }
+    }
+    for collection in &snapshot.checkers {
+        for file in &collection.inputs {
+            if let Some(previous) = files.insert(file.path.clone(), file.sha256.clone())
+                && previous != file.sha256
+            {
+                bail!(
+                    "external test inventory records conflicting digests for {}",
+                    file.path.to_string_lossy()
+                );
+            }
+        }
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn file(path: &str, bytes: &[u8]) -> InventoryFileDigest {
+        InventoryFileDigest {
+            path: RepoPath::new(path).unwrap(),
+            sha256: sha256(bytes),
+        }
+    }
+
+    fn inventory(path: &str, source: &str) -> ExternalTestInventory {
+        let source_file = file(path, source.as_bytes());
+        let project_file = file("frontend/vitest.config.ts", b"export default {};\n");
+        ExternalTestInventory {
+            schema: INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![InventorySnapshot {
+                revision: "0123456789012345678901234567890123456789".into(),
+                profile: "default".into(),
+                fingerprint: inventory_snapshot_fingerprint(&[
+                    source_file.clone(),
+                    project_file.clone(),
+                ])
+                .unwrap(),
+                checkers: vec![],
+                collections: vec![ExternalTestCollection {
+                    provider: "vitest".into(),
+                    provider_version: "3.2.4".into(),
+                    root: RepoPath::new("frontend").unwrap(),
+                    completeness: InventoryCompleteness::Complete,
+                    source_files: vec![source_file],
+                    inputs: vec![project_file],
+                    tests: vec![ExternalTestRecord {
+                        path: RepoPath::new(path).unwrap(),
+                        name: "returns the saved value".into(),
+                        suite: vec!["save".into()],
+                        project: Some(RepoPath::new("frontend/vitest.config.ts").unwrap()),
+                        harness: None,
+                        location: InventoryTestLocation {
+                            start_line: 1,
+                            end_line: source.lines().count(),
+                        },
+                        applicability: InventoryTestApplicability::Active,
+                    }],
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn complete_external_collection_resolves_one_exact_active_identity() {
+        let temp = tempdir().unwrap();
+        let source =
+            "describe('save', () => {\n  test('returns the saved value', () => {});\n});\n";
+        fs::create_dir_all(temp.path().join("frontend")).unwrap();
+        fs::write(temp.path().join("frontend/save.test.ts"), source).unwrap();
+        fs::write(
+            temp.path().join("frontend/vitest.config.ts"),
+            b"export default {};\n",
+        )
+        .unwrap();
+        let inventory = inventory("frontend/save.test.ts", source);
+        let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+        let resolved = inventory
+            .resolve(temp.path(), "default", None, &sources, |_| false)
+            .unwrap();
+        assert_eq!(resolved.units.len(), 1);
+        let unit = &resolved.units[0];
+        assert_eq!(unit.native_test.as_ref().unwrap().provider, "vitest");
+        assert_eq!(unit.reachability, ArtifactReachability::Active);
+        assert_eq!(unit.span.line_start, 1);
+        assert_eq!(unit.span.line_end, 3);
+    }
+
+    #[test]
+    fn collection_requires_hashed_configuration_and_source_files_inside_its_root() {
+        let source = "test('returns the saved value', () => {});\n";
+
+        let mut without_configuration = inventory("frontend/save.test.ts", source);
+        without_configuration.snapshots[0].collections[0]
+            .inputs
+            .clear();
+        let input_files = snapshot_input_map(&without_configuration.snapshots[0]).unwrap();
+        without_configuration.snapshots[0].fingerprint = inventory_snapshot_fingerprint(
+            &input_files
+                .into_iter()
+                .map(|(path, sha256)| InventoryFileDigest { path, sha256 })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert!(without_configuration.validate().is_err());
+
+        let mut outside_root = inventory("frontend/save.test.ts", source);
+        let file = &mut outside_root.snapshots[0].collections[0].source_files[0];
+        file.path = RepoPath::new("other/save.test.ts").unwrap();
+        outside_root.snapshots[0].collections[0].tests[0].path =
+            RepoPath::new("other/save.test.ts").unwrap();
+        let input_files = snapshot_input_map(&outside_root.snapshots[0]).unwrap();
+        outside_root.snapshots[0].fingerprint = inventory_snapshot_fingerprint(
+            &input_files
+                .into_iter()
+                .map(|(path, sha256)| InventoryFileDigest { path, sha256 })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert!(outside_root.validate().is_err());
+    }
+
+    #[test]
+    fn stale_source_or_incomplete_scope_cannot_become_an_active_owner() {
+        let temp = tempdir().unwrap();
+        let source = "test('returns the saved value', () => {});\n";
+        fs::create_dir_all(temp.path().join("frontend")).unwrap();
+        fs::write(temp.path().join("frontend/save.test.ts"), "changed\n").unwrap();
+        fs::write(
+            temp.path().join("frontend/vitest.config.ts"),
+            b"export default {};\n",
+        )
+        .unwrap();
+        let stale_inventory = inventory("frontend/save.test.ts", source);
+        let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+        assert!(
+            stale_inventory
+                .resolve(temp.path(), "default", None, &sources, |_| false)
+                .is_err()
+        );
+
+        fs::write(temp.path().join("frontend/save.test.ts"), source).unwrap();
+        let mut inventory = inventory("frontend/save.test.ts", source);
+        inventory.snapshots[0].collections[0].completeness = InventoryCompleteness::Partial;
+        let resolved = inventory
+            .resolve(temp.path(), "default", None, &sources, |_| false)
+            .unwrap();
+        assert!(!matches!(
+            resolved.units[0].reachability,
+            ArtifactReachability::Active
+        ));
+        assert_eq!(resolved.partial_scopes.len(), 1);
+    }
+
+    #[test]
+    fn one_inventory_file_selects_the_exact_base_or_head_revision() {
+        let temp = tempdir().unwrap();
+        let source = "test('returns the saved value', () => {});\n";
+        fs::create_dir_all(temp.path().join("frontend")).unwrap();
+        fs::write(temp.path().join("frontend/save.test.ts"), source).unwrap();
+        fs::write(
+            temp.path().join("frontend/vitest.config.ts"),
+            "export default {};\n",
+        )
+        .unwrap();
+        let mut inventory = inventory("frontend/save.test.ts", source);
+        let mut head_snapshot = inventory.snapshots[0].clone();
+        head_snapshot.revision = "abcdef0123456789abcdef0123456789abcdef01".into();
+        inventory.snapshots.push(head_snapshot);
+        let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+
+        let base = inventory
+            .resolve(
+                temp.path(),
+                "default",
+                Some("0123456789012345678901234567890123456789"),
+                &sources,
+                |_| false,
+            )
+            .unwrap();
+        let head = inventory
+            .resolve(
+                temp.path(),
+                "default",
+                Some("abcdef0123456789abcdef0123456789abcdef01"),
+                &sources,
+                |_| false,
+            )
+            .unwrap();
+
+        assert_eq!(base.revision, "0123456789012345678901234567890123456789");
+        assert_eq!(head.revision, "abcdef0123456789abcdef0123456789abcdef01");
+        assert!(
+            inventory
+                .resolve(temp.path(), "default", None, &sources, |_| false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn external_checker_requires_exact_task_and_source_snapshot_identity() {
+        let temp = tempdir().unwrap();
+        let manifest = "[tasks.\"check:wasm:composition-parity\"]\nrun = \"deno task parity\"\n";
+        let source = "export function verify_wasm_parity() { return true; }\n";
+        fs::write(temp.path().join("mise.toml"), manifest).unwrap();
+        fs::create_dir_all(temp.path().join("tools")).unwrap();
+        fs::write(temp.path().join("tools/parity.ts"), source).unwrap();
+        let manifest_digest = file("mise.toml", manifest.as_bytes());
+        let source_digest = file("tools/parity.ts", source.as_bytes());
+        let inventory = ExternalTestInventory {
+            schema: INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![InventorySnapshot {
+                revision: "0123456789012345678901234567890123456789".into(),
+                profile: "default".into(),
+                fingerprint: inventory_snapshot_fingerprint(&[
+                    manifest_digest.clone(),
+                    source_digest.clone(),
+                ])
+                .unwrap(),
+                collections: vec![],
+                checkers: vec![ExternalCheckerCollection {
+                    provider: "mise".into(),
+                    provider_version: "2026.11".into(),
+                    inputs: vec![manifest_digest, source_digest],
+                    checkers: vec![ExternalCheckerRecord {
+                        manifest: RepoPath::new("mise.toml").unwrap(),
+                        name: "check:wasm:composition-parity".into(),
+                        entrypoint: ExternalCheckerEntrypoint {
+                            adapter: "typescript".into(),
+                            path: RepoPath::new("tools/parity.ts").unwrap(),
+                            selector: ExactSelector::Symbol {
+                                name: "verify_wasm_parity".into(),
+                            },
+                        },
+                        location: InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 2,
+                        },
+                        applicability: InventoryTestApplicability::Active,
+                    }],
+                }],
+            }],
+        };
+        let resolved = inventory
+            .resolve(temp.path(), "default", None, &BTreeSet::new(), |_| false)
+            .unwrap();
+        assert_eq!(resolved.units.len(), 1);
+        assert_eq!(resolved.units[0].kind, ArtifactUnitKind::Checker);
+        assert_eq!(
+            resolved.units[0].identity,
+            "declared:mise.toml::check::check:wasm:composition-parity"
+        );
+        assert_eq!(resolved.checker_entrypoints.len(), 1);
+    }
+
+    #[test]
+    fn duplicate_identity_and_unknown_fields_are_rejected() {
+        let source = "test('same', () => {});\n";
+        let mut inventory = inventory("frontend/save.test.ts", source);
+        let duplicate = inventory.snapshots[0].collections[0].tests[0].clone();
+        inventory.snapshots[0].collections[0].tests.push(duplicate);
+        assert!(ExternalTestInventory::parse(&serde_json::to_vec(&inventory).unwrap()).is_err());
+        assert!(
+            ExternalTestInventory::parse(
+                br#"{"schema":"mitase/test-inventory/v1","snapshots":[],"command":"deno test"}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn snapshot_fingerprint_is_order_independent_and_path_sensitive() {
+        let first = file("frontend/a.test.ts", b"a");
+        let second = file("frontend/b.test.ts", b"b");
+        assert_eq!(
+            inventory_snapshot_fingerprint(&[first.clone(), second.clone()]).unwrap(),
+            inventory_snapshot_fingerprint(&[second, first.clone()]).unwrap()
+        );
+        assert_ne!(
+            inventory_snapshot_fingerprint(&[first.clone()]).unwrap(),
+            inventory_snapshot_fingerprint(&[file("frontend/b.test.ts", b"a")]).unwrap()
+        );
+    }
+}

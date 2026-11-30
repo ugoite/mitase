@@ -1246,7 +1246,7 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                 .ok_or_else(|| NormalizationError::Invalid {
                     message: format!("invalid artifact qualifier in {value}"),
                 })?;
-        if !matches!(key, "provider" | "harness" | "suite" | "project") {
+        if !matches!(key, "provider" | "harness" | "suite" | "project" | "runner") {
             return Err(NormalizationError::Invalid {
                 message: format!("unknown artifact qualifier {key} in {value}"),
             });
@@ -1304,8 +1304,9 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                 "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
             );
             let has_harness = qualifiers.contains_key("harness");
-            let has_js_qualifier =
-                qualifiers.contains_key("suite") || qualifiers.contains_key("project");
+            let has_js_qualifier = qualifiers.contains_key("suite")
+                || qualifiers.contains_key("project")
+                || qualifiers.contains_key("runner");
             if (has_harness && !is_rust) || (has_js_qualifier && !is_js) {
                 return Err(NormalizationError::Invalid {
                     message: format!(
@@ -1350,10 +1351,21 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                     })
                 })
                 .transpose()?;
+            let runner = qualifiers
+                .get("runner")
+                .map(|raw| percent_decode(raw))
+                .transpose()?
+                .map(|runner| runner.trim().to_ascii_lowercase());
+            if runner.as_deref().is_some_and(str::is_empty) {
+                return Err(NormalizationError::Invalid {
+                    message: "runner qualifier must not be empty".into(),
+                });
+            }
             TestQualifiers {
                 harness,
                 suite,
                 project,
+                runner,
             }
         } else {
             TestQualifiers::default()
@@ -1377,6 +1389,7 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                 name: decoded,
                 qualifiers: test_qualifiers,
             },
+            "check" => ExactSelector::Check { name: decoded },
             "heading" => ExactSelector::Heading { value: decoded },
             "pointer" => ExactSelector::JsonPointer { value: decoded },
             "marker" => ExactSelector::Marker { value: decoded },
@@ -1428,6 +1441,7 @@ fn target_parts(
             "rs" => "rust",
             "ts" | "tsx" | "mts" | "cts" => "typescript",
             "js" | "jsx" | "mjs" | "cjs" => "javascript",
+            "toml" if matches!(reference.selector, ExactSelector::Check { .. }) => "declared",
             "md" | "mdx" => "markdown",
             "html" => "html",
             "json" => "json",
@@ -1479,8 +1493,13 @@ fn selector_key(selector: &ExactSelector) -> String {
                 key.push_str("&project=");
                 key.push_str(&percent_encode(&project.to_string_lossy()));
             }
+            if let Some(runner) = &qualifiers.runner {
+                key.push_str("&runner=");
+                key.push_str(&percent_encode(runner));
+            }
             key
         }
+        ExactSelector::Check { name } => format!("check={}", percent_encode(name)),
         ExactSelector::Heading { value } => format!("heading={}", percent_encode(value)),
         ExactSelector::JsonPointer { value } => format!("pointer={}", percent_encode(value)),
         ExactSelector::Marker { value } => format!("marker={}", percent_encode(value)),
@@ -1969,6 +1988,25 @@ mod tests {
             "tests/save.test.ts#test=restores&suite=Persistence%2FRecovery/Retry&project=apps%2Fweb%2Fpackage.json"
         );
 
+        let parsed = parse_artifact_ref("tests/save.test.ts#test=restores&runner=Vitest").unwrap();
+        let ExactSelector::Test { qualifiers, .. } = &parsed.selector else {
+            panic!("native test selector")
+        };
+        assert_eq!(qualifiers.runner.as_deref(), Some("vitest"));
+        assert_eq!(
+            parsed.canonical,
+            "tests/save.test.ts#test=restores&runner=vitest"
+        );
+
+        let parsed = parse_artifact_ref("mise.toml#check=check:wasm:composition-parity").unwrap();
+        assert_eq!(
+            parsed.selector,
+            ExactSelector::Check {
+                name: "check:wasm:composition-parity".into(),
+            }
+        );
+        assert_eq!(target_parts(&parsed).unwrap().2, "declared");
+
         let provider = parse_artifact_ref("Cargo.toml#file&provider=rust").unwrap();
         assert_eq!(target_parts(&provider).unwrap().2, "rust");
         assert_eq!(target_parts(&provider).unwrap().3.as_deref(), Some("rust"));
@@ -1977,9 +2015,11 @@ mod tests {
     #[test]
     fn artifact_ref_rejects_unknown_duplicate_and_meaningless_qualifiers() {
         for value in [
-            "tests/save.test.ts#test=restores&runner=vitest",
             "tests/save.test.ts#test=restores&suite=one&suite=two",
             "tests/save.test.ts#test=restores&provider=typescript&suite=one",
+            "mise.toml#check=check:wasm:parity&runner=mise",
+            "src/save.rs#test=restores&runner=vitest",
+            "tests/save.test.ts#test=restores&runner=%20%20",
             "src/save.rs#test=restores&suite=one",
             "tests/save.test.ts#symbol=save&suite=one",
         ] {

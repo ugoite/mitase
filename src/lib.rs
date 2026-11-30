@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mitase_authoring::{AuthoringDocument, NormalizationContract};
 use mitase_diagnostics::{Diagnostic, ValidationPhase, ValidationResult};
+use mitase_inventory::{ExternalTestInventory, MAX_EXTERNAL_TEST_INVENTORY_BYTES};
 use mitase_project_model::{
     ChangeBaseline, EffectiveProjectConfig, GitRef, is_legacy_config_source,
 };
@@ -25,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -369,12 +371,21 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
     let base_config_root = config_root(base_snapshot.path())?;
     let base_config = fs::read_to_string(base_config_root.join("mitase.yaml"))?;
     let base_legacy = is_legacy_config_source(&base_config);
+    let external_test_inventory = load_external_test_inventory(&repo)?;
     let base_workspace = if base_legacy {
         None
     } else {
-        Some(SpecWorkspace::load(base_snapshot.path())?)
+        Some(SpecWorkspace::load_with_test_inventory(
+            base_snapshot.path(),
+            external_test_inventory.clone(),
+            Some(base_sha.clone()),
+        )?)
     };
-    let head_workspace = SpecWorkspace::load(head_snapshot.path())?;
+    let head_workspace = SpecWorkspace::load_with_test_inventory(
+        head_snapshot.path(),
+        external_test_inventory,
+        Some(head_sha.clone()),
+    )?;
     let head_index = head_workspace.index()?;
     let base_index = base_workspace
         .as_ref()
@@ -808,7 +819,7 @@ fn load_workspace_or_report(
     format: Format,
     operation: &str,
 ) -> Result<Option<SpecWorkspace>> {
-    match SpecWorkspace::load(path) {
+    match load_workspace_with_external_test_inventory(path, None) {
         Ok(workspace) => Ok(Some(workspace)),
         Err(error) => {
             let Some(frontend) = error.downcast_ref::<FrontendDiagnosticError>() else {
@@ -839,6 +850,72 @@ fn load_workspace_or_report(
             }
             Ok(None)
         }
+    }
+}
+
+/// All repository-facing surfaces load external runner facts through the same
+/// workspace entry point. The path is an explicit ephemeral input supplied by
+/// repository tooling; Mitase never launches the runner that produced it.
+pub(crate) fn load_workspace_with_external_test_inventory(
+    path: impl AsRef<Path>,
+    revision_override: Option<String>,
+) -> Result<SpecWorkspace> {
+    let path = path.as_ref();
+    let inventory = load_external_test_inventory(path)?;
+    let revision =
+        revision_override.or_else(|| inventory.as_ref().and_then(|_| revision(path).ok()));
+    SpecWorkspace::load_with_test_inventory(path, inventory, revision)
+}
+
+fn load_external_test_inventory(repository_path: &Path) -> Result<Option<ExternalTestInventory>> {
+    let Some(path) = std::env::var_os("MITASE_TEST_INVENTORY").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let repository = git_output(repository_path, &["rev-parse", "--show-toplevel"])
+        .ok()
+        .and_then(|output| String::from_utf8(output).ok())
+        .map(|path| PathBuf::from(path.trim()));
+    if let Some(repository) = &repository {
+        let evidence_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let repository = repository
+            .canonicalize()
+            .unwrap_or_else(|_| repository.clone());
+        if evidence_path.starts_with(repository) {
+            return Err(inventory_input_error(
+                "external test inventory must live outside the repository checkout",
+            )
+            .into());
+        }
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .and_then(|file| {
+            file.take((MAX_EXTERNAL_TEST_INVENTORY_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| {
+            inventory_input_error(format!("could not read inventory file: {error}"))
+        })?;
+    ExternalTestInventory::parse(&bytes)
+        .map(Some)
+        .map_err(|error| inventory_input_error(error.to_string()).into())
+}
+
+fn inventory_input_error(message: impl Into<String>) -> FrontendDiagnosticError {
+    FrontendDiagnosticError {
+        diagnostic: FrontendDiagnostic {
+            code: "MITASE-INVENTORY-001".into(),
+            severity: FrontendSeverity::Error,
+            message: format!("external test inventory is unavailable: {}", message.into()),
+            path: "MITASE_TEST_INVENTORY".into(),
+            line: None,
+            column: None,
+            end_line: None,
+            end_column: None,
+            label: None,
+            candidates: vec![],
+            help: Some("regenerate the inventory from the current repository snapshot and native runner configuration".into()),
+        },
     }
 }
 

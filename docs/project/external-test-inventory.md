@@ -1,0 +1,94 @@
+---
+title: "External test inventory"
+description: "The snapshot contract for exact tests and trusted repository checkers."
+sidebar_position: 8
+---
+
+# External test inventory
+
+Mitase resolves ordinary native tests from repository inventory. When an
+existing runner selects tests dynamically or its configuration cannot be
+resolved statically, repository tooling can provide an external snapshot
+through `MITASE_TEST_INVENTORY`. The snapshot supplies exact declarations and
+selection facts; it does not supply test results, commands, assertions, or
+specification relations. Mitase validates the snapshot and never invokes the
+runner or checker that produced it.
+
+The file is ephemeral evidence and must be stored outside the repository
+checkout. A missing variable means no external inventory. A supplied file is
+read with a 32 MiB limit and an invalid or stale snapshot is an error; it does
+not silently weaken strict validation.
+
+## Snapshot contract
+
+The file is UTF-8 JSON with schema `mitase/test-inventory/v1` and one or more
+repository snapshots. Each snapshot has:
+
+| Field | Meaning |
+| --- | --- |
+| `revision` | Full 40- or 64-character Git object ID from which the external collector read repository state. |
+| `profile` | Mitase inventory profile ID. |
+| `fingerprint` | `sha256:` digest over all source/config input paths and file digests in the snapshot. |
+| `collections` | Test declarations grouped by provider, provider version, and repository-relative test root. |
+| `checkers` | Optional exact checker registrations collected from repository tooling. |
+
+Every file record contains a repository-relative `path` and a content digest
+formatted as `sha256:<64 hexadecimal digits>`. Test collections distinguish
+`source_files` (files from which the runner collected tests) from `inputs`
+(manifests and configuration that affect selection). Every test record names
+the exact file, native test name, optional suite/project/harness identity,
+one-based source line span, and applicability (`active`, `inactive`, or
+`unknown`). `complete` means the collector asserts that its listing contains
+every applicable test from the declared test source files; `partial` records
+can be inspected but cannot own a Proof. A test collection must include at
+least one hashed runner manifest or configuration input, and each declared
+test source file must sit under that collection's root.
+
+The fingerprint is computed by sorting the snapshot's unique file records by
+repository path, then hashing each path length as an unsigned 64-bit
+big-endian integer, the UTF-8 path bytes, and the ASCII `sha256:` digest bytes.
+The resulting SHA-256 is also formatted with the `sha256:` prefix. Repeated
+paths with differing digests are rejected. At resolution time Mitase checks
+the current bytes, workspace boundary, excludes, and revision. This binds the
+snapshot to its declared inputs; completeness remains the external
+collector's responsibility.
+
+For base/head reports, one file can hold snapshots for both revisions. The
+report resolves each against its own checkout and rejects a missing or stale
+side. An inventory file is not committed with source: CI should create it in
+its temporary workspace and set `MITASE_TEST_INVENTORY` for the Mitase process.
+
+## External checker registrations
+
+The `mise` collection records exact checks that are already registered in the
+repository's `mise.toml`. Each entry includes the exact task name, the exact
+manifest and source symbol that implements the check, a source span, and its
+applicability. `mise.toml` and the entrypoint source are hashed inputs. This
+allows authoring to refer to `mise.toml#check=<exact task name>` as a Proof
+owner without copying a shell command or its arguments into Mitase authoring.
+Mitase checks the identity and source binding; the external CI workflow owns
+execution and its result.
+
+The snapshot must not contain command strings, environment values, credentials,
+test outputs, assertions, or arbitrary task arguments. Collectors should emit
+only exact identities, source/configuration digests, locations, and static
+applicability. They remain repository tooling and are not part of the Mitase
+product.
+
+## Collection guidance
+
+- Use the runner's own collection or listing interface for exact test names,
+  suites, projects, and source locations. Do not infer identity from filenames
+  or test titles alone.
+- Include every runner configuration and manifest that controls selection in
+  `inputs`; include every declared test file in `source_files`.
+- Mark a collection `partial` when discovery omits dynamic or otherwise
+  unresolved tests. Do not label an uncertain test active.
+- Use `unknown` applicability when a test is discovered but the collector
+  cannot establish whether it participates in the selected profile.
+- Keep the generated file outside the checkout and regenerate it whenever the
+  revision or any listed source/configuration input changes.
+- Do not add a Mitase-specific runner, static config mirror, test list, or
+  exception to the repository manifest. Reuse the repository's existing
+  collection interface and provider metadata.
+

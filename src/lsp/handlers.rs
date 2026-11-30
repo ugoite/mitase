@@ -261,7 +261,7 @@ impl LspHandlers {
             .workspace_root
             .clone()
             .ok_or_else(|| LspError::internal("workspace not initialized"))?;
-        match SpecWorkspace::load(&root) {
+        match crate::load_workspace_with_external_test_inventory(&root, None) {
             Ok(workspace) => {
                 self.workspace = Some(workspace);
                 self.startup_diagnostics.clear();
