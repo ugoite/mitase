@@ -1,13 +1,13 @@
 ---
 title: "POL-RELATION-001"
-description: "Every current Criterion creates a proof obligation whose implementation and owner resolve from exact repository references."
+description: "Every current Criterion creates a proof obligation whose implementation, structural boundary, and owner resolve from exact repository relations."
 ---
 
 # POL-RELATION-001
 
 > Policy · `docs/mitase/specification.yaml`
 
-Every current Criterion creates a proof obligation whose implementation and owner resolve from exact repository references.
+Every current Criterion creates a proof obligation whose implementation, structural boundary, and owner resolve from exact repository relations.
 
 ## Anchors
 

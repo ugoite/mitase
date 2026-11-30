@@ -1,5 +1,10 @@
 # Mitase v0.3.0 実装・正式リリース計画
 
+> This is the v0.3.0 release contract. For the current v0.3.1 Proof boundary,
+> facet-report, and deterministic duplicate-diagnostic semantics, see [ADR
+> 0007](./adr-0007-canonical-proof-boundaries.md), which amends the related
+> rules below. The v0.3.0 release artifacts remain immutable historical records.
+
 2026-11-29 ｜ 対象 `Ugoite/mitase` ｜ 設計確定案  
 設計調査基準 `main@ad69b1ee0830a14d410a8b0d6717270d016790f2`、実装 cutover 基準 `origin/main@b33ceba432cfb3f14e7a8323ac51bc1142dc3d60`、公開基準 `v0.2.5@91da772`
 

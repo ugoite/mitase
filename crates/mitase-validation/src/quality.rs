@@ -742,13 +742,10 @@ fn validate_one_off_policy(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Q004 Duplicate Obligation: Criteria in different Requirements state the
-/// same normative text under a common governing Policy rule and share one
-/// exact implementation target.
-///
-/// All three conditions are required together. Matching text alone, or text
-/// plus only a common target, stays silent so legitimate parallel Criteria on
-/// different surfaces are never pushed toward hasty consolidation.
+/// Q004 Duplicate Obligation: Criteria state the same normative text and
+/// share one exact current implementation identity.
+/// A common Policy is useful context when present, but sparse authoring makes
+/// it optional and it does not decide whether the duplication is structural.
 fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
     let mut groups: BTreeMap<String, Vec<SpecAnchor>> = BTreeMap::new();
     for (anchor, value) in &index.anchors {
@@ -772,9 +769,6 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
         // visited exactly once in a deterministic sequence.
         for (position, first) in members.iter().enumerate() {
             for second in members.iter().skip(position + 1) {
-                if first.item == second.item {
-                    continue;
-                }
                 let shared_rule = index
                     .criteria_to_rules
                     .get(first)
@@ -808,9 +802,6 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                     .next()
                     .cloned()
                     .cloned();
-                let Some(shared_rule) = shared_rule else {
-                    continue;
-                };
                 let shared_target = current_implementation_identities(index, first)
                     .intersection(&current_implementation_identities(index, second))
                     .next()
@@ -821,8 +812,8 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                 let mut diagnostic = Diagnostic::warning(
                     "MITASE-QUALITY-004",
                     format!(
-                        "Criteria {first} and {second} express the same obligation under \
-                         {shared_rule} with the same implementation target"
+                        "Criteria {first} and {second} express the same normative text with the \
+                         same current implementation identity"
                     ),
                     item_path(index, first),
                 );
@@ -833,35 +824,39 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                     source: anchor_subject(first),
                     targets: vec![anchor_subject(second)],
                 });
-                diagnostic.related.push(RelatedLocation {
-                    location: Location {
-                        path: item_path(index, &shared_rule),
-                        line: None,
-                        column: None,
-                        end_line: None,
-                        end_column: None,
-                        label: Some("common governing rule".into()),
-                    },
-                    message: format!("common governing rule {shared_rule}"),
-                });
+                if let Some(shared_rule) = &shared_rule {
+                    diagnostic.related.push(RelatedLocation {
+                        location: Location {
+                            path: item_path(index, shared_rule),
+                            line: None,
+                            column: None,
+                            end_line: None,
+                            end_column: None,
+                            label: Some("common governing rule".into()),
+                        },
+                        message: format!("common governing rule {shared_rule}"),
+                    });
+                }
                 diagnostic.evidence = vec![
                     Evidence {
                         kind: "normalized_statement_equal".into(),
                         value: "true".into(),
                     },
                     Evidence {
-                        kind: "common_policy_rule".into(),
-                        value: shared_rule.to_string(),
-                    },
-                    Evidence {
                         kind: "common_implementation_target".into(),
                         value: shared_target,
                     },
                 ];
+                if let Some(shared_rule) = shared_rule {
+                    diagnostic.evidence.push(Evidence {
+                        kind: "common_policy_rule".into(),
+                        value: shared_rule.to_string(),
+                    });
+                }
                 diagnostic.help = Some(
-                    "Keep both Criteria only when different surfaces genuinely need \
-                     parallel acceptance, and record that reason. Otherwise consolidate \
-                     the obligation and share the implementation target."
+                    "Keep both Criteria only when they express independently needed \
+                     obligations. Otherwise consolidate the repeated meaning and share \
+                     the implementation target."
                         .into(),
                 );
                 diagnostic.next.push(ReadOnlyHint {

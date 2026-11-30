@@ -11,12 +11,12 @@ use mitase_spec_model::{
     ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, RepoPath, Selector,
     SemanticDocument, SpecAnchor, SpecId, TargetClaim,
 };
-use mitase_validation::ProofAssessment;
+use mitase_validation::{ProofAssessment, ProofBoundary};
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v3";
+pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v4";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -55,19 +55,11 @@ pub struct FacetTargetEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeclaredVerification {
-    pub status: DeclaredStatus,
-    pub verification_targets: Vec<BoundTargetRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct FacetRow {
     pub facet: String,
     pub feature: SpecId,
     pub binding: SpecAnchor,
     pub implementation_targets: Vec<BoundTargetRef>,
-    pub declared_verification: DeclaredVerification,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -75,6 +67,28 @@ pub struct FacetRow {
 pub struct FacetCriterionEntry {
     pub criterion: SpecAnchor,
     pub facets: Vec<FacetRow>,
+    /// Proof evidence is attached once at its canonical boundary. It is not
+    /// copied onto every implementation facet of the Criterion.
+    pub verification: Vec<FacetProofEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FacetProofEvidence {
+    pub proof: mitase_spec_model::ProofRef,
+    pub boundary: Option<ProofBoundary>,
+    pub status: DeclaredStatus,
+    pub owners: Vec<FacetProofOwner>,
+    /// Facets are included only for an exact Artifact boundary. Shared
+    /// Criterion and Contract evidence remains at the Criterion level.
+    pub facets: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FacetProofOwner {
+    pub identity: String,
+    pub verification_targets: Vec<BoundTargetRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -303,35 +317,60 @@ fn criterion_entries(
                 .into_iter()
                 .map(|((facet, feature, binding), targets)| {
                     let implementation_targets = targets.into_iter().collect::<Vec<_>>();
-                    let obligation = proof_assessment.obligation(&criterion);
-                    let mut verification_targets = obligation
-                        .into_iter()
-                        .flat_map(|obligation| obligation.proofs.iter())
-                        .flat_map(|proof| proof.owners.iter())
-                        .flat_map(|owner| owner.targets.iter().cloned())
-                        .collect::<Vec<_>>();
-                    verification_targets.sort();
-                    verification_targets.dedup();
-                    let status = if obligation.is_some_and(|obligation| {
-                        obligation.has_implementation() && obligation.has_one_owner()
-                    }) {
-                        DeclaredStatus::Declared
-                    } else {
-                        DeclaredStatus::Unverified
-                    };
                     FacetRow {
                         facet,
                         feature,
                         binding,
                         implementation_targets,
-                        declared_verification: DeclaredVerification {
-                            status,
-                            verification_targets,
-                        },
                     }
                 })
                 .collect::<Vec<_>>();
-            FacetCriterionEntry { criterion, facets }
+            let verification = proof_assessment
+                .obligation(&criterion)
+                .into_iter()
+                .flat_map(|obligation| obligation.proofs.iter())
+                .map(|proof| {
+                    let mut associated_facets = match &proof.boundary {
+                        Some(ProofBoundary::Artifact { identity }) => facets
+                            .iter()
+                            .filter(|row| {
+                                row.implementation_targets.iter().any(|target| {
+                                    index.target_to_artifact.get(target) == Some(identity)
+                                })
+                            })
+                            .map(|row| row.facet.clone())
+                            .collect::<Vec<_>>(),
+                        _ => Vec::new(),
+                    };
+                    associated_facets.sort();
+                    associated_facets.dedup();
+                    let mut owners = proof
+                        .owners
+                        .iter()
+                        .map(|owner| FacetProofOwner {
+                            identity: owner.identity.clone(),
+                            verification_targets: owner.targets.clone(),
+                        })
+                        .collect::<Vec<_>>();
+                    owners.sort_by(|left, right| left.identity.cmp(&right.identity));
+                    FacetProofEvidence {
+                        proof: proof.proof.clone(),
+                        boundary: proof.boundary.clone(),
+                        status: if proof.has_one_owner() {
+                            DeclaredStatus::Declared
+                        } else {
+                            DeclaredStatus::Unverified
+                        },
+                        owners,
+                        facets: associated_facets,
+                    }
+                })
+                .collect();
+            FacetCriterionEntry {
+                criterion,
+                facets,
+                verification,
+            }
         })
         .collect()
 }
@@ -424,11 +463,15 @@ fn build_criterion_report(
 }
 
 fn cell_value(row: &FacetRow) -> String {
-    let status = match row.declared_verification.status {
-        DeclaredStatus::Declared => "declared",
-        DeclaredStatus::Unverified => "unverified",
-    };
-    format!("{} / {status}", row.implementation_targets.len())
+    row.implementation_targets.len().to_string()
+}
+
+fn boundary_label(boundary: &ProofBoundary) -> String {
+    match boundary {
+        ProofBoundary::Criterion { criterion } => format!("criterion {criterion}"),
+        ProofBoundary::Contract { contract } => format!("contract {contract}"),
+        ProofBoundary::Artifact { identity } => format!("artifact {identity}"),
+    }
 }
 
 /// Render the deterministic human-readable projection.
@@ -446,7 +489,7 @@ pub fn render_markdown(report: &FacetProjectionReport) -> String {
         }
     ));
     out.push_str(
-        "Note: facets are project-defined. Missing facets are not validation failures.\n\n",
+        "Note: facets are project-defined. Missing facets are not validation failures. Counts describe implementation targets; proof evidence is listed once at its canonical boundary.\n\n",
     );
     let mut facets = report
         .criteria
@@ -510,13 +553,42 @@ pub fn render_markdown(report: &FacetProjectionReport) -> String {
         for target in &row.implementation_targets {
             out.push_str(&format!("- implementation: {target}\n"));
         }
-        if row.declared_verification.verification_targets.is_empty() {
-            out.push_str("- declared verification: none [unverified]\n");
-        } else {
-            for verification in &row.declared_verification.verification_targets {
-                out.push_str(&format!(
-                    "- declared verification: {verification} [valid]\n"
-                ));
+        out.push('\n');
+    }
+    for entry in &report.criteria {
+        out.push_str(&format!(
+            "## Verification evidence ({})\n\n",
+            entry.criterion
+        ));
+        if entry.verification.is_empty() {
+            out.push_str("None. [unverified]\n\n");
+            continue;
+        }
+        for proof in &entry.verification {
+            let boundary = proof
+                .boundary
+                .as_ref()
+                .map(boundary_label)
+                .unwrap_or_else(|| "unresolved boundary".into());
+            let status = match proof.status {
+                DeclaredStatus::Declared => "declared",
+                DeclaredStatus::Unverified => "unverified",
+            };
+            out.push_str(&format!(
+                "- proof {}: {boundary} [{status}]\n",
+                proof.proof.id
+            ));
+            if !proof.facets.is_empty() {
+                out.push_str(&format!("  - facets: {}\n", proof.facets.join(", ")));
+            }
+            if proof.owners.is_empty() {
+                out.push_str("  - owner: none\n");
+            }
+            for owner in &proof.owners {
+                out.push_str(&format!("  - owner: {}\n", owner.identity));
+                for target in &owner.verification_targets {
+                    out.push_str(&format!("    - verification: {target}\n"));
+                }
             }
         }
         out.push('\n');
@@ -584,9 +656,14 @@ mod tests {
         );
         for row in &entry.facets {
             assert_eq!(row.feature.to_string(), "FEAT-FACET-001");
-            assert_eq!(row.declared_verification.status, DeclaredStatus::Declared);
-            assert!(!row.declared_verification.verification_targets.is_empty());
         }
+        assert_eq!(entry.verification.len(), 1);
+        assert_eq!(entry.verification[0].status, DeclaredStatus::Declared);
+        assert!(matches!(
+            entry.verification[0].boundary,
+            Some(ProofBoundary::Contract { .. })
+        ));
+        assert_eq!(entry.verification[0].owners.len(), 1);
         let recovery = report
             .criteria
             .iter()
@@ -594,6 +671,11 @@ mod tests {
             .expect("recovery criterion entry");
         assert_eq!(recovery.facets.len(), 1);
         assert_eq!(recovery.facets[0].facet, "core");
+        assert_eq!(recovery.verification.len(), 1);
+        assert!(matches!(
+            recovery.verification[0].boundary,
+            Some(ProofBoundary::Criterion { .. })
+        ));
     }
 
     #[test]
@@ -651,13 +733,13 @@ mod tests {
         let report = build_facet_projection(&workspace, &index, "FEAT-FACET-001")
             .expect("feature projection");
         let entry = creation(&report);
-        for row in &entry.facets {
-            assert_eq!(row.declared_verification.status, DeclaredStatus::Declared);
-            assert!(!row.declared_verification.verification_targets.is_empty());
-        }
+        assert_eq!(entry.verification.len(), 1);
+        assert_eq!(entry.verification[0].status, DeclaredStatus::Declared);
         let rendered = render_markdown(&report);
         assert!(!rendered.contains("passed"));
-        assert!(rendered.contains(" / declared"));
+        assert!(rendered.contains(
+            "proof default: contract FEAT-FACET-001#contract.facet-coherence [declared]"
+        ));
     }
 
     #[test]

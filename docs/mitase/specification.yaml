@@ -101,10 +101,8 @@ policies:
     enforced_by:
     - crates/mitase-validation/src/lib.rs#symbol=validate
   POL-RELATION-001:
-    description: Every current Criterion creates a proof obligation whose implementation and owner resolve from exact
-      repository references.
-    statement: Each current Criterion creates one default proof obligation; independent proof boundaries are
-      explicit, and every obligation has one exact eligible owner.
+    description: Every current Criterion creates a proof obligation whose implementation, structural boundary, and owner resolve from exact repository relations.
+    statement: Each current Criterion creates one default proof obligation; explicit obligations require distinct canonical boundaries, and every obligation has one exact eligible owner.
     level: must
     governed_by:
     - PHIL-003#principle.durable-rules
@@ -243,6 +241,21 @@ requirements:
         governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
         implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
         verifies: crates/mitase-workspace/src/lib.rs#test=tests::conditional_alternative_does_not_hide_a_unique_active_test_owner
+      proof-boundary-aliases:
+        statement: Explicit Proof scopes that resolve to the same exact implementation identity cannot form separate obligations.
+        governed_by: [POL-RELATION-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::artifact_aliases_resolve_to_one_proof_boundary
+      distinct-proof-boundaries:
+        statement: One exact eligible test may own multiple Proofs when their explicit scopes resolve to distinct exact implementation identities.
+        governed_by: [POL-RELATION-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::distinct_exact_boundaries_can_share_one_test_owner
+      guaranteed-contract-boundaries:
+        statement: A guaranteed Contract remains one Proof boundary when implementation aliases resolve to its participants, regardless of participant count.
+        governed_by: [POL-RELATION-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.proof-assessment
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::scopes_into_one_guaranteed_contract_share_one_boundary
   REQ-GRAPH-INDEX-001:
     statement: The workspace index loads configured specification roots and derives exact graph and target relations.
     governed_by: [POL-GRAPH-001#rule.default]
@@ -254,6 +267,18 @@ requirements:
     governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
     implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
     verifies: crates/mitase-validation/src/lib.rs#test=tests::validate_reports_deleted_criterion_without_artifact_update
+  REQ-QUALITY-001:
+    criteria:
+      duplicate-obligation-identity:
+        statement: Exact normalized Criterion text sharing one current implementation identity is reported as a duplicate even without a common Policy, while a different implementation stays silent.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+        implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::quality_duplicate_obligation_uses_exact_text_and_current_target_without_policy
+      duplicate-obligation-target-control:
+        statement: Exact normalized Criterion text with different current implementation identities stays silent in the duplicate-obligation diagnostic.
+        governed_by: [POL-AUTHORITY-001#rule.repository-meaning]
+        implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::quality_duplicate_obligation_uses_exact_text_and_current_target_without_policy
   REQ-CONTRACT-001:
     statement: Contract sources, participants, and guarantees retain exact typed references.
     governed_by: [POL-RELATION-001#rule.default]
@@ -301,13 +326,13 @@ requirements:
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
         verifies: src/facet_projection.rs#test=tests::keeps_opaque_facets_and_lists_non_semantic_targets
       facet-projection-declaration:
-        statement: Verification projection reports declared relationships without implying test execution or success.
+        statement: Facet projection lists shared Criterion and Contract proof evidence once at its canonical boundary without implying test execution or success.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
         verifies: src/facet_projection.rs#test=tests::verification_projection_reports_declaration_without_execution_result
       facet-projection-cli:
         statement: The CLI facet report projects the canonical explicit facet and verification relationships.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
-        verifies: tests/cli.rs#test=report_facets_projects_explicit_facets_with_declared_verification
+        verifies: tests/cli.rs#test=report_facets_projects_proof_evidence_once_at_its_boundary
   REQ-INIT-001:
     governed_by: [POL-AUTHORITY-001#rule.bootstrap-metadata]
     criteria:

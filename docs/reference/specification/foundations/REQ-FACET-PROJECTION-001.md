@@ -84,7 +84,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"report_facets_projects_explicit_facets_with_declared_verification","harness":"Cargo.toml::cli"&#125;
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"report_facets_projects_proof_evidence_once_at_its_boundary","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -96,7 +96,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: tests/cli.rs
       - **selector**:
         - **kind**: test
-        - **name**: report_facets_projects_explicit_facets_with_declared_verification
+        - **name**: report_facets_projects_proof_evidence_once_at_its_boundary
 - **facet**: (empty)
   - **id**: REQ-FACET-PROJECTION-001#binding.proof-facet-projection-declaration-default
   - **owns**:
@@ -162,7 +162,7 @@ description: "Requirement from the canonical semantic graph."
   - **implementation_targets**:
     - FEAT-FACET-PROJECTION-001#binding.facet-query/target.facet-projection
   - **kind**: behavior
-  - **statement**: Verification projection reports declared relationships without implying test execution or success.
+  - **statement**: Facet projection lists shared Criterion and Contract proof evidence once at its canonical boundary without implying test execution or success.
   - **verification**: declared
   - **verification_targets**:
     - REQ-FACET-PROJECTION-001#binding.proof-facet-projection-declaration-default/target.owner-1

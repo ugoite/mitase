@@ -19,6 +19,14 @@ Validate changed artifacts against the canonical workspace and ownership.
   - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
   - **targets**:
     - REQ-CHANGE-VALIDATION-001#criterion.default
+- **relation**: satisfies
+  - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+  - **targets**:
+    - REQ-QUALITY-001#criterion.duplicate-obligation-identity
+- **relation**: satisfies
+  - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+  - **targets**:
+    - REQ-QUALITY-001#criterion.duplicate-obligation-target-control
 
 ## Bindings
 
@@ -39,6 +47,10 @@ Validate changed artifacts against the canonical workspace and ownership.
       - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate
       - **claims**:
         - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
+          - **kind**: satisfies
+        - **criterion**: REQ-QUALITY-001#criterion.duplicate-obligation-identity
+          - **kind**: satisfies
+        - **criterion**: REQ-QUALITY-001#criterion.duplicate-obligation-target-control
           - **kind**: satisfies
       - **current**: True
       - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate

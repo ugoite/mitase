@@ -16,8 +16,10 @@ complete. It fixes the product that later code and documentation must preserve.
 This freeze records the v0.2 source line. Its references to authoring v2, the
 v1 CLI, and the read-only migration command describe that historical line;
 [ADR 0005](./adr-0005-sparse-authoring-and-proof-ownership.md) explicitly
-amends the authoring contract for v0.3. The product boundary and the decisions
-in ADRs 0002 and 0003 remain in force.
+amends the authoring contract for v0.3, and [ADR
+0007](./adr-0007-canonical-proof-boundaries.md) refines Proof independence
+for v0.3.1. The product boundary and the decisions in ADRs 0002 and 0003
+remain in force.
 
 ## One-sentence definition
 

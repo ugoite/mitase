@@ -78,6 +78,17 @@ fn graph_report_contains_the_canonical_proof_assessment() {
             .iter()
             .all(|entry| entry["assessment"]["proofs"].is_array())
     );
+    let proof = obligations
+        .iter()
+        .find(|entry| entry["assessment"]["criterion"] == "REQ-SPEC-MODEL-001#criterion.spec-model")
+        .and_then(|entry| entry["assessment"]["proofs"].as_array())
+        .and_then(|proofs| proofs.first())
+        .expect("canonical proof boundary is in the graph projection");
+    assert_eq!(proof["boundary"]["kind"], "criterion");
+    assert_eq!(
+        proof["boundary"]["criterion"],
+        "REQ-SPEC-MODEL-001#criterion.spec-model"
+    );
 }
 
 #[test]
@@ -609,7 +620,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
 }
 
 #[test]
-fn report_facets_projects_explicit_facets_with_declared_verification() {
+fn report_facets_projects_proof_evidence_once_at_its_boundary() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/acceptance/facet-oriented-v3");
     let temp = tempdir().unwrap();
@@ -644,7 +655,7 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
     assert_eq!(report["status"], "complete");
     assert_eq!(
         report["data"]["contract_version"],
-        "mitase/facet-projection-report/v3"
+        "mitase/facet-projection-report/v4"
     );
     assert_eq!(report["data"]["source"], "FEAT-FACET-001");
     assert_eq!(report["data"]["source_kind"], "feature");
@@ -705,13 +716,17 @@ fn report_facets_projects_explicit_facets_with_declared_verification() {
     );
     for row in creation["facets"].as_array().unwrap() {
         assert_eq!(row["feature"], "FEAT-FACET-001");
-        assert_eq!(row["declared_verification"]["status"], "declared");
-        assert!(
-            row["declared_verification"]["verification_targets"]
-                .as_array()
-                .is_some_and(|targets| !targets.is_empty())
-        );
+        assert!(row.get("declared_verification").is_none());
     }
+    let verification = creation["verification"].as_array().unwrap();
+    assert_eq!(verification.len(), 1, "one contract proof is listed once");
+    assert_eq!(verification[0]["status"], "declared");
+    assert_eq!(verification[0]["boundary"]["kind"], "contract");
+    assert!(
+        verification[0]["owners"][0]["verification_targets"]
+            .as_array()
+            .is_some_and(|targets| !targets.is_empty())
+    );
     let non_semantic = report["data"]["non_semantic_targets"]
         .as_array()
         .unwrap()
@@ -866,12 +881,13 @@ fn report_facets_keeps_operation_style_features_valid() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["data"]["contract_version"],
-        "mitase/facet-projection-report/v3"
+        "mitase/facet-projection-report/v4"
     );
     assert_eq!(report["data"]["criteria"].as_array().unwrap().len(), 1);
-    let row = &report["data"]["criteria"][0]["facets"][0];
+    let criterion = &report["data"]["criteria"][0];
+    let row = &criterion["facets"][0];
     assert_eq!(row["facet"], "cli");
-    assert_eq!(row["declared_verification"]["status"], "declared");
+    assert_eq!(criterion["verification"][0]["status"], "declared");
 
     let show = Command::cargo_bin("mitase")
         .unwrap()

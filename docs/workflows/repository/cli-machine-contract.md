@@ -30,14 +30,14 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
 | `report graph` | The canonical exchange projection described below. |
 | `report pr` | Git change paths, semantic impact, and base/head evidence. |
-| `report facets` | Optional human-authored facet projection. |
+| `report facets` | Facet projection contract `mitase/facet-projection-report/v4`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
 coverage tooling. Its data includes the snapshot ID, active inventory profile
 assessment status and inventory completeness, partial external inventory
 scopes, canonical specification items and relations, exact
 inventory identities with repository-relative paths and UTF-8 byte spans, and
-the proof obligations and exact owner assessments. `artifacts[].adapter` is
+the proof obligations, canonical boundary identities, and exact owner assessments. `artifacts[].adapter` is
 the resolved provider identity. Inventory can be complete while assessment is
 partial when an ownership scope exceeds its expansion limit. Proof assessment
 statuses distinguish eligible, invalid, catalog-only, and unknown conditional

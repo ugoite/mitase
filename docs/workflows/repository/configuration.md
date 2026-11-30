@@ -132,7 +132,9 @@ Key fields:
 - `validation.changed.baseline`: optional Git baseline for change validation.
 - Each current Criterion derives one Proof obligation. Its exact test or
   trusted checker owner is a relationship; Mitase does not record execution
-  commands or results.
+  commands or results. Explicit `proofs` split obligations only through
+  distinct canonical Criterion, guaranteed Contract, or exact implementation
+  boundaries; observation text alone does not split them.
 
 Workspace validation evaluates every current obligation. Profile applicability filters which declared obligations are current, and the scope expansion limit prevents partial ownership results.
 

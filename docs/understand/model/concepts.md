@@ -10,8 +10,8 @@ Core ideas:
 - Criteria make each Requirement independently verifiable.
 - Features are implementation responsibilities, not execution jobs.
 - Bindings connect Features to exact Artifact targets.
-- Proof obligations are derived from current Criteria and have one exact
-  verification owner.
+- Proof obligations are derived from current Criteria and structural
+  boundaries, with one exact verification owner per obligation.
 - Reverse relationships are derived by `SpecIndex` rather than persisted twice.
 
 See the [domain glossary](./domain-glossary.md) for the complete vocabulary and

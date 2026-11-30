@@ -28,7 +28,7 @@ and LSP output. Mitase offers no automatic fix.
 | `MITASE-QUALITY-001` | Layer Echo | A Criterion's direct `governed_by` Policy rule `statement` and the Criterion `statement` are equal after conservative normalization, with sufficient length. | Warning |
 | `MITASE-QUALITY-002` | One-off Policy | A Policy shows at least 3 of 4 signs, including mandatory single downstream Criterion: (a) exactly one downstream Criterion, (b) shared concrete number, API, or file token, (c) high statement similarity, (d) strongly overlapping evidence and implementation targets. | Warning |
 | `MITASE-QUALITY-003` | Fragmented Requirement | A Requirement's Criterion–Feature bipartite graph has 5+ Criteria, 3+ connected components, the largest component holds 40% or fewer of the Criteria, and implementation relations are sufficiently resolved. | Warning |
-| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria in different Requirements have equal normalized normative text, share a governing Policy rule, and share the same exact implementation target (plus verification target where applicable). | Warning |
+| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria have equal normalized normative text and share a current exact implementation identity, including sibling Criteria in one Requirement. A common Policy is optional context. | Warning |
 | `MITASE-QUALITY-005` | Redundant Rule Description | A non-empty Policy `description` equals one of its `rule.statement` values after normalization. | Info |
 
 ## Comparison rules
@@ -46,9 +46,10 @@ and LSP output. Mitase offers no automatic fix.
   `exposes` is never treated as `satisfies`. Planned, absent, or unresolved
   relations are never counted as independence; when relations are too sparse,
   the existing coverage diagnostics own the finding and Q003 stays silent.
-- Q004 requires the full conjunction of same text, common Policy, and same
-  exact target. Parallel Criteria that legitimately describe the same behavior
-  on different surfaces must stay silent.
+- Q004 requires exact normalized text and a shared current implementation
+  identity. It does not require a Policy layer that sparse authoring can
+  legitimately omit. The same text with distinct implementation identities
+  stays silent.
 - Q005 ignores Policies with an empty description.
 
 ## Evidence and messages
@@ -84,8 +85,8 @@ tests:
   example a security boundary) without the remaining Q002 signs;
 - one Feature shared across Facets (`core`/`backend`/`frontend`/MCP) without
   fragmentation;
-- legitimately parallel Criteria on distinct surfaces without a common Policy
-  and exact target;
+- legitimately parallel Criteria on distinct surfaces whose current exact
+  implementation identities do not overlap;
 - distinct Policy descriptions that merely share vocabulary.
 
 ## What v0.2.5 does not decide mechanically
