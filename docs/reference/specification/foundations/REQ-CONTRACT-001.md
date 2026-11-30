@@ -33,7 +33,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::tests::binding_level_relations_and_non_target_contract_refs_are_rejected@0::harness::crates/mitase-spec-model/Cargo.toml::mitase_spec_model
+      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::binding_level_relations_and_non_target_contract_refs_are_rejected","harness":"crates/mitase-spec-model/Cargo.toml::mitase_spec_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

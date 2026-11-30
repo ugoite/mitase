@@ -98,7 +98,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::conditional_alternative_does_not_hide_a_unique_active_test_owner@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::&#123;"provider":"rust","name":"tests::conditional_alternative_does_not_hide_a_unique_active_test_owner","harness":"crates/mitase-workspace/Cargo.toml::mitase_workspace"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -119,7 +119,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::conditional_native_test_is_unknown_evidence_not_an_invalid_reference","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -140,7 +140,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::&#123;"provider":"rust","name":"tests::inventory_headings_are_exact_and_duplicate_titles_are_ambiguous","harness":"crates/mitase-workspace/Cargo.toml::mitase_workspace"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -161,7 +161,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::cross_feature_ownership_conflicts_are_fixed_graph_errors@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::cross_feature_ownership_conflicts_are_fixed_graph_errors","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -182,7 +182,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::tests::planned_features_do_not_own_active_artifacts@0::harness::crates/mitase-workspace/Cargo.toml::mitase_workspace
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::&#123;"provider":"rust","name":"tests::planned_features_do_not_own_active_artifacts","harness":"crates/mitase-workspace/Cargo.toml::mitase_workspace"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -203,7 +203,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::ownership_scope_limit_is_not_reduced_by_a_bounded_criterion_probe","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -224,7 +224,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::active_production_code_without_current_criteria_is_reported_but_empty_planned_repo_is_valid","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

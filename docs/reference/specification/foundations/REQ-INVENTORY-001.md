@@ -63,7 +63,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::active_profile_unions_rust_and_javascript_providers@0::harness::crates/mitase-inventory/Cargo.toml::mitase_inventory
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::&#123;"provider":"rust","name":"tests::active_profile_unions_rust_and_javascript_providers","harness":"crates/mitase-inventory/Cargo.toml::mitase_inventory"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -84,7 +84,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::language_aware_profile_discovers_each_supported_semantic_boundary@0::harness::crates/mitase-inventory/Cargo.toml::mitase_inventory
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::&#123;"provider":"rust","name":"tests::language_aware_profile_discovers_each_supported_semantic_boundary","harness":"crates/mitase-inventory/Cargo.toml::mitase_inventory"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -105,7 +105,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::semantic_diff_distinguishes_public_private_rename_and_deletion@0::harness::crates/mitase-inventory/Cargo.toml::mitase_inventory
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::&#123;"provider":"rust","name":"tests::semantic_diff_distinguishes_public_private_rename_and_deletion","harness":"crates/mitase-inventory/Cargo.toml::mitase_inventory"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -126,7 +126,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames@0::harness::crates/mitase-inventory/Cargo.toml::mitase_inventory
+      - **artifact**: rust:crates/mitase-inventory/src/lib.rs::test::&#123;"provider":"rust","name":"tests::semantic_diff_preserves_literal_meaning_and_rejects_false_renames","harness":"crates/mitase-inventory/Cargo.toml::mitase_inventory"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

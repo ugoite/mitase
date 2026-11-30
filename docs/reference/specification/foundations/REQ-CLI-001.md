@@ -45,7 +45,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::current_workspace_check_uses_the_cli_v2_envelope@0::harness::Cargo.toml::cli
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"current_workspace_check_uses_the_cli_v2_envelope","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -66,7 +66,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::report_graph_reports_partial_ownership_status@0::harness::Cargo.toml::cli
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"report_graph_reports_partial_ownership_status","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

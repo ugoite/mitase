@@ -70,6 +70,7 @@ def format_scalar(value: object, indent: int) -> list[str]:
         return [f"{prefix}- (empty)"]
 
     text = str(value).replace("<", "&lt;").replace(">", "&gt;")
+    text = text.replace("{", "&#123;").replace("}", "&#125;")
     if "\n" not in text:
         return [f"{prefix}- {text}"]
 

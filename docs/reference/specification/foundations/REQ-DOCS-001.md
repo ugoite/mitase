@@ -33,7 +33,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::generated_spec_reference_projects_every_canonical_graph_item@0::harness::Cargo.toml::cli
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"generated_spec_reference_projects_every_canonical_graph_item","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

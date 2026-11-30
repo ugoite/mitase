@@ -34,7 +34,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::tests::validate_reports_deleted_criterion_without_artifact_update@0::harness::crates/mitase-validation/Cargo.toml::mitase_validation
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::validate_reports_deleted_criterion_without_artifact_update","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:

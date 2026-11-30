@@ -63,7 +63,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/facet_projection.rs::test::tests::projects_multiple_facets_for_one_criterion@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/facet_projection.rs::test::&#123;"provider":"rust","name":"tests::projects_multiple_facets_for_one_criterion","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -84,7 +84,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::report_facets_projects_explicit_facets_with_declared_verification@0::harness::Cargo.toml::cli
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"report_facets_projects_explicit_facets_with_declared_verification","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -105,7 +105,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/facet_projection.rs::test::tests::verification_projection_reports_declaration_without_execution_result@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/facet_projection.rs::test::&#123;"provider":"rust","name":"tests::verification_projection_reports_declaration_without_execution_result","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
@@ -126,7 +126,7 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/facet_projection.rs::test::tests::keeps_opaque_facets_and_lists_non_semantic_targets@0::harness::Cargo.toml::mitase
+      - **artifact**: rust:src/facet_projection.rs::test::&#123;"provider":"rust","name":"tests::keeps_opaque_facets_and_lists_non_semantic_targets","harness":"Cargo.toml::mitase"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
