@@ -78,12 +78,13 @@ do not imply that the full test set was found.
 
 ## Specification quality diagnostics
 
-Quality diagnostics (`MITASE-QUALITY-*`) report structurally unnatural but
-formally valid specifications: repeated normative statements across layers
-and incoherent responsibility bundles. They run in the Graph phase in both
-Standard and Strict presets, and they are Warning or Info findings only. A
-workspace that reports only quality findings still passes `mitase check`;
-existing errors are unchanged and never weakened.
+Quality diagnostics (`MITASE-QUALITY-*`) report structurally unnatural
+specifications: repeated normative statements across layers and incoherent
+responsibility bundles. They run in the Graph phase in both Standard and
+Strict presets. Heuristic findings remain advisory; deterministic duplicate
+obligations are warnings in Standard and errors in Strict. A workspace with
+only advisory quality findings still passes `mitase check`; existing errors
+are unchanged and never weakened.
 
 Filter the quality-only subset by code prefix in text, JSON, and LSP output:
 

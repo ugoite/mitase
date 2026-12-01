@@ -779,7 +779,7 @@ pub static RULES: &[RuleMetadata] = &[
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
-    advisory_metadata!("MITASE-QUALITY-004"),
+    graduated_metadata!("MITASE-QUALITY-004"),
     advisory_metadata!("MITASE-QUALITY-005"),
 ];
 
@@ -5864,6 +5864,12 @@ fn proof() { assert!(true); }
                 "pub fn cohesive() {}\n",
                 "pub fn duplicate() {}\n",
                 "pub fn duplicate_other() {}\n",
+                "pub fn contract_a_source() {}\n",
+                "pub fn contract_a_participant() {}\n",
+                "pub fn contract_a_second_participant() {}\n",
+                "pub fn contract_b_source() {}\n",
+                "pub fn contract_b_participant() {}\n",
+                "pub fn contract_b_second_participant() {}\n",
                 "pub fn twin_a() {}\n",
                 "pub fn twin_b() {}\n",
                 "pub fn q2_solo() {}\n",
@@ -6048,6 +6054,30 @@ fn proof() { assert!(true); }
                 "      second:\n",
                 "        statement: One current implementation preserves this duplicated criterion exactly.\n",
                 "        implements: spec:FEAT-Q-DUP#target.archive\n",
+                "  REQ-Q-020:\n",
+                "    statement: Independent protocol boundaries preserve the same exact guarantee at the shared implementation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-a\n",
+                "  REQ-Q-021:\n",
+                "    statement: Independent protocol boundaries preserve the same exact guarantee at the shared implementation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-b\n",
+                "  REQ-Q-022:\n",
+                "    statement: One shared contract must retain a single identical current obligation across its exact implementation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-a\n",
+                "  REQ-Q-023:\n",
+                "    statement: One shared contract must retain a single identical current obligation across its exact implementation.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-a\n",
+                "  REQ-Q-024:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-c\n",
+                "  REQ-Q-025:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-d\n",
                 "  REQ-Q2-001:\n",
                 "    statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
                 "    governed_by: [POL-Q2-001#rule.solo]\n",
@@ -6079,7 +6109,29 @@ fn proof() { assert!(true); }
             "  FEAT-Q-C:\n    targets: { c1: src/lib.rs#symbol=frag_e, c2: src/lib.rs#symbol=frag_f }\n",
             "  FEAT-Q-COH:\n    targets: { search: src/lib.rs#symbol=cohesive }\n",
             "  FEAT-Q-SPARSE:\n    targets: { filters: src/lib.rs#symbol=cohesive }\n",
-            "  FEAT-Q-DUP:\n    targets: { archive: src/lib.rs#symbol=duplicate, other-archive: src/lib.rs#symbol=duplicate_other }\n",
+            "  FEAT-Q-DUP:\n",
+            "    targets:\n",
+            "      archive: src/lib.rs#symbol=duplicate\n",
+            "      other-archive: src/lib.rs#symbol=duplicate_other\n",
+            "      contract-a-source: src/lib.rs#symbol=contract_a_source\n",
+            "      contract-a-participant: src/lib.rs#symbol=contract_a_participant\n",
+            "      contract-a-second-participant: src/lib.rs#symbol=contract_a_second_participant\n",
+            "      contract-b-source: src/lib.rs#symbol=contract_b_source\n",
+            "      contract-b-participant: src/lib.rs#symbol=contract_b_participant\n",
+            "      contract-b-second-participant: src/lib.rs#symbol=contract_b_second_participant\n",
+            "    contracts:\n",
+            "      boundary-a:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant }\n",
+            "      boundary-b:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-b-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-b-participant, repository: spec:FEAT-Q-DUP#target.contract-b-second-participant }\n",
+            "      boundary-c:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant }\n",
+            "      boundary-d:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant }\n",
             "  FEAT-Q2:\n    targets:\n      solo: src/lib.rs#symbol=q2_solo\n      guarded: src/lib.rs#symbol=q2_guarded\n      coin: src/lib.rs#symbol=q2_coin\n      multi: src/lib.rs#symbol=q2_multi\n",
         );
         fs::write(tempdir.path().join("spec/features.yaml"), features).expect("feature fixture");
@@ -6173,7 +6225,7 @@ fn proof() { assert!(true); }
             .collect();
         assert_eq!(
             duplicates.len(),
-            7,
+            9,
             "all pairs with exact text and the same current implementation fire: {:?}",
             duplicates
                 .iter()
@@ -6294,6 +6346,89 @@ fn proof() { assert!(true); }
                     .is_some_and(|reference| reference.value == "REQ-Q-018#criterion.default")
             }),
             "same text with a different current implementation stays silent"
+        );
+
+        let mut strict_workspace = workspace.clone();
+        strict_workspace.config.validation.preset = ValidationPreset::Strict;
+        let strict_result = validate_loaded_workspace(&strict_workspace, &index);
+        let strict_duplicates: Vec<&Diagnostic> = quality_diagnostics(&strict_result)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.rule_id == "MITASE-QUALITY-004")
+            .collect();
+        assert_eq!(strict_duplicates.len(), duplicates.len());
+        assert!(
+            strict_duplicates
+                .iter()
+                .all(|diagnostic| diagnostic.severity == mitase_diagnostics::Severity::Error)
+        );
+        assert_eq!(
+            strict_duplicates
+                .iter()
+                .map(|diagnostic| (
+                    diagnostic
+                        .subject
+                        .as_ref()
+                        .map(|subject| subject.value.as_str()),
+                    diagnostic
+                        .reference
+                        .as_ref()
+                        .map(|reference| reference.value.as_str()),
+                ))
+                .collect::<Vec<_>>(),
+            duplicates
+                .iter()
+                .map(|diagnostic| (
+                    diagnostic
+                        .subject
+                        .as_ref()
+                        .map(|subject| subject.value.as_str()),
+                    diagnostic
+                        .reference
+                        .as_ref()
+                        .map(|reference| reference.value.as_str()),
+                ))
+                .collect::<Vec<_>>(),
+            "the preset changes severity without changing the duplicate graph"
+        );
+        assert!(
+            duplicates.iter().any(|diagnostic| {
+                diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-022#criterion.default")
+                    && diagnostic
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| reference.value == "REQ-Q-023#criterion.default")
+            }),
+            "a shared Contract does not hide a duplicate obligation"
+        );
+        assert!(
+            duplicates.iter().any(|diagnostic| {
+                diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-024#criterion.default")
+                    && diagnostic
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| reference.value == "REQ-Q-025#criterion.default")
+            }),
+            "renaming an otherwise identical Contract does not create a new boundary"
+        );
+        assert!(
+            duplicates.iter().all(|diagnostic| {
+                [diagnostic.subject.as_ref(), diagnostic.reference.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .all(|anchor| {
+                        !matches!(
+                            anchor.value.as_str(),
+                            "REQ-Q-020#criterion.default" | "REQ-Q-021#criterion.default"
+                        )
+                    })
+            }),
+            "separate Contract boundaries are not duplicate obligations"
         );
     }
 

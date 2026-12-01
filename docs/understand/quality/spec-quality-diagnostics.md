@@ -8,11 +8,11 @@ sidebar_position: 2
 
 <!-- FEAT-DOCS-001 -->
 
-`mitase check .` stays green on a structurally unnatural specification. The
-Q001–Q005 family reports **bad-but-valid** shapes with evidence so authors can
-decide whether each layer carries its own meaning. Quality diagnostics never
-become new hard errors in the release that introduces them, and they never
-weaken the existing safety errors.
+Q001–Q005 report structurally unnatural specifications with evidence so
+authors can decide whether each layer carries its own meaning. Heuristic
+findings remain advisory. The deterministic duplicate-obligation finding is a
+warning in Standard and an error in Strict because repeating the same current
+guarantee on the same implementation boundary is a structural defect.
 
 All five diagnostics use the shared diagnostic shape (`code`, `phase`,
 `severity`, `primary`, `related_spans`, `subject`, `reference`, `evidence`,
@@ -28,7 +28,7 @@ and LSP output. Mitase offers no automatic fix.
 | `MITASE-QUALITY-001` | Layer Echo | A Criterion's direct `governed_by` Policy rule `statement` and the Criterion `statement` are equal after conservative normalization, with sufficient length. | Warning |
 | `MITASE-QUALITY-002` | One-off Policy | A Policy shows at least 3 of 4 signs, including mandatory single downstream Criterion: (a) exactly one downstream Criterion, (b) shared concrete number, API, or file token, (c) high statement similarity, (d) strongly overlapping evidence and implementation targets. | Warning |
 | `MITASE-QUALITY-003` | Fragmented Requirement | A Requirement's Criterion–Feature bipartite graph has 5+ Criteria, 3+ connected components, the largest component holds 40% or fewer of the Criteria, and implementation relations are sufficiently resolved. | Warning |
-| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria have equal normalized normative text and share a current exact implementation identity, including sibling Criteria in one Requirement. A common Policy is optional context. | Warning |
+| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria have equal normalized normative text and share a current exact implementation identity, including sibling Criteria in one Requirement. A common Policy is optional context. Distinct, uniquely guaranteed current Contracts with structurally different resolved boundaries are not reported as duplicates; IDs and aliases alone do not distinguish them. | Standard: Warning; Strict: Error |
 | `MITASE-QUALITY-005` | Redundant Rule Description | A non-empty Policy `description` equals one of its `rule.statement` values after normalization. | Info |
 
 ## Comparison rules
@@ -48,8 +48,12 @@ and LSP output. Mitase offers no automatic fix.
   the existing coverage diagnostics own the finding and Q003 stays silent.
 - Q004 requires exact normalized text and a shared current implementation
   identity. It does not require a Policy layer that sparse authoring can
-  legitimately omit. The same text with distinct implementation identities
-  stays silent.
+  legitimately omit. Separate, uniquely guaranteed current Contracts with
+  different resolved kinds, sources, or participant identities establish
+  independent guarantee boundaries. Contract IDs and target aliases alone
+  do not distinguish boundaries. The same text with distinct
+  implementation identities stays silent. Standard and Strict evaluate the
+  same duplicate pairs; only severity changes.
 - Q005 ignores Policies with an empty description.
 
 ## Evidence and messages
