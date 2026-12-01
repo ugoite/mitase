@@ -24,6 +24,10 @@ Expose workspace validation and deterministic read-only specification discovery.
   - **targets**:
     - REQ-CLI-001#criterion.cli-contract
 - **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.configured-profile-check
+  - **targets**:
+    - REQ-CLI-001#criterion.configured-profile-validation
+- **relation**: satisfies
   - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
   - **targets**:
     - REQ-CLI-001#criterion.graph-assessment-status
@@ -104,6 +108,18 @@ Expose workspace validation and deterministic read-only specification discovery.
       - **selector**:
         - **kind**: symbol
         - **name**: run
+    - **adapter**: rust
+      - **artifact**: rust:src/lib.rs::lib::run_check
+      - **claims**:
+        - **criterion**: REQ-CLI-001#criterion.configured-profile-validation
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CLI-001#binding.facet-cli/target.configured-profile-check
+      - **lifecycle**: present
+      - **path**: src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: run_check
     - **adapter**: rust
       - **artifact**: rust:src/query.rs::query::GraphResult
       - **claims**:

@@ -1274,6 +1274,78 @@ mod tests {
     }
 
     #[test]
+    fn handle_initialized_reports_proof_gaps_from_non_active_profiles() {
+        let tempdir = tempdir().expect("workspace");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).unwrap();
+        fs::create_dir_all(tempdir.path().join("src")).unwrap();
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n",
+                "  active_profile: default\n",
+                "  profiles:\n",
+                "    - id: default\n",
+                "      providers: { declared: { roots: [] } }\n",
+                "    - id: alternate\n",
+                "      providers: { rust: { roots: [src/alternate.rs] } }\n",
+                "validation: { preset: strict }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("src/alternate.rs"),
+            "pub fn alternate_behavior() {}\n",
+        )
+        .unwrap();
+        let specification = tempdir.path().join("docs/mitase/profile.yaml");
+        fs::write(
+            &specification,
+            concat!(
+                "requirements:\n",
+                "  REQ-PROFILE-001:\n",
+                "    statement: Alternate deployments preserve this behavior.\n",
+                "    when: [alternate]\n",
+                "    implements: src/alternate.rs#symbol=alternate_behavior\n",
+            ),
+        )
+        .unwrap();
+
+        let mut handlers = LspHandlers::new();
+        handlers
+            .handle_initialize(InitializeParams {
+                process_id: None,
+                root_uri: Some(format!("file://{}", tempdir.path().display())),
+                workspace_folders: None,
+                capabilities: None,
+            })
+            .expect("workspace should initialize");
+        let notifications = handlers
+            .handle_initialized()
+            .expect("profile diagnostics should publish");
+        let uri = path_to_uri(&specification).unwrap();
+        assert!(notifications.iter().any(|notification| {
+            notification.params.as_ref().is_some_and(|params| {
+                params["uri"] == uri
+                    && params["diagnostics"].as_array().is_some_and(|diagnostics| {
+                        diagnostics.iter().any(|diagnostic| {
+                            diagnostic["code"] == "MITASE-PROOF-002"
+                                && diagnostic["data"]["evidence"].as_array().is_some_and(
+                                    |evidence| {
+                                        evidence.iter().any(|entry| {
+                                            entry["kind"] == "inventory-profile"
+                                                && entry["value"] == "alternate"
+                                        })
+                                    },
+                                )
+                        })
+                    })
+            })
+        }));
+    }
+
+    #[test]
     fn edit_loop_clears_diagnostics_for_a_document_removed_after_reload() {
         let mut handlers = LspHandlers::new();
         let workspace = fixture_path("valid-web-app");

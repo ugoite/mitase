@@ -38,6 +38,88 @@ fn current_workspace_check_uses_the_cli_v2_envelope() {
 }
 
 #[test]
+fn check_json_includes_validation_from_non_active_profiles() {
+    let workspace = tempdir().expect("workspace");
+    fs::create_dir_all(workspace.path().join("docs/mitase")).unwrap();
+    fs::create_dir_all(workspace.path().join("src")).unwrap();
+    fs::write(
+        workspace.path().join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\n",
+            "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+            "inventory:\n",
+            "  active_profile: default\n",
+            "  profiles:\n",
+            "    - id: default\n",
+            "      providers: { declared: { roots: [] } }\n",
+            "    - id: alternate\n",
+            "      providers: { rust: { roots: [src/alternate.rs] } }\n",
+            "validation: { preset: strict }\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        workspace.path().join("src/alternate.rs"),
+        "pub fn alternate_behavior() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        workspace.path().join("docs/mitase/profile.yaml"),
+        concat!(
+            "requirements:\n",
+            "  REQ-PROFILE-001:\n",
+            "    statement: Alternate deployments preserve this behavior.\n",
+            "    when: [alternate]\n",
+            "    implements: src/alternate.rs#symbol=alternate_behavior\n",
+        ),
+    )
+    .unwrap();
+    initialize_fixture_git(workspace.path());
+
+    let output = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check", ".", "--format", "json"])
+        .current_dir(workspace.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "complete");
+    assert!(
+        report["data"]["profiles"]
+            .as_array()
+            .is_some_and(|profiles| {
+                profiles
+                    .iter()
+                    .any(|profile| profile["profile"] == "alternate")
+            })
+    );
+    assert!(
+        report["diagnostics"].as_array().is_some_and(|diagnostics| {
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic["code"] == "MITASE-PROOF-002"
+                    && diagnostic["reason"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("alternate")
+                    && diagnostic["evidence"].as_array().is_some_and(|evidence| {
+                        evidence.iter().any(|entry| {
+                            entry["kind"] == "inventory-profile" && entry["value"] == "alternate"
+                        })
+                    })
+            })
+        }),
+        "profile diagnostic missing from report: {report:#}"
+    );
+}
+
+#[test]
 fn graph_report_contains_the_canonical_proof_assessment() {
     let graph = Command::cargo_bin("mitase")
         .unwrap()

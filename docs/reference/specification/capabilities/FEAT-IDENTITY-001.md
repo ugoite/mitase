@@ -16,6 +16,10 @@ Resolve one exact editable or observable artifact target per identity.
 ## Authored Relations
 
 - **relation**: satisfies
+  - **source**: FEAT-IDENTITY-001#binding.facet-identity/target.profile-projection
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.profile-projection
+- **relation**: satisfies
   - **source**: FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
   - **targets**:
     - REQ-RESOLUTION-001#criterion.exact-identity
@@ -116,6 +120,18 @@ Resolve one exact editable or observable artifact target per identity.
   - **responsibility**: (empty)
   - **role**: implementation
   - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::SpecWorkspace
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.profile-projection
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-IDENTITY-001#binding.facet-identity/target.profile-projection
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: SpecWorkspace
     - **adapter**: rust
       - **artifact**: rust:crates/mitase-workspace/src/lib.rs::lib::resolve_target_against_inventory
       - **claims**:

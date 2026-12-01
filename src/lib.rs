@@ -16,7 +16,9 @@ use mitase_project_model::{
     ChangeBaseline, EffectiveProjectConfig, GitRef, is_legacy_config_source,
 };
 use mitase_spec_model::RepoPath;
-use mitase_validation::{ChangeStatus, ChangedFile, ChangedRange, ValidationContext, validate};
+use mitase_validation::{
+    ChangeStatus, ChangedFile, ChangedRange, ValidationContext, WorkspaceValidationResult, validate,
+};
 use mitase_workspace::{
     FrontendDiagnostic, FrontendDiagnosticError, FrontendSeverity, SpecWorkspace,
 };
@@ -92,6 +94,14 @@ fn print_cli_diagnostic(operation: &str, code: &str, message: &str) -> Result<()
 
 fn assessment_status(index: &mitase_workspace::SpecIndex) -> AssessmentStatus {
     if index.assessment_is_partial() {
+        AssessmentStatus::Partial
+    } else {
+        AssessmentStatus::Complete
+    }
+}
+
+fn profile_assessment_status(result: &WorkspaceValidationResult) -> AssessmentStatus {
+    if result.is_partial() {
         AssessmentStatus::Partial
     } else {
         AssessmentStatus::Complete
@@ -421,10 +431,10 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
     match format {
         ReportFormat::Json => print_json(
             "report pr",
-            if base_legacy {
+            if base_legacy || report.head_inventory_is_partial() {
                 AssessmentStatus::Partial
             } else {
-                assessment_status(&head_index)
+                AssessmentStatus::Complete
             },
             &report,
         )?,
@@ -701,7 +711,7 @@ fn run_check(args: CheckArgs) -> Result<i32> {
         "check",
         started.elapsed(),
         None,
-        assessment_status(&index),
+        profile_assessment_status(&result),
     )?;
     Ok(if result.is_valid() { 0 } else { 1 })
 }
@@ -764,8 +774,7 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
         change_base_revision: validation_inputs.change_base_revision.as_deref(),
         baseline: baseline.as_ref(),
     };
-    let result = validate(&context);
-    let mut result = result;
+    let mut result = validate(&context);
     result.diagnostics.splice(
         0..0,
         workspace
@@ -783,13 +792,13 @@ fn run_validate(args: ValidateArgs) -> Result<i32> {
         } else {
             None
         },
-        assessment_status(&index),
+        profile_assessment_status(&result),
     )?;
     Ok(if result.is_valid() { 0 } else { 1 })
 }
 
 fn render_validation_result(
-    result: &ValidationResult,
+    result: &WorkspaceValidationResult,
     format: Format,
     operation: &str,
     elapsed: std::time::Duration,
@@ -798,15 +807,25 @@ fn render_validation_result(
 ) -> Result<()> {
     match format {
         Format::Json => print_json(operation, status, result)?,
-        Format::Compact => print!(
-            "{}",
-            CompactRenderer::render_validation_result(result, operation, elapsed, scope)
-        ),
+        Format::Compact => {
+            let diagnostics = ValidationResult {
+                diagnostics: result.diagnostics.clone(),
+            };
+            print!(
+                "{}",
+                CompactRenderer::render_validation_result(&diagnostics, operation, elapsed, scope)
+            );
+        }
         Format::Text => {
             let renderer = HumanRenderer::new();
+            let diagnostics = ValidationResult {
+                diagnostics: result.diagnostics.clone(),
+            };
             let rendered = match scope {
-                Some(scope) => renderer.render_change_validation_result(result, elapsed, scope),
-                None => renderer.render_validation_result(result, operation, elapsed),
+                Some(scope) => {
+                    renderer.render_change_validation_result(&diagnostics, elapsed, scope)
+                }
+                None => renderer.render_validation_result(&diagnostics, operation, elapsed),
             };
             print!("{rendered}");
         }

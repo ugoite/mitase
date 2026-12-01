@@ -7,8 +7,8 @@ use mitase_diagnostics::{
     ValidationResult,
 };
 use mitase_inventory::{
-    ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind, NativeTestIdentity,
-    SourceSpan,
+    ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind,
+    InventoryScopeAssessment, NativeTestIdentity, SourceSpan,
 };
 use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
@@ -1116,7 +1116,227 @@ pub trait ValidationRule {
     fn evaluate(&self, ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>);
 }
 
-pub fn validate(ctx: &ValidationContext<'_>) -> ValidationResult {
+/// Completeness of the profile-wide static assessment, including inventory
+/// collection and bounded ownership expansion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InventoryCompleteness {
+    Complete,
+    Partial,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryProfileAssessment {
+    pub profile: String,
+    /// Overall evidence completeness for this profile; `scopes` below gives
+    /// the narrower state of each configured collection.
+    pub completeness: InventoryCompleteness,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub scopes: Vec<InventoryScopeAssessment>,
+}
+
+/// One validation result over the configured profile set. Each profile is a
+/// projection of the same authoring graph, with its own inventory and exact
+/// resolution facts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceValidationResult {
+    pub diagnostics: Vec<Diagnostic>,
+    pub profiles: Vec<InventoryProfileAssessment>,
+}
+
+impl WorkspaceValidationResult {
+    pub fn is_valid(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error)
+    }
+
+    pub fn is_partial(&self) -> bool {
+        self.profiles
+            .iter()
+            .any(|profile| profile.completeness != InventoryCompleteness::Complete)
+    }
+}
+
+pub fn validate(ctx: &ValidationContext<'_>) -> WorkspaceValidationResult {
+    let mut profiles = ctx
+        .workspace
+        .config
+        .inventory
+        .profiles
+        .iter()
+        .map(|profile| profile.id.clone())
+        .collect::<Vec<_>>();
+    profiles.sort();
+    profiles.dedup();
+    let multiple_profiles = profiles.len() > 1;
+    let mut profile_assessments = Vec::new();
+    let mut diagnostics_by_key = BTreeMap::<String, (Diagnostic, Vec<String>)>::new();
+    let active_profile = ctx.workspace.config.inventory.active_profile.clone();
+
+    for profile in profiles {
+        if profile == active_profile {
+            let profile_context = ValidationContext {
+                config: ctx.config,
+                workspace: ctx.workspace,
+                index: ctx.index,
+                changed_files: ctx.changed_files,
+                reported_changed_files: ctx.reported_changed_files,
+                revision: ctx.revision,
+                change_base_revision: ctx.change_base_revision,
+                baseline: ctx.baseline,
+            };
+            let validation = validate_profile(&profile_context);
+            add_profile_assessment(&mut profile_assessments, &profile, ctx.index);
+            append_profile_diagnostics(
+                &mut diagnostics_by_key,
+                &profile,
+                validation.diagnostics,
+                multiple_profiles,
+            );
+        } else {
+            let projected = ctx.workspace.for_inventory_profile(&profile);
+            let profile_result = projected.and_then(|workspace| {
+                let index = workspace.index()?;
+                let profile_context = ValidationContext {
+                    config: &workspace.config.config,
+                    workspace: &workspace,
+                    index: &index,
+                    changed_files: ctx.changed_files,
+                    reported_changed_files: ctx.reported_changed_files,
+                    revision: ctx.revision,
+                    change_base_revision: ctx.change_base_revision,
+                    baseline: ctx.baseline,
+                };
+                let validation = validate_profile(&profile_context);
+                Ok((index, validation))
+            });
+            match profile_result {
+                Ok((index, validation)) => {
+                    add_profile_assessment(&mut profile_assessments, &profile, &index);
+                    append_profile_diagnostics(
+                        &mut diagnostics_by_key,
+                        &profile,
+                        validation.diagnostics,
+                        multiple_profiles,
+                    );
+                }
+                Err(error) => {
+                    let diagnostic = Diagnostic::error(
+                        "MITASE-INVENTORY-001",
+                        format!("could not evaluate inventory profile {profile}: {error:#}"),
+                        "mitase.yaml",
+                    );
+                    append_profile_diagnostics(
+                        &mut diagnostics_by_key,
+                        &profile,
+                        vec![diagnostic],
+                        multiple_profiles,
+                    );
+                    profile_assessments.push(InventoryProfileAssessment {
+                        profile,
+                        completeness: InventoryCompleteness::Unavailable,
+                        error: Some(error.to_string()),
+                        scopes: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+
+    let mut diagnostics = diagnostics_by_key
+        .into_values()
+        .map(|(mut diagnostic, mut profiles)| {
+            profiles.sort();
+            profiles.dedup();
+            if multiple_profiles {
+                diagnostic
+                    .evidence
+                    .retain(|evidence| evidence.kind != "inventory-profile");
+                diagnostic
+                    .evidence
+                    .extend(profiles.iter().map(|profile| Evidence {
+                        kind: "inventory-profile".into(),
+                        value: profile.clone(),
+                    }));
+                diagnostic.message = format!(
+                    "{} [inventory profiles: {}]",
+                    diagnostic.message,
+                    profiles.join(", ")
+                );
+            }
+            diagnostic
+        })
+        .collect::<Vec<_>>();
+    diagnostics.sort_by(|a, b| {
+        (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
+    });
+    WorkspaceValidationResult {
+        diagnostics,
+        profiles: profile_assessments,
+    }
+}
+
+pub(crate) fn inventory_profile_assessment(
+    profile: &str,
+    index: &SpecIndex,
+) -> InventoryProfileAssessment {
+    let completeness = if index.inventory_error.is_some() {
+        InventoryCompleteness::Unavailable
+    } else if index.assessment_is_partial() {
+        InventoryCompleteness::Partial
+    } else {
+        InventoryCompleteness::Complete
+    };
+    InventoryProfileAssessment {
+        profile: profile.to_owned(),
+        completeness,
+        error: index.inventory_error.clone(),
+        scopes: index.inventory_scopes.clone(),
+    }
+}
+
+fn add_profile_assessment(
+    assessments: &mut Vec<InventoryProfileAssessment>,
+    profile: &str,
+    index: &SpecIndex,
+) {
+    assessments.push(inventory_profile_assessment(profile, index));
+}
+
+fn append_profile_diagnostics(
+    grouped: &mut BTreeMap<String, (Diagnostic, Vec<String>)>,
+    profile: &str,
+    diagnostics: Vec<Diagnostic>,
+    multiple_profiles: bool,
+) {
+    for mut diagnostic in diagnostics {
+        if multiple_profiles {
+            diagnostic.evidence.push(Evidence {
+                kind: "inventory-profile".into(),
+                value: profile.to_owned(),
+            });
+        }
+        let key = diagnostic_key(&diagnostic);
+        let entry = grouped.entry(key).or_insert((diagnostic, Vec::new()));
+        entry.1.push(profile.to_owned());
+    }
+}
+
+fn diagnostic_key(diagnostic: &Diagnostic) -> String {
+    let mut diagnostic = diagnostic.clone();
+    diagnostic
+        .evidence
+        .retain(|evidence| evidence.kind != "inventory-profile");
+    serde_json::to_string(&diagnostic).expect("diagnostic serialization is infallible")
+}
+
+fn validate_profile(ctx: &ValidationContext<'_>) -> ValidationResult {
     let proof_assessment = ProofAssessment::evaluate(ctx.index);
     let mut diagnostics = Vec::new();
     let start = diagnostics.len();
@@ -1408,6 +1628,25 @@ fn requires_change_ownership(
             && matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File))
 }
 
+fn target_applies_to_profile(
+    index: &mitase_workspace::SpecIndex,
+    target: &mitase_spec_model::ArtifactTarget,
+) -> bool {
+    let criteria = target
+        .claims
+        .iter()
+        .filter_map(|claim| match claim {
+            TargetClaim::Satisfies { criterion } => Some(criterion),
+            TargetClaim::Verifies { proof } => Some(&proof.criterion),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    criteria.is_empty()
+        || criteria
+            .into_iter()
+            .any(|criterion| index.criterion_applies_to_profile(criterion))
+}
+
 fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
     let Some(files) = ctx.changed_files else {
         return;
@@ -1434,7 +1673,9 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
         );
     }
     let baseline = match baseline_resolution {
-        Some(BaselineResolution::Available(baseline)) => Some(baseline.as_ref()),
+        Some(BaselineResolution::Available(baseline)) => baseline
+            .profiles
+            .get(&ctx.workspace.config.inventory.active_profile),
         Some(BaselineResolution::Legacy) => {
             let revision = ctx
                 .change_base_revision
@@ -1723,7 +1964,7 @@ fn validate_changed_spec_impact(
     ctx: &ValidationContext<'_>,
     changed_spec_documents: &BTreeSet<RepoPath>,
     changed_files: &[ChangedFile],
-    baseline: Option<&BaselineWorkspace>,
+    baseline: Option<&BaselineProfile>,
     out: &mut Vec<Diagnostic>,
 ) {
     if changed_spec_documents.is_empty() {
@@ -1957,6 +2198,10 @@ pub enum BaselineResolution {
 
 pub struct BaselineWorkspace {
     _tempdir: TempDir,
+    profiles: BTreeMap<String, BaselineProfile>,
+}
+
+pub struct BaselineProfile {
     pub workspace: SpecWorkspace,
     pub index: SpecIndex,
 }
@@ -2003,11 +2248,19 @@ pub fn load_workspace_at_revision(root: &Path, revision: &str) -> Result<Baselin
     fs::write(workspace_dir.join("mitase.yaml"), normalized_config)
         .context("write normalized baseline config")?;
     let workspace = SpecWorkspace::load(workspace_dir).context("load baseline workspace")?;
-    let index = workspace.index().context("index baseline workspace")?;
+    let profiles = workspace
+        .inventory_profile_workspaces()
+        .context("project baseline inventory profiles")?
+        .into_iter()
+        .map(|workspace| {
+            let profile = workspace.config.inventory.active_profile.clone();
+            let index = workspace.index().context("index baseline profile")?;
+            Ok((profile, BaselineProfile { workspace, index }))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
     Ok(BaselineResolution::Available(Box::new(BaselineWorkspace {
         _tempdir: tempdir,
-        workspace,
-        index,
+        profiles,
     })))
 }
 
@@ -2481,7 +2734,20 @@ fn validate_document_shapes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnosti
                                 );
                                 continue;
                             }
-                            for (criterion, _) in acceptance {
+                            let applicable_acceptance = acceptance
+                                .into_iter()
+                                .filter(|(criterion, _)| {
+                                    ctx.index.criterion_applies_to_profile(criterion)
+                                })
+                                .collect::<Vec<_>>();
+                            if applicable_acceptance.is_empty() {
+                                // This target is accepted only by criteria
+                                // scoped to other configured profiles. It is
+                                // catalog context here, not a broken active
+                                // Feature contract.
+                                continue;
+                            }
+                            for (criterion, _) in applicable_acceptance {
                                 if !ctx.index.criterion_is_current(&criterion) {
                                     push(
                                         out,
@@ -3525,6 +3791,12 @@ fn validate_targets(
                 .conditional_target_to_artifact
                 .contains_key(&target_ref);
             let resolution = resolutions.next().expect("one resolution per target");
+            // A profile-specific guarantee is resolved only in profiles where
+            // that guarantee applies. Structural selector and relation checks
+            // above still run for every authored target.
+            if !target_applies_to_profile(ctx.index, target) {
+                continue;
+            }
             match resolution {
                 _ if !inventory_available => {}
                 None if target.lifecycle == ArtifactTargetLifecycle::Absent && !advisory => {
@@ -3594,6 +3866,9 @@ fn validate_targets(
                 let TargetClaim::Verifies { proof } = claim else {
                     continue;
                 };
+                if !ctx.index.criterion_applies_to_profile(&proof.criterion) {
+                    continue;
+                }
                 if !assessed_claims.insert((reference.clone(), proof.clone())) {
                     continue;
                 }
@@ -3820,7 +4095,10 @@ mod tests {
         (tempdir, workspace, index)
     }
 
-    fn validate_loaded_workspace(workspace: &SpecWorkspace, index: &SpecIndex) -> ValidationResult {
+    fn validate_loaded_workspace(
+        workspace: &SpecWorkspace,
+        index: &SpecIndex,
+    ) -> WorkspaceValidationResult {
         validate(&ValidationContext {
             config: &workspace.config,
             workspace,
@@ -3831,6 +4109,337 @@ mod tests {
             change_base_revision: None,
             baseline: None,
         })
+    }
+
+    fn load_profile_comparison_fixture(planned: bool) -> (TempDir, SpecWorkspace, SpecIndex) {
+        let tempdir = tempdir().expect("tempdir");
+        copy_dir(&fixture_root(), tempdir.path());
+
+        let config_path = tempdir.path().join("mitase.yaml");
+        let mut config: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&config_path).expect("read config"))
+                .expect("parse config");
+        let profiles = config
+            .get_mut("inventory")
+            .and_then(serde_yaml::Value::as_mapping_mut)
+            .and_then(|inventory| inventory.get_mut("profiles"))
+            .and_then(serde_yaml::Value::as_sequence_mut)
+            .expect("profile list");
+        let mut alternate = profiles[0].clone();
+        alternate["id"] = serde_yaml::Value::String("alternate".into());
+        profiles.push(alternate);
+        fs::write(
+            &config_path,
+            serde_yaml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
+
+        let spec_path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&spec_path).expect("read specification");
+        let statement =
+            "    statement: Invalid credentials return a generic error and create no session.\n";
+        let mut replacement = format!("{statement}    when: [alternate]\n");
+        if planned {
+            replacement.push_str("    status: planned\n");
+        }
+        assert!(source.contains(statement));
+        fs::write(&spec_path, source.replace(statement, &replacement))
+            .expect("write specification");
+
+        set_active_profile(tempdir.path(), "alternate");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        (tempdir, workspace, index)
+    }
+
+    fn set_active_profile(root: &Path, profile: &str) {
+        let config_path = root.join("mitase.yaml");
+        let mut config: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&config_path).expect("read config"))
+                .expect("parse config");
+        let inventory = config
+            .get_mut("inventory")
+            .and_then(serde_yaml::Value::as_mapping_mut)
+            .expect("inventory config");
+        inventory.insert(
+            serde_yaml::Value::String("active_profile".into()),
+            serde_yaml::Value::String(profile.into()),
+        );
+        fs::write(
+            config_path,
+            serde_yaml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
+    }
+
+    #[test]
+    fn strict_validation_checks_current_criteria_in_non_active_profiles() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n",
+                "  active_profile: default\n",
+                "  profiles:\n",
+                "    - id: default\n",
+                "      providers: { declared: { roots: [] } }\n",
+                "    - id: alternate\n",
+                "      providers: { rust: { roots: [src/alternate.rs] } }\n",
+                "validation:\n",
+                "  preset: strict\n",
+                "  limits: { max_ownership_scope_units: 64 }\n",
+                "  changed: { require_owned_changes: true }\n",
+            ),
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("src/alternate.rs"),
+            "pub fn alternate_behavior() {}\n",
+        )
+        .expect("alternate implementation");
+        fs::write(
+            tempdir.path().join("docs/mitase/profile.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-PROFILE-001:\n",
+                "    statement: Alternate deployments preserve this behavior.\n",
+                "    when: [alternate]\n",
+                "    implements: src/alternate.rs#symbol=alternate_behavior\n",
+            ),
+        )
+        .expect("specification");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("active index");
+        let context = ValidationContext {
+            config: &workspace.config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        };
+        let strict = validate(&context);
+        let criterion: SpecAnchor = "REQ-PROFILE-001#criterion.default".parse().unwrap();
+        let alternate_index = workspace
+            .for_inventory_profile("alternate")
+            .expect("alternate profile")
+            .index()
+            .expect("alternate index");
+        assert!(!index.criterion_is_current(&criterion));
+        assert!(alternate_index.criterion_is_current(&criterion));
+        assert!(
+            strict
+                .profiles
+                .iter()
+                .all(|profile| { profile.completeness == InventoryCompleteness::Complete })
+        );
+        assert!(strict.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-002"
+                && diagnostic.message.contains("inventory profiles: alternate")
+                && diagnostic.evidence.iter().any(|evidence| {
+                    evidence.kind == "inventory-profile" && evidence.value == "alternate"
+                })
+        }));
+        assert!(!strict.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-TARGET-002"
+                && diagnostic.evidence.iter().any(|evidence| {
+                    evidence.kind == "inventory-profile" && evidence.value == "default"
+                })
+        }));
+        assert!(!strict.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-FEATURE-002"
+                && diagnostic.evidence.iter().any(|evidence| {
+                    evidence.kind == "inventory-profile" && evidence.value == "default"
+                })
+        }));
+
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            fs::read_to_string(tempdir.path().join("mitase.yaml"))
+                .expect("read strict config")
+                .replace("preset: strict", "preset: standard"),
+        )
+        .expect("set standard preset");
+        let standard_workspace = SpecWorkspace::load(tempdir.path()).expect("standard workspace");
+        let standard_index = standard_workspace.index().expect("standard index");
+        let standard_context = ValidationContext {
+            config: &standard_workspace.config,
+            workspace: &standard_workspace,
+            index: &standard_index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        };
+        let standard = validate(&standard_context);
+        assert_eq!(strict.profiles, standard.profiles);
+        assert!(standard.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-002"
+                && diagnostic.severity == Severity::Warning
+                && diagnostic.message.contains("inventory profiles: alternate")
+        }));
+    }
+
+    #[test]
+    fn pr_report_exposes_profile_proof_regressions_and_incomplete_inventory() {
+        let (_base_dir, base_workspace, base_index) = load_profile_comparison_fixture(false);
+        let (_head_dir, head_workspace, head_index) = load_profile_comparison_fixture(true);
+        let report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+
+        assert_eq!(
+            report.contract_version,
+            pr_context::PR_CONTEXT_REPORT_VERSION
+        );
+        let change = report
+            .profile_proof_changes
+            .iter()
+            .find(|change| {
+                change.profile == "alternate"
+                    && change.criterion == "REQ-AUTH-001#criterion.default"
+            })
+            .expect("profile-specific criterion transition");
+        assert_eq!(change.before, pr_context::ProfileProofState::Owned);
+        assert_eq!(change.after, pr_context::ProfileProofState::Planned);
+        assert!(change.regression);
+        assert!(report.inventory_profiles.iter().any(|profile| {
+            profile.profile == "alternate" && profile.base.is_some() && profile.head.is_some()
+        }));
+        assert!(!report.head_inventory_is_partial());
+
+        let (inapplicable_dir, _, _) = load_profile_comparison_fixture(false);
+        let spec_path = inapplicable_dir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&spec_path).expect("read applicability fixture");
+        fs::write(
+            &spec_path,
+            source.replace("when: [alternate]", "when: [default]"),
+        )
+        .expect("move criterion to another profile");
+        let inapplicable_workspace =
+            SpecWorkspace::load(inapplicable_dir.path()).expect("inapplicable workspace");
+        let inapplicable_index = inapplicable_workspace.index().expect("head index");
+        let inapplicable_report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &inapplicable_workspace,
+                index: &inapplicable_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let transition = inapplicable_report
+            .profile_proof_changes
+            .iter()
+            .find(|change| {
+                change.profile == "alternate"
+                    && change.criterion == "REQ-AUTH-001#criterion.default"
+            })
+            .expect("profile applicability transition");
+        assert_eq!(transition.before, pr_context::ProfileProofState::Owned);
+        assert_eq!(
+            transition.after,
+            pr_context::ProfileProofState::Inapplicable
+        );
+        assert!(transition.regression);
+
+        let (_partial_dir, partial_workspace, mut partial_index) =
+            load_profile_comparison_fixture(false);
+        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.default".parse().unwrap();
+        let implementation_refs = partial_index
+            .all_criteria_to_implementation_targets
+            .get(&criterion)
+            .cloned()
+            .expect("auth criterion implementation refs");
+        assert!(!implementation_refs.is_empty());
+        partial_index
+            .criteria_to_implementation_targets
+            .remove(&criterion);
+        for target in implementation_refs {
+            partial_index.target_to_artifact.remove(&target);
+        }
+        partial_index
+            .inventory_scopes
+            .push(InventoryScopeAssessment {
+                provider: "vitest".into(),
+                scope: RepoPath::new("tests/vitest.config.ts").unwrap(),
+                root: None,
+                status: mitase_inventory::InventoryScopeStatus::Partial,
+            });
+        let partial_assessment = ProofAssessment::evaluate(&partial_index);
+        let partial_report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &partial_workspace,
+                index: &partial_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        assert_eq!(
+            partial_assessment
+                .obligation(&criterion)
+                .unwrap()
+                .implementations
+                .len(),
+            0
+        );
+        let transition = partial_report
+            .profile_proof_changes
+            .iter()
+            .find(|change| {
+                change.profile == "alternate" && change.criterion == criterion.to_string()
+            })
+            .expect("partial inventory transition");
+        assert_eq!(transition.before, pr_context::ProfileProofState::Owned);
+        assert_eq!(
+            transition.after,
+            pr_context::ProfileProofState::IncompleteInventory
+        );
+        assert!(!transition.regression);
+        assert!(partial_report.head_inventory_is_partial());
+        assert!(partial_report.inventory_profiles.iter().any(|profile| {
+            profile.profile == "alternate"
+                && profile
+                    .head
+                    .as_ref()
+                    .is_some_and(|head| head.completeness == InventoryCompleteness::Partial)
+        }));
     }
 
     #[test]
@@ -3980,7 +4589,7 @@ mod tests {
         acceptance_verifications: &[&str],
         other_verifications: &[&str],
         proof_source: &str,
-    ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
+    ) -> (TempDir, SpecWorkspace, SpecIndex, WorkspaceValidationResult) {
         let tempdir = tempdir().expect("tempdir");
         fs::create_dir_all(tempdir.path().join("spec")).expect("spec dir");
         fs::create_dir_all(tempdir.path().join("src")).expect("src dir");
@@ -4126,7 +4735,7 @@ edition = "2021"
     fn split_verification_fixture(
         proof_entries: &str,
         proof_source: &str,
-    ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
+    ) -> (TempDir, SpecWorkspace, SpecIndex, WorkspaceValidationResult) {
         let (tempdir, _, _, _) = verification_fixture("current", &[], &[], proof_source);
         let path = tempdir.path().join("spec/specification.yaml");
         let source = fs::read_to_string(&path).expect("read sparse specification");
@@ -4149,7 +4758,7 @@ edition = "2021"
         second_target: &str,
         second_path: &str,
         second_symbol: &str,
-    ) -> (TempDir, SpecWorkspace, SpecIndex, ValidationResult) {
+    ) -> (TempDir, SpecWorkspace, SpecIndex, WorkspaceValidationResult) {
         let (tempdir, _, _, _) = verification_fixture("current", &[], &[], proof_source);
         if second_path != "src/lib.rs" {
             fs::create_dir_all(
@@ -4193,7 +4802,7 @@ edition = "2021"
         (tempdir, workspace, index, result)
     }
 
-    fn verification_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
+    fn verification_diagnostics(result: &WorkspaceValidationResult) -> Vec<&Diagnostic> {
         result
             .diagnostics
             .iter()
@@ -5978,7 +6587,7 @@ fn proof() { assert!(true); }
         (tempdir, workspace, index)
     }
 
-    fn quality_diagnostics(result: &ValidationResult) -> Vec<&Diagnostic> {
+    fn quality_diagnostics(result: &WorkspaceValidationResult) -> Vec<&Diagnostic> {
         result
             .diagnostics
             .iter()
@@ -6276,7 +6885,7 @@ fn proof() { assert!(true); }
         (tempdir, workspace, index)
     }
 
-    fn quality_codes(result: &ValidationResult, code: &str) -> Vec<String> {
+    fn quality_codes(result: &WorkspaceValidationResult, code: &str) -> Vec<String> {
         quality_diagnostics(result)
             .into_iter()
             .filter(|diagnostic| diagnostic.rule_id == code)
@@ -6867,7 +7476,7 @@ fn proof() { assert!(true); }
         let (_tempdir, workspace, index) = quality_fixture();
         let first = validate_loaded_workspace(&workspace, &index);
         let second = validate_loaded_workspace(&workspace, &index);
-        let signature = |result: &ValidationResult| {
+        let signature = |result: &WorkspaceValidationResult| {
             quality_diagnostics(result)
                 .into_iter()
                 .map(|diagnostic| {
