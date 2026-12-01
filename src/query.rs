@@ -96,8 +96,7 @@ pub struct GraphResult {
     pub snapshot_id: String,
     pub inventory_profile: String,
     pub assessment_status: String,
-    pub inventory_completeness: String,
-    pub inventory_partial_scopes: Vec<String>,
+    pub inventory_scopes: Vec<mitase_inventory::InventoryScopeAssessment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inventory_error: Option<String>,
     pub items: Vec<ShowResult>,
@@ -278,14 +277,7 @@ pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) ->
         } else {
             "complete".into()
         },
-        inventory_completeness: if index.inventory_error.is_some()
-            || !index.external_inventory_partial_scopes.is_empty()
-        {
-            "partial".into()
-        } else {
-            "complete".into()
-        },
-        inventory_partial_scopes: index.external_inventory_partial_scopes.clone(),
+        inventory_scopes: index.inventory_scopes.clone(),
         inventory_error: index.inventory_error.clone(),
         items,
         artifacts: index.artifact_units.clone(),
@@ -1283,13 +1275,21 @@ mod tests {
         ))
         .expect("acceptance workspace");
         let mut index = workspace.index().expect("index");
-        index.external_inventory_partial_scopes = vec!["vitest under frontend".into()];
+        index.inventory_scopes = vec![mitase_inventory::InventoryScopeAssessment {
+            provider: "vitest".into(),
+            scope: mitase_spec_model::RepoPath::new("frontend/vitest.config.ts").unwrap(),
+            root: Some(mitase_spec_model::RepoPath::new("frontend").unwrap()),
+            status: mitase_inventory::InventoryScopeStatus::Partial,
+        }];
 
         let result = graph(&workspace, &index, "snapshot");
 
         assert_eq!(result.assessment_status, "partial");
-        assert_eq!(result.inventory_completeness, "partial");
-        assert_eq!(result.inventory_partial_scopes, ["vitest under frontend"]);
+        assert_eq!(result.inventory_scopes.len(), 1);
+        assert_eq!(
+            result.inventory_scopes[0].status,
+            mitase_inventory::InventoryScopeStatus::Partial
+        );
         assert_eq!(result.inventory_error, None);
     }
 

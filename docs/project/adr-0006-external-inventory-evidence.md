@@ -7,8 +7,8 @@ sidebar_position: 7
 # ADR 0006: External inventory evidence
 
 **Status:** Accepted
-**Date:** 2026-11-30
-**Amends:** ADR 0005 for v0.3.1 inventory resolution.
+**Date:** 2026-11-30, amended for v0.3.2
+**Amends:** ADR 0005 for v0.3.1 inventory resolution; this amendment defines v0.3.2 identity and completeness checks.
 
 ## Context
 
@@ -34,14 +34,22 @@ entrypoint whose static identity and current contents Mitase can verify.
    inventory. It records runner identity and version, exact source identity,
    selection inputs, source location, and applicability. Mitase does not
    invoke the collector or runner.
-2. External evidence uses the bounded `mitase/test-inventory/v1` JSON snapshot
+2. External evidence uses the bounded `mitase/test-inventory/v2` JSON snapshot
    contract. A snapshot binds a repository revision, inventory profile, test
    source files, selection configuration, checker manifests, and checker
    source entrypoints to current repository bytes. Stale, excluded, escaping,
-   malformed, or ambiguous evidence is rejected. Partial or unknown evidence
-   cannot become an active Proof owner.
+   malformed, or ambiguous evidence is rejected. Configured Vitest and
+   Playwright scopes are derived from discovered runner configuration files;
+   an absent collection is reported as `missing`, not complete. Partial or
+   unknown test evidence cannot become an active Proof owner. A selected
+   collection may resolve an exact active owner, but its scope remains
+   `selected-only`.
 3. A registered `mise.toml` check may own a Proof only when the external
-   collector names its exact task and resolves it to one exact source symbol.
+   collector names an exact task present in the current `[tasks]` table and
+   resolves it to exactly one active source symbol. File digest validation
+   does not replace either identity check. Distinct tasks in one manifest are
+   distinct checker artifacts; path and an optional test identity are not a
+   merge key.
    Authoring names the task identity with `mise.toml#check=<task>`; commands,
    arguments, environment, and results are never copied into Mitase data.
    Other arbitrary scripts and task declarations are not promoted to owners.

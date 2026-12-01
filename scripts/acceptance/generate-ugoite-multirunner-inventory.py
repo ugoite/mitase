@@ -101,7 +101,9 @@ def collection(
     return {
         "provider": provider,
         "provider_version": version,
+        "scope": inputs[-1],
         "root": scope,
+        "selection": "full",
         "completeness": completeness,
         "source_files": [file_digest(root, path) for path in source_files],
         "inputs": [file_digest(root, path) for path in inputs],
@@ -195,9 +197,17 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
     checker_task = mise_config.get("tasks", {}).get("check:wasm:parity", {})
     if "tools/parity_check.ts" not in checker_task.get("run", ""):
         raise ValueError("Mise parity task does not invoke its checker entrypoint")
+    cli_task = mise_config.get("tasks", {}).get("check:cli:surface", {})
+    if "tools/cli_surface_check.ts" not in cli_task.get("run", ""):
+        raise ValueError("Mise CLI task does not invoke its checker entrypoint")
     checker_inputs = [
         file_digest(root, path)
-        for path in ["mise.toml", "tools/parity_check.ts", "tools/parity.ts"]
+        for path in [
+            "mise.toml",
+            "tools/parity_check.ts",
+            "tools/parity.ts",
+            "tools/cli_surface_check.ts",
+        ]
     ]
     return {
         "revision": revision,
@@ -215,12 +225,23 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
                         "name": "check:wasm:parity",
                         "entrypoint": {
                             "adapter": "typescript",
-                        "path": "tools/parity_check.ts",
-                        "selector": {"kind": "symbol", "name": "check_wasm_parity"},
+                            "path": "tools/parity_check.ts",
+                            "selector": {"kind": "symbol", "name": "check_wasm_parity"},
                         },
                         "location": {"start_line": 4, "end_line": 5},
                         "applicability": "active",
-                    }
+                    },
+                    {
+                        "manifest": "mise.toml",
+                        "name": "check:cli:surface",
+                        "entrypoint": {
+                            "adapter": "typescript",
+                            "path": "tools/cli_surface_check.ts",
+                            "selector": {"kind": "symbol", "name": "check_cli_surface"},
+                        },
+                        "location": {"start_line": 7, "end_line": 8},
+                        "applicability": "active",
+                    },
                 ],
             }
         ],
@@ -253,7 +274,7 @@ def main() -> None:
     if dirty:
         raise SystemExit("fixture source must be clean before generating exact inventory evidence")
     inventory = {
-        "schema": "mitase/test-inventory/v1",
+        "schema": "mitase/test-inventory/v2",
         "snapshots": [snapshot(root, revision)],
     }
     output.parent.mkdir(parents=True, exist_ok=True)

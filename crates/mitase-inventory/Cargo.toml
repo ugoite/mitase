@@ -19,6 +19,7 @@ quote.workspace = true
 tree-sitter.workspace = true
 tree-sitter-javascript.workspace = true
 tree-sitter-typescript-next.workspace = true
+toml = "0.9.8"
 
 [dev-dependencies]
 tempfile.workspace = true

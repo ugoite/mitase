@@ -4,10 +4,11 @@ mod external;
 
 pub use external::{
     ExternalCheckerCollection, ExternalCheckerEntrypoint, ExternalCheckerRecord,
-    ExternalTestCollection, ExternalTestInventory, ExternalTestRecord, INVENTORY_SNAPSHOT_SCHEMA,
-    InventoryCompleteness, InventoryFileDigest, InventorySnapshot, InventoryTestApplicability,
-    InventoryTestLocation, MAX_EXTERNAL_TEST_INVENTORY_BYTES, ResolvedExternalInventory,
-    inventory_file_digest, inventory_snapshot_fingerprint,
+    ExternalInventoryScope, ExternalTestCollection, ExternalTestInventory, ExternalTestRecord,
+    INVENTORY_SNAPSHOT_SCHEMA, InventoryCompleteness, InventoryFileDigest,
+    InventoryScopeAssessment, InventoryScopeStatus, InventorySelection, InventorySnapshot,
+    InventoryTestApplicability, InventoryTestLocation, MAX_EXTERNAL_TEST_INVENTORY_BYTES,
+    ResolvedExternalInventory, inventory_file_digest, inventory_snapshot_fingerprint,
 };
 
 use anyhow::{Context, Result, bail};
@@ -69,6 +70,45 @@ pub struct ArtifactUnit {
     /// Structured native-test ownership identity when this unit is a test.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_test: Option<NativeTestIdentity>,
+}
+
+/// Find configured JavaScript runners whose test discovery requires an
+/// external runner inventory. Static providers continue to own other scopes.
+pub fn required_external_inventory_scopes(units: &[ArtifactUnit]) -> Vec<ExternalInventoryScope> {
+    let mut scopes = BTreeSet::new();
+    for unit in units {
+        if unit.kind != ArtifactUnitKind::File {
+            continue;
+        }
+        let Some(name) = unit
+            .path
+            .as_path()
+            .file_name()
+            .and_then(|name| name.to_str())
+        else {
+            continue;
+        };
+        let provider =
+            if name.starts_with("vitest.config.") || name.starts_with("vitest.workspace.") {
+                "vitest"
+            } else if name.starts_with("playwright.config.") {
+                "playwright"
+            } else {
+                continue;
+            };
+        let root = unit
+            .path
+            .as_path()
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .and_then(|parent| RepoPath::new(parent.to_path_buf()).ok());
+        scopes.insert(ExternalInventoryScope {
+            provider: provider.into(),
+            scope: unit.path.clone(),
+            root,
+        });
+    }
+    scopes.into_iter().collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
