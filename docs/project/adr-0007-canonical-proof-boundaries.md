@@ -48,7 +48,13 @@ display text as additional obligations.
    The facet report contract is `mitase/facet-projection-report/v4`.
 6. `MITASE-QUALITY-004` is deterministic when normalized normative text is
    equal and current implementation identities overlap. A common Policy is
-   optional diagnostic context, not a prerequisite.
+   optional diagnostic context, not a prerequisite. Separate, uniquely
+   guaranteed current Contracts are independent guarantee boundaries only
+   when their resolved kind, source, or participant identities differ; a new
+   Contract ID or alias alone does not suppress this duplicate finding. The
+   same pairs are evaluated in Standard
+   and Strict; Standard reports a warning and Strict an error. Heuristic
+   quality findings remain advisory.
 7. No authoring field, runner command, execution result, `covers` relation, or
    compatibility parser is added. Proof ownership remains a static relation;
    tests and checkers are still run by external repository tooling.

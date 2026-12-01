@@ -16,7 +16,9 @@
 use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, Location, ReadOnlyHint, RelatedLocation, RelationRef,
 };
-use mitase_spec_model::{ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor};
+use mitase_spec_model::{
+    Contract, ContractKind, ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor,
+};
 use mitase_workspace::{SpecIndex, SpecWorkspace};
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
@@ -809,6 +811,9 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                 let Some(shared_target) = shared_target else {
                     continue;
                 };
+                if has_distinct_guaranteed_contracts(index, first, second) {
+                    continue;
+                }
                 let mut diagnostic = Diagnostic::warning(
                     "MITASE-QUALITY-004",
                     format!(
@@ -866,6 +871,66 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                 out.push(diagnostic);
             }
         }
+    }
+}
+
+/// Distinct, unique Contracts are independent guarantee boundaries only when
+/// their resolved structure differs. Contract IDs alone cannot excuse a
+/// duplicate: aliases are compared by canonical artifact identity, and a
+/// copied Contract with a new ID still has the same boundary.
+fn has_distinct_guaranteed_contracts(
+    index: &SpecIndex,
+    first: &SpecAnchor,
+    second: &SpecAnchor,
+) -> bool {
+    type ContractBoundary = (ContractKind, String, Vec<(String, String)>);
+
+    fn unique_current_contract<'a>(
+        index: &'a SpecIndex,
+        criterion: &SpecAnchor,
+    ) -> Option<(&'a SpecAnchor, &'a Contract)> {
+        let mut contracts = index.contracts.iter().filter_map(|(anchor, contract)| {
+            (index.item_status.get(&anchor.item) == Some(&ItemStatus::Implemented)
+                && contract.guarantees.contains(criterion))
+            .then_some((anchor, contract))
+        });
+        let contract = contracts.next()?;
+        contracts.next().is_none().then_some(contract)
+    }
+
+    fn resolved_boundary(index: &SpecIndex, contract: &Contract) -> Option<ContractBoundary> {
+        let source = index.target_to_artifact.get(&contract.source)?.clone();
+        let mut participants = contract
+            .participants
+            .iter()
+            .map(|participant| {
+                Some((
+                    participant.role.clone(),
+                    index.target_to_artifact.get(&participant.target)?.clone(),
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        participants.sort();
+        Some((contract.kind, source, participants))
+    }
+
+    match (
+        unique_current_contract(index, first),
+        unique_current_contract(index, second),
+    ) {
+        (Some((first_anchor, first_contract)), Some((second_anchor, second_contract)))
+            if first_anchor != second_anchor =>
+        {
+            matches!(
+                (
+                    resolved_boundary(index, first_contract),
+                    resolved_boundary(index, second_contract)
+                ),
+                (Some(first_boundary), Some(second_boundary))
+                    if first_boundary != second_boundary
+            )
+        }
+        _ => false,
     }
 }
 
