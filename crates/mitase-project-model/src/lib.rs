@@ -435,8 +435,8 @@ fn resolve_validation(
     }
     let changed_input = input.changed.unwrap_or_default();
     let require_owned_changes = changed_input.require_owned_changes.unwrap_or_else(|| {
-        applied_conventions.push("validation.changed.require_owned_changes=false".into());
-        false
+        applied_conventions.push("validation.changed.require_owned_changes=true".into());
+        true
     });
     let authoring_limits = input
         .authoring
@@ -725,7 +725,7 @@ validation:
                 max_ownership_scope_units: 64,
             }
         );
-        assert!(!effective.validation.changed.require_owned_changes);
+        assert!(effective.validation.changed.require_owned_changes);
         assert_eq!(effective.inventory.active_profile, "default");
         assert!(
             effective.inventory.profiles[0]
@@ -741,6 +741,11 @@ validation:
             effective
                 .applied_conventions
                 .contains(&"inventory.providers=repository-discovery".to_string())
+        );
+        assert!(
+            effective
+                .applied_conventions
+                .contains(&"validation.changed.require_owned_changes=true".to_string())
         );
         assert!(
             effective

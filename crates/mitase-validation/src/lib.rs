@@ -661,7 +661,8 @@ pub enum OverridePolicy {
 pub struct RuleMetadata {
     pub id: &'static str,
     pub title: &'static str,
-    pub strict_error: bool,
+    pub standard_severity: Option<Severity>,
+    pub strict_severity: Option<Severity>,
     pub override_policy: OverridePolicy,
 }
 macro_rules! metadata {
@@ -669,7 +670,8 @@ macro_rules! metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            strict_error: false,
+            standard_severity: None,
+            strict_severity: None,
             override_policy: OverridePolicy::Suppressible,
         }
     };
@@ -679,7 +681,8 @@ macro_rules! strict_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            strict_error: true,
+            standard_severity: Some(Severity::Warning),
+            strict_severity: Some(Severity::Error),
             override_policy: OverridePolicy::Suppressible,
         }
     };
@@ -689,21 +692,33 @@ macro_rules! fixed_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            strict_error: false,
+            standard_severity: None,
+            strict_severity: None,
             override_policy: OverridePolicy::FixedError,
         }
     };
 }
-/// Advisory findings are never hard errors: they prompt repository review in
-/// both presets and never change the success condition of `mitase check` on
-/// their own.
+/// Advisory findings do not fail Standard validation by default. They can be
+/// promoted explicitly when a repository adopts them as a gate.
 macro_rules! advisory_metadata {
     ($id:literal) => {
         RuleMetadata {
             id: $id,
             title: $id,
-            strict_error: false,
+            standard_severity: None,
+            strict_severity: None,
             override_policy: OverridePolicy::Advisory,
+        }
+    };
+}
+macro_rules! strict_warning_metadata {
+    ($id:literal) => {
+        RuleMetadata {
+            id: $id,
+            title: $id,
+            standard_severity: None,
+            strict_severity: Some(Severity::Warning),
+            override_policy: OverridePolicy::Suppressible,
         }
     };
 }
@@ -712,7 +727,8 @@ macro_rules! graduated_metadata {
         RuleMetadata {
             id: $id,
             title: $id,
-            strict_error: true,
+            standard_severity: Some(Severity::Warning),
+            strict_severity: Some(Severity::Error),
             override_policy: OverridePolicy::Suppressible,
         }
     };
@@ -775,7 +791,7 @@ pub static RULES: &[RuleMetadata] = &[
     graduated_metadata!("MITASE-PROOF-003"),
     fixed_metadata!("MITASE-PROOF-004"),
     graduated_metadata!("MITASE-PROOF-005"),
-    advisory_metadata!("MITASE-TEST-001"),
+    strict_warning_metadata!("MITASE-TEST-001"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -1205,7 +1221,7 @@ fn validate_unclaimed_native_tests(assessment: &ProofAssessment, out: &mut Vec<D
         )
         .with_label("unclaimed native test")
         .with_help(
-            "review whether this test should own an existing independent Proof or is redundant; this advisory does not require a Requirement per test",
+            "review whether this test should own an existing independent Proof or is redundant; this finding does not require a Requirement per test",
         );
         diagnostic.primary.line = u32::try_from(source.span.line_start).ok();
         diagnostic.primary.end_line = u32::try_from(source.span.line_end).ok();
@@ -1339,11 +1355,12 @@ fn validate_config(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
 fn resolve_diagnostic_severities(ctx: &ValidationContext<'_>, diagnostics: &mut [Diagnostic]) {
     for diagnostic in diagnostics {
         if let Some(metadata) = rule_metadata(&diagnostic.rule_id) {
-            if metadata.strict_error {
-                diagnostic.severity = match ctx.config.validation.preset {
-                    ValidationPreset::Standard => Severity::Warning,
-                    ValidationPreset::Strict => Severity::Error,
-                };
+            let preset_severity = match ctx.config.validation.preset {
+                ValidationPreset::Standard => metadata.standard_severity,
+                ValidationPreset::Strict => metadata.strict_severity,
+            };
+            if let Some(severity) = preset_severity {
+                diagnostic.severity = severity;
             }
         }
         if let Some(severity) = ctx
@@ -1379,11 +1396,14 @@ fn requires_change_ownership(
     unit: &mitase_inventory::ArtifactUnit,
     owners: &[mitase_workspace::OwnershipRef],
 ) -> bool {
-    // Declared file units describe repository support and control-plane
-    // artifacts. Their delivery contract lives in repository tooling, so an
-    // unowned declared file must not be mistaken for an unowned product
-    // implementation or verification target.
+    // Support artifacts describe repository machinery rather than product
+    // behavior, and inactive units do not participate in the selected
+    // workspace snapshot. Neither should acquire an ownership obligation just
+    // because its file changed. Declared file units likewise belong to the
+    // repository's support boundary.
     owners.is_empty()
+        && unit.exposure != ArtifactExposure::Support
+        && unit.reachability != ArtifactReachability::Inactive
         && !(unit.adapter == "declared"
             && matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File))
 }
@@ -1514,10 +1534,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
             .collect::<Vec<_>>();
         let semantic_units = units
             .iter()
-            .filter(|(unit, _)| {
-                !matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File)
-                    && unit.exposure != mitase_inventory::ArtifactExposure::Support
-            })
+            .filter(|(unit, _)| !matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File))
             .cloned()
             .collect::<Vec<_>>();
         if !semantic_units.is_empty() {
@@ -4321,7 +4338,13 @@ edition = "2021"
                 .filter(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
                 .collect::<Vec<_>>();
             assert_eq!(diagnostics.len(), 1);
-            assert_eq!(diagnostics[0].severity, Severity::Info);
+            assert_eq!(
+                diagnostics[0].severity,
+                match preset {
+                    ValidationPreset::Standard => Severity::Info,
+                    ValidationPreset::Strict => Severity::Warning,
+                }
+            );
             assert_eq!(diagnostics[0].phase, ValidationPhase::Targets);
             assert_eq!(diagnostics[0].primary.path, "tests/proof.rs");
             assert_eq!(diagnostics[0].primary.line, Some(3));
@@ -4348,7 +4371,7 @@ edition = "2021"
                 .diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
-                .expect("configurable advisory")
+                .expect("configurable unclaimed-test finding")
                 .severity,
             Severity::Warning
         );
@@ -4367,17 +4390,14 @@ edition = "2021"
             change_base_revision: None,
             baseline: None,
         });
-        assert!(result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.rule_id == "MITASE-CONFIG-RULE-002" && diagnostic.severity == Severity::Error
-        }));
         assert_eq!(
             result
                 .diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-001")
-                .expect("invalid escalation does not change advisory severity")
+                .expect("explicit error escalation")
                 .severity,
-            Severity::Info
+            Severity::Error
         );
     }
 
@@ -5574,6 +5594,122 @@ fn proof() { assert!(true); }
             "deleted baseline-owned artifact was rejected: {:?}",
             result.diagnostics
         );
+    }
+
+    #[test]
+    fn minimal_config_requires_ownership_for_new_semantic_changes() {
+        let repository = tempdir().expect("temporary repository");
+        copy_dir(&fixture_root(), repository.path());
+        let config_path = repository.path().join("mitase.yaml");
+        let config = fs::read_to_string(&config_path)
+            .expect("fixture config")
+            .replace("    require_owned_changes: true\n", "");
+        fs::write(&config_path, config).expect("minimal config");
+        fs::write(
+            repository.path().join("web/orphan.ts"),
+            "export const orphan = () => true;\n",
+        )
+        .expect("unowned implementation");
+
+        let workspace = SpecWorkspace::load(repository.path()).expect("workspace");
+        assert!(workspace.config.validation.changed.require_owned_changes);
+        let index = workspace.index().expect("index");
+        let changed_files = vec![ChangedFile {
+            status: ChangeStatus::Added,
+            old_path: None,
+            new_path: Some(RepoPath::new("web/orphan.ts").unwrap()),
+            hunks: vec![ChangedRange {
+                old_start: 0,
+                old_end: 0,
+                new_start: 1,
+                new_end: 1,
+            }],
+        }];
+        let result = validate(&ValidationContext {
+            config: &workspace.config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: Some(&changed_files),
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-CHANGE-001"
+                && diagnostic.message.contains("no ownership binding")
+                && diagnostic.primary.path == "web/orphan.ts"
+        }));
+    }
+
+    #[test]
+    fn support_and_inactive_semantic_changes_do_not_require_ownership() {
+        for make_support_only in [true, false] {
+            let repository = tempdir().expect("temporary repository");
+            copy_dir(&fixture_root(), repository.path());
+            let config_path = repository.path().join("mitase.yaml");
+            let config = fs::read_to_string(&config_path)
+                .expect("fixture config")
+                .replace("    require_owned_changes: true\n", "");
+            fs::write(&config_path, config).expect("minimal config");
+            fs::write(
+                repository.path().join("web/orphan.ts"),
+                "export const orphan = () => true;\n",
+            )
+            .expect("unowned implementation");
+
+            let workspace = SpecWorkspace::load(repository.path()).expect("workspace");
+            assert!(workspace.config.validation.changed.require_owned_changes);
+            let mut index = workspace.index().expect("index");
+            let changed_units = index
+                .artifact_units
+                .iter_mut()
+                .filter(|unit| unit.path.to_string_lossy() == "web/orphan.ts")
+                .collect::<Vec<_>>();
+            assert!(
+                changed_units
+                    .iter()
+                    .any(|unit| { !matches!(unit.kind, ArtifactUnitKind::File) })
+            );
+            for unit in changed_units {
+                if make_support_only {
+                    unit.exposure = ArtifactExposure::Support;
+                } else {
+                    unit.reachability = ArtifactReachability::Inactive;
+                }
+            }
+            let changed_files = vec![ChangedFile {
+                status: ChangeStatus::Added,
+                old_path: None,
+                new_path: Some(RepoPath::new("web/orphan.ts").unwrap()),
+                hunks: vec![ChangedRange {
+                    old_start: 0,
+                    old_end: 0,
+                    new_start: 1,
+                    new_end: 1,
+                }],
+            }];
+            let result = validate(&ValidationContext {
+                config: &workspace.config,
+                workspace: &workspace,
+                index: &index,
+                changed_files: Some(&changed_files),
+                reported_changed_files: None,
+                revision: None,
+                change_base_revision: None,
+                baseline: None,
+            });
+
+            assert!(
+                !result
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.rule_id == "MITASE-CHANGE-001"),
+                "support/inactive artifact was rejected: {:?}",
+                result.diagnostics
+            );
+        }
     }
 
     #[test]

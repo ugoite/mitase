@@ -488,7 +488,7 @@ description: "Requirement from the canonical semantic graph."
   - **implementation_targets**:
     - FEAT-OWNERSHIP-001#binding.facet-ownership/target.proof-assessment
   - **kind**: behavior
-  - **statement**: Exact native test ownership states derive from the canonical Proof assessment, while an unclaimed test remains advisory rather than a new specification obligation.
+  - **statement**: Exact native test ownership states derive from the canonical Proof assessment, while an unclaimed test is reported at preset severity without becoming a specification obligation.
   - **verification**: declared
   - **verification_targets**:
     - REQ-RESOLUTION-001#binding.proof-native-test-ownership-status-default/target.owner-1
