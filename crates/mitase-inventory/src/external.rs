@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-pub const INVENTORY_SNAPSHOT_SCHEMA: &str = "mitase/test-inventory/v1";
+pub const INVENTORY_SNAPSHOT_SCHEMA: &str = "mitase/test-inventory/v2";
 pub const MAX_EXTERNAL_TEST_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
 
 const MAX_TESTS: usize = 500_000;
@@ -76,7 +76,12 @@ pub struct ExternalCheckerEntrypoint {
 pub struct ExternalTestCollection {
     pub provider: String,
     pub provider_version: String,
-    pub root: RepoPath,
+    /// Runner configuration whose discovery this collection describes.
+    pub scope: RepoPath,
+    /// `None` means the repository root.
+    pub root: Option<RepoPath>,
+    /// Whether the records describe every runner project or a selected subset.
+    pub selection: InventorySelection,
     /// `complete` means every source file admitted by this provider under
     /// `root` is represented in `source_files` and the runner listing is
     /// complete for the recorded selection. Partial collections never make
@@ -92,6 +97,41 @@ pub struct ExternalTestCollection {
 pub enum InventoryCompleteness {
     Complete,
     Partial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InventorySelection {
+    Full,
+    Selected,
+}
+
+/// A configured dynamic runner scope discovered from repository files.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExternalInventoryScope {
+    pub provider: String,
+    pub scope: RepoPath,
+    pub root: Option<RepoPath>,
+}
+
+/// Derived state for one configured runner scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InventoryScopeStatus {
+    Complete,
+    SelectedOnly,
+    Partial,
+    Missing,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryScopeAssessment {
+    pub provider: String,
+    pub scope: RepoPath,
+    pub root: Option<RepoPath>,
+    pub status: InventoryScopeStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,8 +176,15 @@ impl ExternalTestInventory {
         if bytes.len() > MAX_EXTERNAL_TEST_INVENTORY_BYTES {
             bail!("external test inventory exceeds {MAX_EXTERNAL_TEST_INVENTORY_BYTES} bytes");
         }
-        let inventory: Self =
+        let value: serde_json::Value =
             serde_json::from_slice(bytes).context("parse external test inventory")?;
+        if value.get("schema").and_then(serde_json::Value::as_str)
+            != Some(INVENTORY_SNAPSHOT_SCHEMA)
+        {
+            bail!("external test inventory schema must be {INVENTORY_SNAPSHOT_SCHEMA}");
+        }
+        let inventory: Self =
+            serde_json::from_value(value).context("parse external test inventory")?;
         inventory.validate()?;
         Ok(inventory)
     }
@@ -191,6 +238,7 @@ impl ExternalTestInventory {
         profile: &str,
         expected_revision: Option<&str>,
         source_files: &BTreeSet<RepoPath>,
+        required_scopes: &[ExternalInventoryScope],
         is_excluded: impl Fn(&RepoPath) -> bool,
     ) -> Result<ResolvedExternalInventory> {
         self.validate()?;
@@ -230,24 +278,64 @@ impl ExternalTestInventory {
             );
         }
 
+        validate_registered_checkers(root, selected)?;
+
         let mut units = Vec::new();
         let mut checker_entrypoints = Vec::new();
-        let mut partial_scopes = Vec::new();
+        let mut scopes = Vec::new();
         let mut identities = BTreeSet::new();
         for collection in &selected.collections {
-            if collection.completeness == InventoryCompleteness::Partial {
-                partial_scopes.push(format!(
-                    "{} under {}",
-                    collection.provider,
-                    collection.root.to_string_lossy()
-                ));
-            }
             for record in &collection.tests {
                 let unit = record_to_unit(root, collection, record)?;
                 if !identities.insert(unit.identity.clone()) {
                     bail!("external test inventory repeats identity {}", unit.identity);
                 }
                 units.push(unit);
+            }
+        }
+        for required in required_scopes {
+            let matching_collections = selected
+                .collections
+                .iter()
+                .filter(|collection| {
+                    collection.provider == required.provider
+                        && collection.scope == required.scope
+                        && scope_root_contains(required.root.as_ref(), collection.root.as_ref())
+                })
+                .collect::<Vec<_>>();
+            let status = if matching_collections.is_empty() {
+                InventoryScopeStatus::Missing
+            } else if matching_collections
+                .iter()
+                .any(|collection| collection.completeness == InventoryCompleteness::Partial)
+            {
+                InventoryScopeStatus::Partial
+            } else if matching_collections.iter().any(|collection| {
+                collection.root == required.root && collection.selection == InventorySelection::Full
+            }) {
+                InventoryScopeStatus::Complete
+            } else {
+                InventoryScopeStatus::SelectedOnly
+            };
+            scopes.push(InventoryScopeAssessment {
+                provider: required.provider.clone(),
+                scope: required.scope.clone(),
+                root: required.root.clone(),
+                status,
+            });
+        }
+        for collection in &selected.collections {
+            if !required_scopes.iter().any(|required| {
+                collection.provider == required.provider
+                    && collection.scope == required.scope
+                    && scope_root_contains(required.root.as_ref(), collection.root.as_ref())
+            }) {
+                scopes.push(InventoryScopeAssessment {
+                    provider: collection.provider.clone(),
+                    scope: collection.scope.clone(),
+                    root: collection.root.clone(),
+                    status: InventoryScopeStatus::Unknown,
+                });
             }
         }
         for collection in &selected.checkers {
@@ -264,11 +352,12 @@ impl ExternalTestInventory {
             (left.path.to_string_lossy(), left.identity.as_str())
                 .cmp(&(right.path.to_string_lossy(), right.identity.as_str()))
         });
-        partial_scopes.sort();
+        scopes.sort();
+        scopes.dedup();
         Ok(ResolvedExternalInventory {
             revision: selected.revision.clone(),
             units,
-            partial_scopes,
+            scopes,
             checker_entrypoints,
         })
     }
@@ -278,7 +367,7 @@ impl ExternalTestInventory {
 pub struct ResolvedExternalInventory {
     pub revision: String,
     pub units: Vec<ArtifactUnit>,
-    pub partial_scopes: Vec<String>,
+    pub scopes: Vec<InventoryScopeAssessment>,
     pub checker_entrypoints: Vec<ExternalCheckerEntrypoint>,
 }
 
@@ -294,22 +383,31 @@ fn validate_collection(collection: &ExternalTestCollection) -> Result<()> {
     if collection.provider.trim().is_empty() || collection.provider_version.trim().is_empty() {
         bail!("external test inventory provider and version must not be empty");
     }
-    if collection.root.as_path().is_absolute() {
+    if collection
+        .root
+        .as_ref()
+        .is_some_and(|root| root.as_path().is_absolute())
+    {
         bail!("external test inventory root must be repository-relative");
     }
     validate_file_digests(&collection.source_files, "source_files")?;
     validate_file_digests(&collection.inputs, "inputs")?;
-    if collection.source_files.is_empty() {
-        bail!("external test inventory collection must declare source_files");
-    }
     if collection.inputs.is_empty() {
         bail!("external test inventory collection must declare runner configuration inputs");
     }
-    if collection
-        .source_files
+    if !collection
+        .inputs
         .iter()
-        .any(|file| !file.path.as_path().starts_with(collection.root.as_path()))
+        .any(|input| input.path == collection.scope)
     {
+        bail!("external test inventory collection scope must be included in its inputs");
+    }
+    if collection.source_files.iter().any(|file| {
+        collection
+            .root
+            .as_ref()
+            .is_some_and(|root| !file.path.as_path().starts_with(root.as_path()))
+    }) {
         bail!("external test inventory source_files must be inside collection root");
     }
     let sources = collection
@@ -325,7 +423,11 @@ fn validate_collection(collection: &ExternalTestCollection) -> Result<()> {
                 test.path.to_string_lossy()
             );
         }
-        if !test.path.as_path().starts_with(collection.root.as_path()) {
+        if collection
+            .root
+            .as_ref()
+            .is_some_and(|root| !test.path.as_path().starts_with(root.as_path()))
+        {
             bail!(
                 "external test {} is outside collection root",
                 test.path.to_string_lossy()
@@ -391,6 +493,38 @@ fn validate_checker_collection(collection: &ExternalCheckerCollection) -> Result
         let key = (checker.manifest.clone(), checker.name.clone());
         if !identities.insert(key) {
             bail!("external checker collection contains duplicate task identities");
+        }
+    }
+    Ok(())
+}
+
+fn validate_registered_checkers(root: &Path, snapshot: &InventorySnapshot) -> Result<()> {
+    if !snapshot
+        .checkers
+        .iter()
+        .any(|collection| !collection.checkers.is_empty())
+    {
+        return Ok(());
+    }
+
+    let manifest =
+        fs::read_to_string(root.join("mise.toml")).context("read checker manifest mise.toml")?;
+    let document: toml::Value =
+        toml::from_str(&manifest).context("parse checker manifest mise.toml")?;
+    let tasks = document
+        .get("tasks")
+        .and_then(toml::Value::as_table)
+        .context("checker manifest must define a [tasks] table")?;
+    for checker in snapshot
+        .checkers
+        .iter()
+        .flat_map(|collection| &collection.checkers)
+    {
+        if !tasks.contains_key(&checker.name) {
+            bail!(
+                "external checker task {:?} is not registered in mise.toml",
+                checker.name
+            );
         }
     }
     Ok(())
@@ -606,8 +740,19 @@ fn snapshot_scope_label(collection: &ExternalTestCollection) -> String {
     format!(
         "{} under {}",
         collection.provider,
-        collection.root.to_string_lossy()
+        collection
+            .root
+            .as_ref()
+            .map_or_else(|| ".".into(), |root| root.to_string_lossy())
     )
+}
+
+fn scope_root_contains(scope_root: Option<&RepoPath>, collection_root: Option<&RepoPath>) -> bool {
+    match (scope_root, collection_root) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(scope), Some(collection)) => collection.as_path().starts_with(scope.as_path()),
+    }
 }
 
 fn source_adapter(path: &RepoPath) -> Result<&'static str> {
@@ -732,7 +877,9 @@ mod tests {
                 collections: vec![ExternalTestCollection {
                     provider: "vitest".into(),
                     provider_version: "3.2.4".into(),
-                    root: RepoPath::new("frontend").unwrap(),
+                    scope: project_file.path.clone(),
+                    root: Some(RepoPath::new("frontend").unwrap()),
+                    selection: InventorySelection::Full,
                     completeness: InventoryCompleteness::Complete,
                     source_files: vec![source_file],
                     inputs: vec![project_file],
@@ -768,7 +915,7 @@ mod tests {
         let inventory = inventory("frontend/save.test.ts", source);
         let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
         let resolved = inventory
-            .resolve(temp.path(), "default", None, &sources, |_| false)
+            .resolve(temp.path(), "default", None, &sources, &[], |_| false)
             .unwrap();
         assert_eq!(resolved.units.len(), 1);
         let unit = &resolved.units[0];
@@ -825,9 +972,14 @@ mod tests {
         .unwrap();
         let stale_inventory = inventory("frontend/save.test.ts", source);
         let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+        let required = [ExternalInventoryScope {
+            provider: "vitest".into(),
+            scope: RepoPath::new("frontend/vitest.config.ts").unwrap(),
+            root: Some(RepoPath::new("frontend").unwrap()),
+        }];
         assert!(
             stale_inventory
-                .resolve(temp.path(), "default", None, &sources, |_| false)
+                .resolve(temp.path(), "default", None, &sources, &required, |_| false)
                 .is_err()
         );
 
@@ -835,13 +987,65 @@ mod tests {
         let mut inventory = inventory("frontend/save.test.ts", source);
         inventory.snapshots[0].collections[0].completeness = InventoryCompleteness::Partial;
         let resolved = inventory
-            .resolve(temp.path(), "default", None, &sources, |_| false)
+            .resolve(temp.path(), "default", None, &sources, &required, |_| false)
             .unwrap();
         assert!(!matches!(
             resolved.units[0].reachability,
             ArtifactReachability::Active
         ));
-        assert_eq!(resolved.partial_scopes.len(), 1);
+        assert_eq!(resolved.scopes.len(), 1);
+        assert_eq!(resolved.scopes[0].status, InventoryScopeStatus::Partial);
+    }
+
+    #[test]
+    fn missing_and_selected_collection_scopes_are_never_reported_complete() {
+        let temp = tempdir().unwrap();
+        let source = "test('returns the saved value', () => {});\n";
+        fs::create_dir_all(temp.path().join("frontend")).unwrap();
+        fs::write(temp.path().join("frontend/save.test.ts"), source).unwrap();
+        fs::write(
+            temp.path().join("frontend/vitest.config.ts"),
+            "export default {};\n",
+        )
+        .unwrap();
+        let scope = ExternalInventoryScope {
+            provider: "vitest".into(),
+            scope: RepoPath::new("frontend/vitest.config.ts").unwrap(),
+            root: Some(RepoPath::new("frontend").unwrap()),
+        };
+        let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+        let missing = ExternalTestInventory {
+            schema: INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![InventorySnapshot {
+                revision: "0123456789012345678901234567890123456789".into(),
+                profile: "default".into(),
+                fingerprint: inventory_snapshot_fingerprint(&[]).unwrap(),
+                collections: Vec::new(),
+                checkers: Vec::new(),
+            }],
+        };
+        let resolved = missing
+            .resolve(
+                temp.path(),
+                "default",
+                None,
+                &sources,
+                std::slice::from_ref(&scope),
+                |_| false,
+            )
+            .unwrap();
+        assert_eq!(resolved.scopes[0].status, InventoryScopeStatus::Missing);
+
+        let mut selected = inventory("frontend/save.test.ts", source);
+        selected.snapshots[0].collections[0].selection = InventorySelection::Selected;
+        let resolved = selected
+            .resolve(temp.path(), "default", None, &sources, &[scope], |_| false)
+            .unwrap();
+        assert_eq!(
+            resolved.scopes[0].status,
+            InventoryScopeStatus::SelectedOnly
+        );
+        assert_eq!(resolved.units[0].reachability, ArtifactReachability::Active);
     }
 
     #[test]
@@ -867,6 +1071,7 @@ mod tests {
                 "default",
                 Some("0123456789012345678901234567890123456789"),
                 &sources,
+                &[],
                 |_| false,
             )
             .unwrap();
@@ -876,6 +1081,7 @@ mod tests {
                 "default",
                 Some("abcdef0123456789abcdef0123456789abcdef01"),
                 &sources,
+                &[],
                 |_| false,
             )
             .unwrap();
@@ -884,7 +1090,7 @@ mod tests {
         assert_eq!(head.revision, "abcdef0123456789abcdef0123456789abcdef01");
         assert!(
             inventory
-                .resolve(temp.path(), "default", None, &sources, |_| false)
+                .resolve(temp.path(), "default", None, &sources, &[], |_| false)
                 .is_err()
         );
     }
@@ -892,7 +1098,10 @@ mod tests {
     #[test]
     fn external_checker_requires_exact_task_and_source_snapshot_identity() {
         let temp = tempdir().unwrap();
-        let manifest = "[tasks.\"check:wasm:composition-parity\"]\nrun = \"deno task parity\"\n";
+        let manifest = concat!(
+            "[tasks.\"check:wasm:composition-parity\"]\nrun = \"deno task parity\"\n",
+            "[tasks.\"check:cli:compatibility\"]\nrun = \"deno task compatibility\"\n",
+        );
         let source = "export function verify_wasm_parity() { return true; }\n";
         fs::write(temp.path().join("mise.toml"), manifest).unwrap();
         fs::create_dir_all(temp.path().join("tools")).unwrap();
@@ -914,35 +1123,61 @@ mod tests {
                     provider: "mise".into(),
                     provider_version: "2026.11".into(),
                     inputs: vec![manifest_digest, source_digest],
-                    checkers: vec![ExternalCheckerRecord {
-                        manifest: RepoPath::new("mise.toml").unwrap(),
-                        name: "check:wasm:composition-parity".into(),
-                        entrypoint: ExternalCheckerEntrypoint {
-                            adapter: "typescript".into(),
-                            path: RepoPath::new("tools/parity.ts").unwrap(),
-                            selector: ExactSelector::Symbol {
-                                name: "verify_wasm_parity".into(),
+                    checkers: ["check:wasm:composition-parity", "check:cli:compatibility"]
+                        .into_iter()
+                        .map(|name| ExternalCheckerRecord {
+                            manifest: RepoPath::new("mise.toml").unwrap(),
+                            name: name.into(),
+                            entrypoint: ExternalCheckerEntrypoint {
+                                adapter: "typescript".into(),
+                                path: RepoPath::new("tools/parity.ts").unwrap(),
+                                selector: ExactSelector::Symbol {
+                                    name: "verify_wasm_parity".into(),
+                                },
                             },
-                        },
-                        location: InventoryTestLocation {
-                            start_line: 1,
-                            end_line: 2,
-                        },
-                        applicability: InventoryTestApplicability::Active,
-                    }],
+                            location: InventoryTestLocation {
+                                start_line: 1,
+                                end_line: 2,
+                            },
+                            applicability: InventoryTestApplicability::Active,
+                        })
+                        .collect(),
                 }],
             }],
         };
         let resolved = inventory
-            .resolve(temp.path(), "default", None, &BTreeSet::new(), |_| false)
+            .resolve(temp.path(), "default", None, &BTreeSet::new(), &[], |_| {
+                false
+            })
             .unwrap();
-        assert_eq!(resolved.units.len(), 1);
-        assert_eq!(resolved.units[0].kind, ArtifactUnitKind::Checker);
+        assert_eq!(resolved.units.len(), 2);
+        assert!(
+            resolved
+                .units
+                .iter()
+                .all(|unit| unit.kind == ArtifactUnitKind::Checker)
+        );
         assert_eq!(
-            resolved.units[0].identity,
+            resolved
+                .units
+                .iter()
+                .find(|unit| unit.identity.ends_with("check:wasm:composition-parity"))
+                .unwrap()
+                .identity,
             "declared:mise.toml::check::check:wasm:composition-parity"
         );
-        assert_eq!(resolved.checker_entrypoints.len(), 1);
+        assert_eq!(resolved.checker_entrypoints.len(), 2);
+
+        let missing_task = inventory.clone();
+        let mut missing_task = missing_task;
+        missing_task.snapshots[0].checkers[0].checkers[0].name = "check:missing".into();
+        assert!(
+            missing_task
+                .resolve(temp.path(), "default", None, &BTreeSet::new(), &[], |_| {
+                    false
+                })
+                .is_err()
+        );
     }
 
     #[test]
@@ -952,12 +1187,11 @@ mod tests {
         let duplicate = inventory.snapshots[0].collections[0].tests[0].clone();
         inventory.snapshots[0].collections[0].tests.push(duplicate);
         assert!(ExternalTestInventory::parse(&serde_json::to_vec(&inventory).unwrap()).is_err());
-        assert!(
-            ExternalTestInventory::parse(
-                br#"{"schema":"mitase/test-inventory/v1","snapshots":[],"command":"deno test"}"#
-            )
-            .is_err()
-        );
+        let legacy = ExternalTestInventory::parse(
+            br#"{"schema":"mitase/test-inventory/v1","snapshots":[],"command":"deno test"}"#,
+        )
+        .unwrap_err();
+        assert!(legacy.to_string().contains(INVENTORY_SNAPSHOT_SCHEMA));
     }
 
     #[test]

@@ -21,7 +21,7 @@ not silently weaken strict validation.
 
 ## Snapshot contract
 
-The file is UTF-8 JSON with schema `mitase/test-inventory/v1` and one or more
+The file is UTF-8 JSON with schema `mitase/test-inventory/v2` and one or more
 repository snapshots. Each snapshot has:
 
 | Field | Meaning |
@@ -29,7 +29,7 @@ repository snapshots. Each snapshot has:
 | `revision` | Full 40- or 64-character Git object ID from which the external collector read repository state. |
 | `profile` | Mitase inventory profile ID. |
 | `fingerprint` | `sha256:` digest over all source/config input paths and file digests in the snapshot. |
-| `collections` | Test declarations grouped by provider, provider version, and repository-relative test root. |
+| `collections` | Test declarations grouped by runner configuration scope, provider, and repository-relative collection root. |
 | `checkers` | Optional exact checker registrations collected from repository tooling. |
 
 Every file record contains a repository-relative `path` and a content digest
@@ -40,9 +40,14 @@ the exact file, native test name, optional suite/project/harness identity,
 one-based source line span, and applicability (`active`, `inactive`, or
 `unknown`). `complete` means the collector asserts that its listing contains
 every applicable test from the declared test source files; `partial` records
-can be inspected but cannot own a Proof. A test collection must include at
-least one hashed runner manifest or configuration input, and each declared
-test source file must sit under that collection's root.
+can be inspected but cannot own a Proof. Each collection names `scope`, the
+runner configuration whose discovery it describes, and `root` (`null` means
+the repository root). `selection: full` declares collection of the entire
+runner scope; `selected` says the collector selected a subset. A test
+collection must include its `scope` file among hashed `inputs`, and each
+declared test source file must sit under its collection root. Exact active
+identities from a selected collection can own a Proof, but the runner scope is
+reported as `selected-only`, never complete.
 
 The fingerprint is computed by sorting the snapshot's unique file records by
 repository path, then hashing each path length as an unsigned 64-bit
@@ -53,6 +58,13 @@ the current bytes, workspace boundary, excludes, and revision. This binds the
 snapshot to its declared inputs; completeness remains the external
 collector's responsibility.
 
+Mitase derives configured Vitest and Playwright scopes from their discovered
+configuration files. `report graph` reports each scope as `complete`,
+`selected-only`, `partial`, `missing`, or `unknown`. No inventory is
+`missing`, not complete. These states describe discovery coverage only; an
+exact active identity can still be usable from a selected collection, and
+execution/pass status remains external.
+
 For base/head reports, one file can hold snapshots for both revisions. The
 report resolves each against its own checkout and rejects a missing or stale
 side. An inventory file is not committed with source: CI should create it in
@@ -61,9 +73,11 @@ its temporary workspace and set `MITASE_TEST_INVENTORY` for the Mitase process.
 ## External checker registrations
 
 The `mise` collection records exact checks that are already registered in the
-repository's `mise.toml`. Each entry includes the exact task name, the exact
-manifest and source symbol that implements the check, a source span, and its
-applicability. `mise.toml` and the entrypoint source are hashed inputs. This
+repository's `mise.toml`. Each entry includes an exact registered task and a
+source symbol that implements the check. The source symbol must resolve to
+exactly one active artifact; a digest is not an identity proof. Multiple
+checker tasks in one manifest remain distinct artifact identities.
+`mise.toml` and the entrypoint source are hashed inputs. This
 allows authoring to refer to `mise.toml#check=<exact task name>` as a Proof
 owner without copying a shell command or its arguments into Mitase authoring.
 Mitase checks the identity and source binding; the external CI workflow owns

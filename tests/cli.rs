@@ -2,8 +2,8 @@ use assert_cmd::Command;
 use mitase_authoring::AuthoringDocument;
 use mitase_inventory::{
     ExternalTestCollection, ExternalTestInventory, ExternalTestRecord, InventoryCompleteness,
-    InventorySnapshot, InventoryTestApplicability, InventoryTestLocation, inventory_file_digest,
-    inventory_snapshot_fingerprint,
+    InventorySelection, InventorySnapshot, InventoryTestApplicability, InventoryTestLocation,
+    inventory_file_digest, inventory_snapshot_fingerprint,
 };
 use mitase_spec_model::{BoundTargetRef, RepoPath};
 use mitase_workspace::SpecWorkspace;
@@ -33,7 +33,7 @@ fn current_workspace_check_uses_the_cli_v2_envelope() {
     let check_result: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
     assert_eq!(check_result["schema_version"], "mitase/cli/v2");
     assert_eq!(check_result["operation"], "check");
-    assert_eq!(check_result["status"], "complete");
+    assert_eq!(check_result["status"], "partial");
     assert!(check_result["diagnostics"].is_array());
 }
 
@@ -52,9 +52,15 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
-    assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["assessment_status"], "complete");
-    assert_eq!(graph["data"]["inventory_completeness"], "complete");
+    assert_eq!(graph["status"], "partial");
+    assert_eq!(graph["data"]["assessment_status"], "partial");
+    assert!(
+        graph["data"]["inventory_scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| scope["status"] == "missing")
+    );
     assert!(graph["data"]["snapshot_id"].is_string());
     assert!(graph["data"]["artifacts"].is_array());
     assert!(
@@ -192,7 +198,9 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
                 ExternalTestCollection {
                     provider: "vitest".into(),
                     provider_version: "5.1.1".into(),
-                    root: RepoPath::new("src").unwrap(),
+                    scope: config_file.path.clone(),
+                    root: Some(RepoPath::new("src").unwrap()),
+                    selection: InventorySelection::Full,
                     completeness: InventoryCompleteness::Complete,
                     source_files: vec![source_file],
                     inputs: vec![config_file],
@@ -226,7 +234,9 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
                 ExternalTestCollection {
                     provider: "playwright".into(),
                     provider_version: "1.56.0".into(),
-                    root: RepoPath::new("src").unwrap(),
+                    scope: partial_config_file.path.clone(),
+                    root: Some(RepoPath::new("src").unwrap()),
+                    selection: InventorySelection::Full,
                     completeness: InventoryCompleteness::Partial,
                     source_files: vec![partial_test_file],
                     inputs: vec![partial_config_file],
@@ -296,11 +306,15 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    assert_eq!(graph["data"]["inventory_completeness"], "partial");
     assert_eq!(graph["status"], "partial");
     assert_eq!(
-        graph["data"]["inventory_partial_scopes"],
-        serde_json::json!(["playwright under src"])
+        graph["data"]["inventory_scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|scope| scope["provider"] == "playwright")
+            .unwrap()["status"],
+        "partial"
     );
     let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
     let status_for = |provider: &str, name: &str| {
@@ -408,11 +422,28 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["status"], "partial");
-    assert_eq!(graph["data"]["inventory_completeness"], "partial");
     assert_eq!(
-        graph["data"]["inventory_partial_scopes"],
-        serde_json::json!(["playwright under e2e"])
+        graph["data"]["inventory_scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|scope| scope["provider"] == "playwright")
+            .unwrap()["status"],
+        "partial"
     );
+    let checkers = graph["data"]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|artifact| artifact["kind"] == "checker")
+        .collect::<Vec<_>>();
+    assert_eq!(checkers.len(), 2, "both Mise tasks resolve independently");
+    assert!(
+        checkers
+            .iter()
+            .all(|checker| checker["path"] == "mise.toml")
+    );
+    assert_ne!(checkers[0]["identity"], checkers[1]["identity"]);
     let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
     assert_eq!(
         native_tests.len(),
@@ -576,7 +607,7 @@ fn report_graph_reports_partial_ownership_status() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], "partial");
     assert_eq!(report["data"]["assessment_status"], "partial");
-    assert_eq!(report["data"]["inventory_completeness"], "complete");
+    assert_eq!(report["data"]["inventory_scopes"], serde_json::json!([]));
 }
 
 #[test]

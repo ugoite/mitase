@@ -4,8 +4,10 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
-    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, ExternalTestInventory, InventoryContext,
-    InventoryRegistry, explicit_marker_units, literal_marker_spans,
+    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, ExternalCheckerEntrypoint,
+    ExternalTestInventory, InventoryContext, InventoryRegistry, InventoryScopeAssessment,
+    InventoryScopeStatus, explicit_marker_units, literal_marker_spans,
+    required_external_inventory_scopes,
 };
 use mitase_project_model::{
     CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig, is_legacy_config_source,
@@ -191,9 +193,9 @@ pub struct SpecIndex {
     pub artifact_owners: BTreeMap<String, Vec<OwnershipRef>>,
     /// Scope expansion is atomic: an over-limit scope contributes no owners.
     pub ownership_scope_limits: Vec<OwnershipScopeLimit>,
-    /// External runner collections that are inspectable but do not provide
-    /// complete test ownership for their declared roots.
-    pub external_inventory_partial_scopes: Vec<String>,
+    /// Derived configured-runner coverage. Missing discovery is distinct
+    /// from a complete empty collection.
+    pub inventory_scopes: Vec<InventoryScopeAssessment>,
     /// Distinct Features that claim canonical ownership of one exact artifact.
     pub ownership_conflicts: Vec<OwnershipConflict>,
     /// Authored exact target identities, including planned items and targets
@@ -233,7 +235,10 @@ impl SpecIndex {
     /// Whether a machine projection is incomplete for this snapshot.
     pub fn assessment_is_partial(&self) -> bool {
         self.inventory_error.is_some()
-            || !self.external_inventory_partial_scopes.is_empty()
+            || self
+                .inventory_scopes
+                .iter()
+                .any(|scope| scope.status != InventoryScopeStatus::Complete)
             || !self.ownership_scope_limits.is_empty()
     }
 }
@@ -454,7 +459,7 @@ fn semantic_targets(document: &SemanticDocument) -> Vec<&ArtifactTarget> {
 
 struct WorkspaceInventory {
     units: Vec<ArtifactUnit>,
-    partial_scopes: Vec<String>,
+    scopes: Vec<InventoryScopeAssessment>,
 }
 
 fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceInventory> {
@@ -479,7 +484,16 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
         overlays: BTreeMap::new(),
     };
     let mut units = InventoryRegistry::discover(&context, profile)?;
-    let mut partial_scopes = Vec::new();
+    let required_scopes = required_external_inventory_scopes(&units);
+    let mut scopes = required_scopes
+        .iter()
+        .map(|required| InventoryScopeAssessment {
+            provider: required.provider.clone(),
+            scope: required.scope.clone(),
+            root: required.root.clone(),
+            status: InventoryScopeStatus::Missing,
+        })
+        .collect::<Vec<_>>();
     if let Some(external) = &workspace.external_test_inventory {
         let source_files = units
             .iter()
@@ -494,34 +508,12 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
             &workspace.config.inventory.active_profile,
             workspace.external_test_inventory_revision.as_deref(),
             &source_files,
+            &required_scopes,
             |path| workspace.path_is_excluded(path.as_path()),
         )?;
-        partial_scopes = resolved.partial_scopes;
-        for entrypoint in &resolved.checker_entrypoints {
-            let target_exists = units.iter().any(|unit| {
-                unit.adapter == entrypoint.adapter
-                    && unit.path == entrypoint.path
-                    && unit.reachability == ArtifactReachability::Active
-                    && artifact_unit_matches_selector(unit, &entrypoint.selector)
-            });
-            if !target_exists {
-                bail!(
-                    "external checker {}#{} has no active exact source entrypoint in {}",
-                    entrypoint.path.to_string_lossy(),
-                    selector_kind(&entrypoint.selector).as_str(),
-                    entrypoint.path.to_string_lossy()
-                );
-            }
-        }
-        for external_unit in resolved.units {
-            if let Some(existing) = units.iter_mut().find(|unit| {
-                unit.path == external_unit.path && unit.native_test == external_unit.native_test
-            }) {
-                *existing = external_unit;
-            } else {
-                units.push(external_unit);
-            }
-        }
+        scopes = resolved.scopes;
+        validate_checker_entrypoints(&units, &resolved.checker_entrypoints)?;
+        units = merge_inventory_units(units, resolved.units)?;
     }
     let active_files = units
         .iter()
@@ -549,12 +541,68 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
         }
         units.extend(explicit_marker_units(&context, &adapter, &path, &markers)?);
     }
-    partial_scopes.sort();
-    partial_scopes.dedup();
-    Ok(WorkspaceInventory {
-        units,
-        partial_scopes,
-    })
+    scopes.sort();
+    scopes.dedup();
+    Ok(WorkspaceInventory { units, scopes })
+}
+
+/// Merge provider output by canonical artifact identity. A path and an
+/// optional native-test payload are not an identity: several distinct
+/// checkers may live in one manifest, and a checker is not the manifest file.
+fn merge_inventory_units(
+    existing: Vec<ArtifactUnit>,
+    external: Vec<ArtifactUnit>,
+) -> Result<Vec<ArtifactUnit>> {
+    let mut by_identity = BTreeMap::<String, ArtifactUnit>::new();
+    for unit in existing {
+        if let Some(previous) = by_identity.insert(unit.identity.clone(), unit.clone())
+            && previous != unit
+        {
+            bail!(
+                "inventory providers disagree on artifact identity {}",
+                unit.identity
+            );
+        }
+    }
+    for unit in external {
+        if let Some(previous) = by_identity.get(&unit.identity)
+            && (previous.kind != unit.kind || previous.native_test != unit.native_test)
+        {
+            bail!(
+                "external inventory identity {} conflicts with an existing artifact identity",
+                unit.identity
+            );
+        }
+        // External native discovery is authoritative for exact identity and
+        // applicability. It may replace a static alias with richer metadata.
+        by_identity.insert(unit.identity.clone(), unit);
+    }
+    Ok(by_identity.into_values().collect())
+}
+
+fn validate_checker_entrypoints(
+    units: &[ArtifactUnit],
+    entrypoints: &[ExternalCheckerEntrypoint],
+) -> Result<()> {
+    for entrypoint in entrypoints {
+        let matches = units
+            .iter()
+            .filter(|unit| {
+                unit.adapter == entrypoint.adapter
+                    && unit.path == entrypoint.path
+                    && unit.reachability == ArtifactReachability::Active
+                    && artifact_unit_matches_selector(unit, &entrypoint.selector)
+            })
+            .count();
+        if matches != 1 {
+            bail!(
+                "external checker source entrypoint {}#{} resolves to {matches} active artifacts; exactly one is required",
+                entrypoint.path.to_string_lossy(),
+                selector_kind(&entrypoint.selector).as_str(),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn parse_spec_document(source: &str, path: &Path) -> Result<AuthoringDocument> {
@@ -1042,14 +1090,14 @@ impl SpecIndex {
         let inventory = match inventory {
             Some(inventory) => inventory.map(|units| WorkspaceInventory {
                 units,
-                partial_scopes: Vec::new(),
+                scopes: Vec::new(),
             }),
             None => discover_workspace_inventory(workspace),
         };
         match inventory {
             Ok(inventory) => {
                 out.artifact_units = inventory.units;
-                out.external_inventory_partial_scopes = inventory.partial_scopes;
+                out.inventory_scopes = inventory.scopes;
             }
             Err(error) => out.inventory_error = Some(error.to_string()),
         }
@@ -2967,6 +3015,99 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    #[test]
+    fn inventory_merge_keeps_manifest_and_all_checker_identities() {
+        let manifest = RepoPath::new("mise.toml").unwrap();
+        let unit = |identity: &str, kind: ArtifactUnitKind| ArtifactUnit {
+            adapter: "declared".into(),
+            path: manifest.clone(),
+            identity: identity.into(),
+            kind,
+            exposure: mitase_inventory::ArtifactExposure::Support,
+            reachability: ArtifactReachability::Active,
+            span: mitase_inventory::SourceSpan {
+                byte_start: 0,
+                byte_end: 0,
+                line_start: 1,
+                line_end: 1,
+            },
+            digest: "sha256:fixture".into(),
+            structural_digest: "sha256:fixture".into(),
+            native_test: None,
+        };
+        let merged = merge_inventory_units(
+            vec![unit("declared:mise.toml", ArtifactUnitKind::File)],
+            vec![
+                unit(
+                    "declared:mise.toml::check::check:wasm:parity",
+                    ArtifactUnitKind::Checker,
+                ),
+                unit(
+                    "declared:mise.toml::check::check:cli:compatibility",
+                    ArtifactUnitKind::Checker,
+                ),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(merged.len(), 3);
+        assert_eq!(
+            merged
+                .iter()
+                .filter(|unit| unit.kind == ArtifactUnitKind::Checker)
+                .count(),
+            2
+        );
+        assert!(
+            merged
+                .iter()
+                .any(|unit| unit.kind == ArtifactUnitKind::File)
+        );
+    }
+
+    #[test]
+    fn checker_entrypoint_requires_one_active_exact_source_identity() {
+        let path = RepoPath::new("tools/check.ts").unwrap();
+        let entrypoint = ExternalCheckerEntrypoint {
+            adapter: "typescript".into(),
+            path: path.clone(),
+            selector: Selector::Symbol {
+                name: "verify".into(),
+            },
+        };
+        let unit = |suffix: &str, reachability| ArtifactUnit {
+            adapter: "typescript".into(),
+            path: path.clone(),
+            identity: format!("typescript:tools/check.ts::{suffix}"),
+            kind: ArtifactUnitKind::Symbol,
+            exposure: mitase_inventory::ArtifactExposure::Support,
+            reachability,
+            span: mitase_inventory::SourceSpan {
+                byte_start: 0,
+                byte_end: 1,
+                line_start: 1,
+                line_end: 1,
+            },
+            digest: "sha256:fixture".into(),
+            structural_digest: "sha256:fixture".into(),
+            native_test: None,
+        };
+        let exact = unit("verify", ArtifactReachability::Active);
+
+        assert!(
+            validate_checker_entrypoints(std::slice::from_ref(&exact), &[entrypoint.clone()])
+                .is_ok()
+        );
+        assert!(validate_checker_entrypoints(&[], &[entrypoint.clone()]).is_err());
+        let ambiguous = [
+            unit("module_a::verify", ArtifactReachability::Active),
+            unit("module_b::verify", ArtifactReachability::Active),
+        ];
+        assert!(validate_checker_entrypoints(&ambiguous, &[entrypoint.clone()]).is_err());
+        let inactive = unit("verify", ArtifactReachability::Inactive);
+        assert!(validate_checker_entrypoints(&[inactive], &[entrypoint]).is_err());
+    }
+
     fn target(adapter: &str, path: &str, selector: Selector) -> mitase_spec_model::ArtifactTarget {
         mitase_spec_model::ArtifactTarget {
             id: "doc".into(),
@@ -3457,7 +3598,9 @@ mod tests {
                 mitase_inventory::ExternalTestCollection {
                     provider: provider.into(),
                     provider_version: version.into(),
-                    root: RepoPath::new("frontend").unwrap(),
+                    scope: project_digest.path.clone(),
+                    root: Some(RepoPath::new("frontend").unwrap()),
+                    selection: mitase_inventory::InventorySelection::Full,
                     completeness: mitase_inventory::InventoryCompleteness::Complete,
                     source_files: vec![source_digest.clone()],
                     inputs: vec![project_digest],
@@ -3572,8 +3715,13 @@ mod tests {
         .expect("partial evidence remains inspectable");
         let partial_index = partial_workspace.index().unwrap();
         assert_eq!(
-            partial_index.external_inventory_partial_scopes,
-            ["vitest under frontend"]
+            partial_index
+                .inventory_scopes
+                .iter()
+                .find(|scope| scope.provider == "vitest")
+                .unwrap()
+                .status,
+            InventoryScopeStatus::Partial
         );
         assert!(partial_index.assessment_is_partial());
         assert!(partial_index.artifact_units.iter().any(|unit| {
@@ -3583,6 +3731,16 @@ mod tests {
                         profile: "vitest under frontend:applicability".into(),
                     }
         }));
+
+        let without_external = SpecWorkspace::load(tempdir.path()).unwrap();
+        let missing_index = without_external.index().unwrap();
+        assert!(missing_index.inventory_scopes.iter().any(|scope| {
+            scope.provider == "vitest" && scope.status == InventoryScopeStatus::Missing
+        }));
+        assert!(missing_index.inventory_scopes.iter().any(|scope| {
+            scope.provider == "playwright" && scope.status == InventoryScopeStatus::Missing
+        }));
+        assert!(missing_index.assessment_is_partial());
     }
 
     #[test]

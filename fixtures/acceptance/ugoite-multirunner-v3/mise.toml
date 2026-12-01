@@ -3,3 +3,6 @@ run = "cargo nextest run --workspace --locked"
 
 [tasks."check:wasm:parity"]
 run = "deno run -A tools/parity_check.ts"
+
+[tasks."check:cli:surface"]
+run = "deno run -A tools/cli_surface_check.ts"
