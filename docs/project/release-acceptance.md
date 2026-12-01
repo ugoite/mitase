@@ -6,10 +6,11 @@ sidebar_position: 5
 
 # Release train acceptance
 
-The v0.3.1 release candidate is the follow-up to the breaking v0.3.0 release
-built from sparse authoring v3 and the single derived proof assessment. Earlier
-release tags remain immutable historical artifacts; current source, package,
-and candidate gates describe the v0.3.1 product contract.
+The v0.3.1 release followed the breaking v0.3.0 release built from sparse
+authoring v3 and the single derived ProofAssessment. Earlier release tags remain
+immutable historical artifacts; the v0.3.2 acceptance below extends that
+product contract to all configured inventory profiles and multiple exact
+checkers.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
@@ -156,3 +157,60 @@ scale. Cold filesystem cache runs were unavailable because this environment
 does not permit dropping the kernel page cache. Production-scale polyglot
 timing remains an adoption check on the Ugoite side; Mitase does not add a
 benchmark or runner execution to routine CI.
+
+## v0.3.2 multi-profile and checker acceptance
+
+The release acceptance fixture evaluates two distinct inventory profiles
+from one authored graph. `default` uses Cargo/Rust plus the two configured
+Vitest scopes and is complete. `browser` uses the shared TypeScript inventory
+plus Playwright and is partial because one Playwright collection is
+deliberately partial. Profile-specific Rust, browser, and checker guarantees
+are validated only in their declared profiles. The fixture supplies one
+revision-bound external snapshot per profile and preserves three different
+checker identities registered in the same `mise.toml`. It also projects exact
+native-test ownership without creating one Requirement per test. Mitase does
+not invoke Cargo, Deno, Vitest, Playwright, Mise, or any checker.
+
+The performance profile compares baseline
+`927f4c0105cc46bd225f9abe0fd30ab2881650cc` with all-profile candidate
+`1d7442870580f80806d15ae53a3ce9384e292449` on the same synthetic two-profile
+fixture and repository revisions. Both use the same default-profile
+requirements, sources, runner snapshots, and comment-only PR diff. The
+candidate evaluates the browser profile and Playwright collection as
+additional work. Browser-only Requirements are omitted from this comparison
+fixture because the baseline validates only the active profile and cannot
+resolve their browser-only targets. The comparison therefore measures the
+cost of evaluating an additional profile over shared guarantees; it is not a
+same-semantics before/after comparison for browser obligations.
+
+Each workload had twenty fresh Linux x86_64 debug processes. Baseline and
+candidate runs alternated; wall time used a monotonic clock, RSS used each
+child process's `ru_maxrss`, p50 is the median, and p95 is nearest-rank. The PR
+report used the same comment-only edit to `frontend/src/save.ts` and separate
+revision-bound inventory snapshots for base and head.
+
+| Workload and metric | #1156 baseline | #1158 candidate |
+| --- | ---: | ---: |
+| `check` wall p50 / p95 | 39.085 / 52.351 ms | 49.776 / 70.061 ms |
+| `check` RSS p50 / max | 22,110 / 22,448 KiB | 22,114 / 22,684 KiB |
+| `report pr` wall p50 / p95 | 80.271 / 93.253 ms | 108.822 / 125.573 ms |
+| `report pr` RSS p50 / max | 22,240 / 22,576 KiB | 22,988 / 23,188 KiB |
+
+The full acceptance fixture, including all seven current Requirements, three
+checker owners, and both configured profiles, was also run with the candidate
+for twenty fresh processes per workload:
+
+| Workload and metric | #1158 full acceptance fixture |
+| --- | ---: |
+| `check` wall p50 / p95 | 46.997 / 50.519 ms |
+| `check` RSS p50 / max | 22,226 / 22,696 KiB |
+| `report pr` wall p50 / p95 | 100.235 / 111.474 ms |
+| `report pr` RSS p50 / max | 22,832 / 23,328 KiB |
+
+The candidate-only measurement describes the Ugoite-shaped fixture; the
+baseline comparison shows the bounded cost of a second profile and its extra
+runner scope. Neither profile has production Ugoite's graph size, so these
+numbers validate multi-profile behavior and resource scaling on the fixture,
+not whole-repository Ugoite latency. Cold filesystem-cache runs and source
+parse counters were unavailable. Mitase does not add these measurements to
+routine CI or claim a Ugoite CI speedup.

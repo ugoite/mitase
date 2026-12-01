@@ -118,6 +118,60 @@ for test in native_tests:
 PY
 }
 
+assert_multirunner_acceptance() {
+  local check_path="$1"
+  local graph_path="$2"
+
+  CHECK_PATH="$check_path" GRAPH_PATH="$graph_path" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+check = json.loads(Path(os.environ["CHECK_PATH"]).read_text(encoding="utf-8"))
+if check.get("schema_version") != "mitase/cli/v2" or check.get("operation") != "check":
+    raise SystemExit("multi-profile acceptance emitted an unexpected check envelope")
+profiles = check.get("data", {}).get("profiles", [])
+if [profile.get("profile") for profile in profiles] != ["browser", "default"]:
+    raise SystemExit("check did not evaluate both configured inventory profiles")
+browser, default = profiles
+if browser.get("completeness") != "partial" or len(browser.get("scopes", [])) != 3:
+    raise SystemExit("browser profile did not assess all Vitest and Playwright scopes")
+if not any(
+    scope.get("provider") == "playwright" and scope.get("status") == "partial"
+    for scope in browser["scopes"]
+):
+    raise SystemExit("browser profile lost the partial Playwright scope")
+if default.get("completeness") != "complete" or len(default.get("scopes", [])) != 2:
+    raise SystemExit("default profile should be complete over its two Vitest scopes")
+if any(
+    scope.get("provider") != "vitest" or scope.get("status") != "complete"
+    for scope in default["scopes"]
+):
+    raise SystemExit("default profile did not preserve its exact Vitest collection state")
+if any(diagnostic.get("severity") == "error" for diagnostic in check.get("diagnostics", [])):
+    raise SystemExit("multi-profile strict acceptance reported an error")
+
+graph = json.loads(Path(os.environ["GRAPH_PATH"]).read_text(encoding="utf-8"))
+if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph":
+    raise SystemExit("multi-runner graph emitted an unexpected machine contract")
+data = graph.get("data", {})
+if graph.get("status") != "complete" or data.get("inventory_profile") != "default":
+    raise SystemExit("graph did not report the complete active default profile")
+checkers = [
+    artifact
+    for artifact in data.get("artifacts", [])
+    if artifact.get("kind") == "checker"
+]
+if len(checkers) != 3 or len({checker.get("identity") for checker in checkers}) != 3:
+    raise SystemExit("graph did not preserve three exact checker identities from one manifest")
+if any(checker.get("path") != "mise.toml" for checker in checkers):
+    raise SystemExit("checker projection lost the common manifest identity")
+tests = data.get("proofs", {}).get("native_tests", [])
+if len(tests) != 6:
+    raise SystemExit("graph did not preserve the exact multi-runner test inventory")
+PY
+}
+
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -132,7 +186,12 @@ case "$version" in
       --workspace "$multirunner_fixture" \
       --output "$tmp_dir/ugoite-multirunner-inventory.json"
     MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
-      run_mitase check "$multirunner_fixture"
+      run_mitase check "$multirunner_fixture" --format json >"$tmp_dir/multirunner-check.json"
+    MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
+      run_mitase report graph "$multirunner_fixture" >"$tmp_dir/multirunner-graph.json"
+    assert_multirunner_acceptance \
+      "$tmp_dir/multirunner-check.json" \
+      "$tmp_dir/multirunner-graph.json"
     run_mitase check fixtures/acceptance/facet-oriented-v3
 
     assert_authoring_v2_rejected \
