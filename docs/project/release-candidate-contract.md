@@ -12,7 +12,7 @@ the exact bytes selected for publication.
 
 The repository's public version authority is the `version` in the Cargo
 workspace package section of [Cargo.toml](../../Cargo.toml). The current
-release line is v0.3.1, following the breaking sparse authoring v3 release in
+release line is v0.3.2, following the breaking sparse authoring v3 release in
 v0.3.0. Earlier release tags remain immutable history. Public release tags use
 plain `v<major>.<minor>.<patch>` SemVer only. Historical alpha and beta tags
 are not active channels. The candidate workflow reads the version from the
@@ -26,14 +26,14 @@ The candidate manifest uses the `mitase/release-candidate/v1` schema:
 {
   "artifacts": [
     {
-      "name": "mitase-v0.3.1-x86_64-unknown-linux-gnu.tar.gz",
+      "name": "mitase-v0.3.2-x86_64-unknown-linux-gnu.tar.gz",
       "sha256": "sha256:<64 lowercase hexadecimal characters>"
     }
   ],
   "candidate_id": "sha256:<64 lowercase hexadecimal characters>",
   "schema": "mitase/release-candidate/v1",
   "source_sha": "<40 lowercase hexadecimal Git commit characters>",
-  "version": "v0.3.1"
+  "version": "v0.3.2"
 }
 ```
 
@@ -68,7 +68,7 @@ bundle, verifies the manifest checksum, candidate identity, source revision,
 and every artifact byte, then publishes those same files to the GitHub release
 and package registry. It does not rebuild from `main` or from a tag.
 
-The v0.3.1 release acceptance is fixed in the [release train
+The v0.3.2 release acceptance is fixed in the [release train
 acceptance](./release-acceptance.md) contract. The candidate workflow runs
 that repository-only gate after the standard `mise run ci` quality gate.
 

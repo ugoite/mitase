@@ -29,13 +29,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse((ROOT / ".release-please-manifest.json").exists())
         self.assertFalse((ROOT / "release-please-config.json").exists())
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.1"', installer)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.2"', installer)
         self.assertNotIn("__MITASE_RELEASE_TAG__", installer)
         candidate = CANDIDATE.read_text(encoding="utf-8")
         self.assertIn('Path("Cargo.toml")', candidate)
         self.assertIn(r"\[workspace\.package\]", candidate)
 
-    def test_v031_is_the_authoritative_stable_release(self) -> None:
+    def test_v032_is_the_authoritative_stable_release(self) -> None:
         cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
@@ -45,19 +45,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         release_notes = (ROOT / "docs/project/release-notes-0.2.0.md").read_text(
             encoding="utf-8"
         )
-        current_release_notes = (ROOT / "docs/project/release-notes-0.3.1.md").read_text(
+        current_release_notes = (ROOT / "docs/project/release-notes-0.3.2.md").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn('version = "0.3.1"', cargo)
+        self.assertIn('version = "0.3.2"', cargo)
         workspace_versions = re.findall(
-            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.1"$', lock
+            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.2"$', lock
         )
         # The migration crate was removed by the v0.3 breaking authoring cutover.
         self.assertEqual(len(workspace_versions), 9)
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.1"', installer)
-        self.assertIn("# Mitase 0.3.1 release notes", current_release_notes)
-        self.assertIn("`v0.3.1`", current_release_notes)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.2"', installer)
+        self.assertIn("# Mitase 0.3.2 release notes", current_release_notes)
+        self.assertIn("`v0.3.2`", current_release_notes)
+        self.assertIn("## v0.3.2 candidate gates", acceptance)
+        candidate_contract = (
+            ROOT / "docs/project/release-candidate-contract.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("release line is v0.3.2", candidate_contract)
         self.assertIn(
             "Earlier release tags remain immutable historical artifacts",
             " ".join(acceptance.split()),
