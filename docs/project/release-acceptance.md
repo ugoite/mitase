@@ -58,6 +58,30 @@ run ID and candidate ID, verifies the same bytes, then publishes them without
 rebuilding from `main` or a mutable tag. See the [release candidate identity
 contract](./release-candidate-contract.md).
 
+## v0.3.2 candidate gates
+
+The v0.3.2 gate extends the existing v0.3 release contract without adding
+required authoring fields. It evaluates every configured profile from one
+canonical graph, distinguishes missing or partial external collection from a
+complete inventory, and preserves separate checker identities registered in
+one `mise.toml`. Exact checker task and entrypoint resolution is required
+before a checker can own a Proof.
+
+Focused CI fixtures cover deterministic duplicate obligations across IDs,
+distinct independent guarantees, ownership status for discovered tests,
+profile and Proof regressions, and complete/partial/unknown/inactive collection
+states. The release acceptance uses a compact Ugoite-shaped multi-profile
+fixture; it does not claim a full Ugoite migration, test execution, or a
+production CI speedup. Recorded timings describe this fixture only.
+
+The candidate must be built from the exact merged source SHA and pass the
+repository gate, this acceptance script, packaged smoke tests on all four
+supported Unix targets, and the cutover-debt audit. Promotion identifies the
+candidate by workflow run ID and candidate ID and verifies the same archive
+bytes before publishing. Release PR metadata changes are merged before this
+candidate run so the archive version, installer default, notes, and candidate
+manifest all agree.
+
 ## M5 resource profile
 
 The pre-release profile compared Mitase baseline
