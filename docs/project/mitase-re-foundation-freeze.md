@@ -20,8 +20,9 @@ amends the authoring contract for v0.3, and [ADR
 0007](./adr-0007-canonical-proof-boundaries.md) refines Proof independence
 for v0.3.1, and [ADR 0008](./adr-0008-native-test-ownership-audit.md)
 projects discovered test ownership without turning inventory into authored
-obligations. The product boundary and the decisions in ADRs 0002 and 0003
-remain in force.
+obligations. [ADR 0009](./adr-0009-strict-ownership-audit.md) refines the
+Strict and change-validation defaults for those derived ownership facts. The
+product boundary and the decisions in ADRs 0002 and 0003 remain in force.
 
 ## One-sentence definition
 

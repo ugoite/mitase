@@ -64,14 +64,12 @@ evidence whose applicability is unknown, such as a conditionally reachable
 native test or externally collected checker. Unknown evidence is not counted
 as an owner.
 
-`MITASE-TEST-001` is an informational advisory for one exact active native
-test identity that has no current Proof owner. It helps review discovered tests
-that may be redundant after a Proof link is removed. It does not require a
-Requirement for each test, and an unclaimed test never becomes a validation
-error solely because it is unclaimed. Set
-`validation.rules.MITASE-TEST-001` to `warning` to make the advisory more
-visible; advisory rules cannot be promoted to errors. The status report is the
-same in Standard and Strict presets. Conditional, inactive, ambiguous, or
+`MITASE-TEST-001` identifies one exact active native test identity that has no
+current Proof owner. Standard reports it as informational; Strict raises it to
+a warning. Repositories may set `validation.rules.MITASE-TEST-001` to `error`
+when the discovered inventory is complete enough for that gate. This helps
+review tests that may be redundant after a Proof link is removed, but it never
+requires a Requirement for each test. Conditional, inactive, ambiguous, or
 otherwise non-decisive identities are not reported as unclaimed. Incomplete
 inventory scopes remain visible in `report graph`, so discovered test records
 do not imply that the full test set was found.

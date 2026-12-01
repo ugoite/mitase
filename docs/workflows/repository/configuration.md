@@ -130,27 +130,34 @@ Key fields:
 - `validation.authoring.limits.max_nonblank_lines`: the maximum number of
   nonblank source lines in one authoring document (default `1000`).
 - `validation.changed.baseline`: optional Git baseline for change validation.
+- `validation.changed.require_owned_changes`: require changed semantic
+  artifacts to resolve to an implementation owner (default `true`). Set it to
+  `false` only when a repository intentionally wants to skip that ownership
+  gate for change validation; ordinary support files and private helpers do
+  not need individual specification entries.
 - `validation.rules.MITASE-TEST-001`: optional `info` (default) or
-  `warning` severity for exact active native tests without a current Proof
-  owner. Advisory rules cannot be promoted to errors.
+  `warning` severity in Standard, `warning` by default in Strict, or `error`
+  for exact active native tests without a current Proof owner. Setting it to
+  `info` suppresses the Strict warning without changing ownership facts.
 - Each current Criterion derives one Proof obligation. Its exact test or
   trusted checker owner is a relationship; Mitase does not record execution
   commands or results. Explicit `proofs` split obligations only through
   distinct canonical Criterion, guaranteed Contract, or exact implementation
   boundaries; observation text alone does not split them.
 
-For example, repositories that want an unclaimed-test review signal in the
-warning list can add:
+For example, repositories that want unclaimed tests to fail validation can
+promote the diagnostic:
 
 ```yaml
 validation:
   rules:
-    MITASE-TEST-001: warning
+    MITASE-TEST-001: error
 ```
 
 This changes only the diagnostic severity. It does not change the discovered
-test states, make strict mode require every test to have a Proof, or treat
-discovery as test execution.
+test states, make strict mode require a Requirement per test, or treat
+discovery as test execution. Standard reports the default finding as
+informational; Strict reports it as a warning.
 
 Workspace validation evaluates every current obligation. Profile applicability filters which declared obligations are current, and the scope expansion limit prevents partial ownership results.
 

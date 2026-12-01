@@ -70,11 +70,12 @@ once, and associate exact Artifact-scoped evidence only with matching facets.
 
 The canonical proof assessment also projects each discovered native test as
 `owned`, `unclaimed`, `unknown`, or `inactive`. Exact active tests without
-current Proof owners produce an informational `MITASE-TEST-001` advisory by
-default; configuration may raise it to a warning. This is a review aid, not a
-requirement to specify every test. The graph report keeps partial inventory
-scopes visible and never treats an incomplete collection as proof that no
-other tests exist. A checker is separate evidence and is not a native test.
+current Proof owners produce an informational `MITASE-TEST-001` finding in
+Standard and a warning in Strict; configuration can make the finding an error.
+This is a review signal, not a requirement to specify every test. The graph
+report keeps partial inventory scopes visible and never treats an incomplete
+collection as proof that no other tests exist. A checker is separate evidence
+and is not a native test.
 
 ## Evaluation and projections
 

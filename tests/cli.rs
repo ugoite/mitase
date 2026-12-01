@@ -290,7 +290,7 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
         .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
         .collect::<Vec<_>>();
     assert_eq!(unclaimed.len(), 1);
-    assert_eq!(unclaimed[0]["severity"], "info");
+    assert_eq!(unclaimed[0]["severity"], "warning");
     assert_eq!(unclaimed[0]["primary"]["path"], "src/save.test.ts");
 
     let graph = Command::cargo_bin("mitase")
@@ -405,7 +405,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
             .count(),
         2,
-        "only the two active, exact but unclaimed tests are advisory"
+        "only the two active, exact but unclaimed tests are reported"
     );
 
     let graph = Command::cargo_bin("mitase")

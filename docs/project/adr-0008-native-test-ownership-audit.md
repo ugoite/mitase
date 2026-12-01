@@ -9,6 +9,7 @@ sidebar_position: 9
 **Status:** Accepted
 **Date:** 2026-11-30
 **Amends:** ADR 0005 for v0.3.1 native test reporting.
+**Diagnostic severity amended by:** ADR 0009 for v0.3.2.
 
 ## Context
 
