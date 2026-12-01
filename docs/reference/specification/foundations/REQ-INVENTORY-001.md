@@ -11,10 +11,12 @@ description: "Requirement from the canonical semantic graph."
 
 - REQ-INVENTORY-001#criterion.inventory-discovery
 - REQ-INVENTORY-001#criterion.language-aware-inventory
+- REQ-INVENTORY-001#criterion.profile-projection
 - REQ-INVENTORY-001#criterion.semantic-diff
 - REQ-INVENTORY-001#criterion.stable-identity
 - REQ-INVENTORY-001#binding.proof-inventory-discovery-default
 - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default
+- REQ-INVENTORY-001#binding.proof-profile-projection-default
 - REQ-INVENTORY-001#binding.proof-semantic-diff-default
 - REQ-INVENTORY-001#binding.proof-stable-identity-default
 
@@ -28,6 +30,11 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
   - **targets**:
     - POL-RESOLUTION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.profile-projection
+  - **targets**:
+    - POL-EVIDENCE-001#rule.default
+    - POL-RELATION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-INVENTORY-001#criterion.semantic-diff
   - **targets**:
@@ -44,6 +51,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
   - **targets**:
     - REQ-INVENTORY-001#criterion.language-aware-inventory/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.profile-projection/proof.default
 - **relation**: verifies
   - **source**: REQ-INVENTORY-001#binding.proof-semantic-diff-default/target.owner-1
   - **targets**:
@@ -97,6 +108,27 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::language_aware_profile_discovers_each_supported_semantic_boundary
+- **facet**: (empty)
+  - **id**: REQ-INVENTORY-001#binding.proof-profile-projection-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::strict_validation_checks_current_criteria_in_non_active_profiles","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.profile-projection
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::strict_validation_checks_current_criteria_in_non_active_profiles
 - **facet**: (empty)
   - **id**: REQ-INVENTORY-001#binding.proof-semantic-diff-default
   - **owns**:
@@ -158,6 +190,15 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **id**: REQ-INVENTORY-001#criterion.profile-projection
+  - **implementation_targets**:
+    - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+    - FEAT-IDENTITY-001#binding.facet-identity/target.profile-projection
+  - **kind**: behavior
+  - **statement**: Each configured inventory profile projects the same authored graph and is independently evaluated for current implementation and Proof ownership.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
 - **id**: REQ-INVENTORY-001#criterion.semantic-diff
   - **implementation_targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
@@ -186,6 +227,11 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.profile-projection
+  - **targets**:
+    - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+    - FEAT-IDENTITY-001#binding.facet-identity/target.profile-projection
+- **relation**: catalog-implementation-targets
   - **source**: REQ-INVENTORY-001#criterion.semantic-diff
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
@@ -201,6 +247,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
   - **targets**:
     - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.profile-projection
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-INVENTORY-001#criterion.semantic-diff
   - **targets**:
@@ -218,6 +268,11 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
 - **relation**: implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.profile-projection
+  - **targets**:
+    - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+    - FEAT-IDENTITY-001#binding.facet-identity/target.profile-projection
+- **relation**: implementation-targets
   - **source**: REQ-INVENTORY-001#criterion.semantic-diff
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.semantic-diff
@@ -233,6 +288,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
   - **targets**:
     - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.profile-projection
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-INVENTORY-001#criterion.semantic-diff
   - **targets**:
@@ -268,6 +327,16 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-INVENTORY-001#criterion.language-aware-inventory
     - **id**: default
   - **verification**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-INVENTORY-001#criterion.profile-projection
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-INVENTORY-001#criterion.profile-projection
+    - **id**: default
+  - **verification**: REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-INVENTORY-001#criterion.semantic-diff

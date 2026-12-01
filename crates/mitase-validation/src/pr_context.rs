@@ -1,14 +1,17 @@
-use crate::{ProofAssessment, VerificationAssessment, VerificationAssessmentStatus};
+use crate::{
+    InventoryCompleteness, InventoryProfileAssessment, ProofAssessment, VerificationAssessment,
+    VerificationAssessmentStatus, inventory_profile_assessment,
+};
 use globset::{Glob, GlobSetBuilder};
 use mitase_inventory::{ArtifactUnitKind, SemanticChange, SemanticChangeKind};
 use mitase_spec_model::{
-    ExactSelector, LocalAnchorKind, SemanticDocument, SpecAnchor, TargetClaim,
+    ExactSelector, ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor, TargetClaim,
 };
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v3";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v4";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -77,6 +80,42 @@ pub struct VerificationEvidence {
     pub evidence_lost: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProfileProofState {
+    Owned,
+    MissingImplementation,
+    MissingOwner,
+    ConflictingOwners,
+    InvalidBoundary,
+    IncompleteInventory,
+    Unknown,
+    Planned,
+    Deprecated,
+    Inapplicable,
+    Removed,
+    NotConfigured,
+    ProfileRemoved,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileProofChange {
+    pub profile: String,
+    pub criterion: String,
+    pub before: ProfileProofState,
+    pub after: ProfileProofState,
+    pub regression: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileInventoryComparison {
+    pub profile: String,
+    pub base: Option<InventoryProfileAssessment>,
+    pub head: Option<InventoryProfileAssessment>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct EvidenceGap {
     pub kind: String,
@@ -93,7 +132,32 @@ pub struct PrContextReport {
     pub changed_artifacts: Vec<ChangedArtifact>,
     pub related_specifications: Vec<RelatedSpecification>,
     pub verification_evidence: Vec<VerificationEvidence>,
+    pub inventory_profiles: Vec<ProfileInventoryComparison>,
+    pub profile_proof_changes: Vec<ProfileProofChange>,
     pub evidence_gaps: Vec<EvidenceGap>,
+}
+
+impl PrContextReport {
+    /// Whether the head-side inventory represented by this report is
+    /// incomplete across its configured profiles.
+    pub fn head_inventory_is_partial(&self) -> bool {
+        let head_assessments = self
+            .inventory_profiles
+            .iter()
+            .filter_map(|profile| profile.head.as_ref())
+            .collect::<Vec<_>>();
+        head_assessments.is_empty()
+            || head_assessments
+                .iter()
+                .any(|assessment| assessment.completeness != InventoryCompleteness::Complete)
+            || self.evidence_gaps.iter().any(|gap| {
+                gap.kind == "profile-inventory-unavailable"
+                    && gap
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id == "head" || id.starts_with("head:"))
+            })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -175,6 +239,16 @@ pub fn build_pr_context_report(
     let mut artifacts = Vec::new();
     let mut affected_criteria = BTreeSet::new();
     let mut criterion_paths: BTreeMap<SpecAnchor, BTreeSet<String>> = BTreeMap::new();
+
+    let (inventory_profiles, profile_proof_changes) = compare_profile_proofs(
+        base_workspace,
+        base_index,
+        &base_proof_assessment,
+        head,
+        head_index,
+        &head_proof_assessment,
+        &mut gaps,
+    );
 
     for change in changes {
         let paths: Vec<&str> = change
@@ -650,8 +724,256 @@ pub fn build_pr_context_report(
         changed_artifacts: artifacts,
         related_specifications,
         verification_evidence: verifications.into_values().collect(),
+        inventory_profiles,
+        profile_proof_changes,
         evidence_gaps: gaps,
     }
+}
+
+#[derive(Clone)]
+struct ProfileProofSnapshot {
+    index: Option<SpecIndex>,
+    assessment: Option<ProofAssessment>,
+    inventory: InventoryProfileAssessment,
+}
+
+fn profile_proof_snapshots(
+    workspace: &SpecWorkspace,
+    active_index: &SpecIndex,
+    active_assessment: &ProofAssessment,
+    side: &str,
+    gaps: &mut Vec<EvidenceGap>,
+) -> BTreeMap<String, ProfileProofSnapshot> {
+    let mut snapshots = BTreeMap::new();
+    let profiles = match workspace.inventory_profile_workspaces() {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            gaps.push(EvidenceGap {
+                kind: "profile-inventory-unavailable".into(),
+                path: None,
+                id: Some(side.into()),
+                message: format!("could not enumerate {side} inventory profiles: {error:#}"),
+            });
+            return snapshots;
+        }
+    };
+    for profile_workspace in profiles {
+        let profile = profile_workspace.config.inventory.active_profile.clone();
+        let result = if profile == workspace.config.inventory.active_profile {
+            Ok((active_index.clone(), active_assessment.clone()))
+        } else {
+            profile_workspace.index().map(|index| {
+                let assessment = ProofAssessment::evaluate(&index);
+                (index, assessment)
+            })
+        };
+        match result {
+            Ok((index, assessment)) => {
+                let inventory = inventory_profile_assessment(&profile, &index);
+                snapshots.insert(
+                    profile,
+                    ProfileProofSnapshot {
+                        index: Some(index),
+                        assessment: Some(assessment),
+                        inventory,
+                    },
+                );
+            }
+            Err(error) => {
+                gaps.push(EvidenceGap {
+                    kind: "profile-inventory-unavailable".into(),
+                    path: None,
+                    id: Some(format!("{side}:{profile}")),
+                    message: format!(
+                        "could not evaluate {side} inventory profile {profile}: {error:#}"
+                    ),
+                });
+                snapshots.insert(
+                    profile.clone(),
+                    ProfileProofSnapshot {
+                        index: None,
+                        assessment: None,
+                        inventory: InventoryProfileAssessment {
+                            profile,
+                            completeness: InventoryCompleteness::Unavailable,
+                            error: Some(error.to_string()),
+                            scopes: Vec::new(),
+                        },
+                    },
+                );
+            }
+        }
+    }
+    snapshots
+}
+
+fn compare_profile_proofs(
+    base_workspace: Option<&SpecWorkspace>,
+    base_index: &SpecIndex,
+    base_assessment: &ProofAssessment,
+    head_workspace: &SpecWorkspace,
+    head_index: &SpecIndex,
+    head_assessment: &ProofAssessment,
+    gaps: &mut Vec<EvidenceGap>,
+) -> (Vec<ProfileInventoryComparison>, Vec<ProfileProofChange>) {
+    let base = base_workspace.map(|workspace| {
+        profile_proof_snapshots(workspace, base_index, base_assessment, "base", gaps)
+    });
+    let head = profile_proof_snapshots(head_workspace, head_index, head_assessment, "head", gaps);
+    let base_ids = base
+        .as_ref()
+        .map(|snapshots| snapshots.keys().cloned().collect::<BTreeSet<_>>())
+        .unwrap_or_default();
+    let head_ids = head.keys().cloned().collect::<BTreeSet<_>>();
+    let profiles = base_ids.union(&head_ids).cloned().collect::<Vec<_>>();
+    let inventory_profiles = profiles
+        .iter()
+        .map(|profile| ProfileInventoryComparison {
+            profile: profile.clone(),
+            base: base
+                .as_ref()
+                .and_then(|snapshots| snapshots.get(profile))
+                .map(|snapshot| snapshot.inventory.clone()),
+            head: head.get(profile).map(|snapshot| snapshot.inventory.clone()),
+        })
+        .collect();
+    if base.is_none() {
+        return (inventory_profiles, Vec::new());
+    }
+    let mut changes = Vec::new();
+
+    for profile in profiles {
+        let before_snapshot = base.as_ref().and_then(|snapshots| snapshots.get(&profile));
+        let after_snapshot = head.get(&profile);
+        let before_configured = base_ids.contains(&profile);
+        let after_configured = head_ids.contains(&profile);
+        let criteria = before_snapshot
+            .into_iter()
+            .flat_map(|snapshot| {
+                snapshot
+                    .index
+                    .iter()
+                    .flat_map(|index| index.criterion_status.keys())
+            })
+            .chain(after_snapshot.into_iter().flat_map(|snapshot| {
+                snapshot
+                    .index
+                    .iter()
+                    .flat_map(|index| index.criterion_status.keys())
+            }))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+
+        for criterion in criteria {
+            let before = if !before_configured {
+                ProfileProofState::NotConfigured
+            } else {
+                before_snapshot
+                    .map(|snapshot| proof_state(snapshot, &criterion))
+                    .unwrap_or(ProfileProofState::Unknown)
+            };
+            let after = if !after_configured {
+                if before_configured {
+                    ProfileProofState::ProfileRemoved
+                } else {
+                    ProfileProofState::NotConfigured
+                }
+            } else {
+                after_snapshot
+                    .map(|snapshot| proof_state(snapshot, &criterion))
+                    .unwrap_or(ProfileProofState::Unknown)
+            };
+            if before == after {
+                continue;
+            }
+            changes.push(ProfileProofChange {
+                profile: profile.clone(),
+                criterion: criterion.to_string(),
+                regression: before == ProfileProofState::Owned && is_proof_regression(after),
+                before,
+                after,
+            });
+        }
+    }
+    changes.sort_by(|a, b| (&a.profile, &a.criterion).cmp(&(&b.profile, &b.criterion)));
+    (inventory_profiles, changes)
+}
+
+fn is_proof_regression(after: ProfileProofState) -> bool {
+    matches!(
+        after,
+        ProfileProofState::MissingImplementation
+            | ProfileProofState::MissingOwner
+            | ProfileProofState::ConflictingOwners
+            | ProfileProofState::InvalidBoundary
+            | ProfileProofState::Planned
+            | ProfileProofState::Deprecated
+            | ProfileProofState::Inapplicable
+            | ProfileProofState::Removed
+            | ProfileProofState::NotConfigured
+            | ProfileProofState::ProfileRemoved
+    )
+}
+
+fn proof_state(snapshot: &ProfileProofSnapshot, criterion: &SpecAnchor) -> ProfileProofState {
+    let Some(index) = snapshot.index.as_ref() else {
+        return ProfileProofState::Unknown;
+    };
+    let Some(assessment) = snapshot.assessment.as_ref() else {
+        return ProfileProofState::Unknown;
+    };
+    let Some(status) = index.criterion_status.get(criterion) else {
+        return ProfileProofState::Removed;
+    };
+    match status {
+        ItemStatus::Planned => return ProfileProofState::Planned,
+        ItemStatus::Deprecated => return ProfileProofState::Deprecated,
+        ItemStatus::Implemented => {}
+    }
+    if !index.criterion_applies_to_profile(criterion) {
+        return ProfileProofState::Inapplicable;
+    }
+    let Some(obligation) = assessment.obligation(criterion) else {
+        return ProfileProofState::Unknown;
+    };
+    if !obligation.has_implementation() {
+        // An authored exact link that failed to resolve under a partial
+        // inventory is not evidence that the implementation is absent. Keep
+        // that distinction visible in PR comparisons.
+        if index.assessment_is_partial()
+            && index
+                .all_criteria_to_implementation_targets
+                .get(criterion)
+                .is_some_and(|targets| !targets.is_empty())
+        {
+            return ProfileProofState::IncompleteInventory;
+        }
+        return ProfileProofState::MissingImplementation;
+    }
+    if obligation
+        .proofs
+        .iter()
+        .any(|proof| proof.boundary_issue.is_some() || !proof.duplicate_with.is_empty())
+    {
+        return ProfileProofState::InvalidBoundary;
+    }
+    if obligation.has_owner_conflict() {
+        return ProfileProofState::ConflictingOwners;
+    }
+    if obligation.has_one_owner() {
+        return ProfileProofState::Owned;
+    }
+    if obligation
+        .proofs
+        .iter()
+        .any(|proof| !proof.unknown_claims.is_empty())
+    {
+        return ProfileProofState::Unknown;
+    }
+    if index.assessment_is_partial() {
+        return ProfileProofState::IncompleteInventory;
+    }
+    ProfileProofState::MissingOwner
 }
 
 fn identity_path(identity: &str) -> Option<&str> {

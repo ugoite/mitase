@@ -1,4 +1,6 @@
-use mitase_validation::pr_context::{ChangeKind, DisplayReason, PrContextReport};
+use mitase_validation::pr_context::{
+    ChangeKind, DisplayReason, PrContextReport, ProfileProofState,
+};
 
 pub(crate) fn changed_paths(
     repo: &std::path::Path,
@@ -117,6 +119,75 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
         ));
     }
     out.push_str("\n> A valid declaration describes resolvable evidence; it does not mean a test ran or passed.\n\n");
+    out.push_str("## Inventory Profiles\n\n");
+    if report.inventory_profiles.is_empty() {
+        out.push_str("No configured inventory profiles were available for comparison.\n\n");
+    }
+    for comparison in &report.inventory_profiles {
+        let summary = |assessment: &Option<mitase_validation::InventoryProfileAssessment>,
+                       side: &str| {
+            assessment.as_ref().map_or_else(
+                || {
+                    if side == "base" && report.semantic_base.status != "complete" {
+                        "unavailable".to_owned()
+                    } else {
+                        "not configured".to_owned()
+                    }
+                },
+                |assessment| format!("{:?}", assessment.completeness),
+            )
+        };
+        out.push_str(&format!(
+            "- `{}` — base `{}`, head `{}`\n",
+            comparison.profile,
+            summary(&comparison.base, "base"),
+            summary(&comparison.head, "head")
+        ));
+        for (side, assessment) in [("base", &comparison.base), ("head", &comparison.head)] {
+            if let Some(assessment) = assessment {
+                for scope in &assessment.scopes {
+                    out.push_str(&format!(
+                        "  - {side} `{}` scope `{}`: `{:?}`\n",
+                        scope.provider,
+                        scope.scope.as_path().display(),
+                        scope.status
+                    ));
+                }
+                if let Some(error) = &assessment.error {
+                    out.push_str(&format!("  - {side} inventory error: {error}\n"));
+                }
+            }
+        }
+    }
+    out.push('\n');
+    out.push_str("## Profile Proof Changes\n\n");
+    if report.profile_proof_changes.is_empty() {
+        out.push_str("No configured-profile Proof state changed.\n\n");
+    }
+    for change in &report.profile_proof_changes {
+        out.push_str(&format!(
+            "- Profile `{}` — Criterion `{}`: `{:?}` → `{:?}`{}\n",
+            change.profile,
+            change.criterion,
+            change.before,
+            change.after,
+            if change.regression {
+                " (**Proof regression**)"
+            } else {
+                ""
+            }
+        ));
+    }
+    if report.profile_proof_changes.iter().any(|change| {
+        matches!(
+            change.after,
+            ProfileProofState::IncompleteInventory | ProfileProofState::Unknown
+        )
+    }) {
+        out.push_str("\n> Incomplete inventory is unknown evidence; it does not prove that an artifact or test is absent.\n\n");
+    } else {
+        out.push('\n');
+    }
     out.push_str("## Evidence Gaps\n\n");
     if report.evidence_gaps.is_empty() {
         out.push_str("No evidence gaps were identified.\n");
@@ -183,8 +254,8 @@ mod tests {
 
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
-        let report = PrContextReport {
-            contract_version: "mitase/pr-context-report/v3".into(),
+        let mut report = PrContextReport {
+            contract_version: "mitase/pr-context-report/v4".into(),
             semantic_base: mitase_validation::pr_context::SemanticBase {
                 status: "complete".into(),
                 reason: None,
@@ -197,8 +268,30 @@ mod tests {
             changed_artifacts: vec![],
             related_specifications: vec![],
             verification_evidence: vec![],
+            inventory_profiles: vec![],
+            profile_proof_changes: vec![],
             evidence_gaps: vec![],
         };
+        assert!(report.head_inventory_is_partial());
+        report
+            .inventory_profiles
+            .push(mitase_validation::pr_context::ProfileInventoryComparison {
+                profile: "default".into(),
+                base: None,
+                head: Some(mitase_validation::InventoryProfileAssessment {
+                    profile: "default".into(),
+                    completeness: mitase_validation::InventoryCompleteness::Complete,
+                    error: None,
+                    scopes: vec![],
+                }),
+            });
+        assert!(!report.head_inventory_is_partial());
+        report.inventory_profiles[0]
+            .head
+            .as_mut()
+            .unwrap()
+            .completeness = mitase_validation::InventoryCompleteness::Partial;
+        assert!(report.head_inventory_is_partial());
         let markdown = render_markdown(&report);
         for heading in [
             "Change Summary",
@@ -206,6 +299,8 @@ mod tests {
             "Upstream Specifications",
             "Always Review",
             "Verification Evidence",
+            "Inventory Profiles",
+            "Profile Proof Changes",
             "Evidence Gaps",
         ] {
             assert!(markdown.contains(&format!("## {heading}")));

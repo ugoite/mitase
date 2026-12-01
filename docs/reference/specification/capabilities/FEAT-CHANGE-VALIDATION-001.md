@@ -22,11 +22,19 @@ Validate changed artifacts against the canonical workspace and ownership.
 - **relation**: satisfies
   - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
   - **targets**:
+    - REQ-INVENTORY-001#criterion.profile-projection
+- **relation**: satisfies
+  - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
+  - **targets**:
     - REQ-QUALITY-001#criterion.duplicate-obligation-identity
 - **relation**: satisfies
   - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
   - **targets**:
     - REQ-QUALITY-001#criterion.duplicate-obligation-target-control
+- **relation**: satisfies
+  - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.profile-proof-report
+  - **targets**:
+    - REQ-PROFILE-REPORT-001#criterion.default
 
 ## Bindings
 
@@ -48,6 +56,8 @@ Validate changed artifacts against the canonical workspace and ownership.
       - **claims**:
         - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
           - **kind**: satisfies
+        - **criterion**: REQ-INVENTORY-001#criterion.profile-projection
+          - **kind**: satisfies
         - **criterion**: REQ-QUALITY-001#criterion.duplicate-obligation-identity
           - **kind**: satisfies
         - **criterion**: REQ-QUALITY-001#criterion.duplicate-obligation-target-control
@@ -59,6 +69,18 @@ Validate changed artifacts against the canonical workspace and ownership.
       - **selector**:
         - **kind**: symbol
         - **name**: validate
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/pr_context.rs::pr_context::compare_profile_proofs
+      - **claims**:
+        - **criterion**: REQ-PROFILE-REPORT-001#criterion.default
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.profile-proof-report
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/pr_context.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: compare_profile_proofs
 
 ## Status
 

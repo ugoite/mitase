@@ -10,9 +10,11 @@ description: "Requirement from the canonical semantic graph."
 ## Anchors
 
 - REQ-CLI-001#criterion.cli-contract
+- REQ-CLI-001#criterion.configured-profile-validation
 - REQ-CLI-001#criterion.graph-assessment-status
 - REQ-CLI-001#criterion.graph-native-test-audit
 - REQ-CLI-001#binding.proof-cli-contract-default
+- REQ-CLI-001#binding.proof-configured-profile-validation-default
 - REQ-CLI-001#binding.proof-graph-assessment-status-default
 - REQ-CLI-001#binding.proof-graph-native-test-audit-default
 
@@ -20,6 +22,11 @@ description: "Requirement from the canonical semantic graph."
 
 - **relation**: governed-by
   - **source**: REQ-CLI-001#criterion.cli-contract
+  - **targets**:
+    - POL-AUTHORITY-001#rule.repository-meaning
+    - POL-EVIDENCE-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-CLI-001#criterion.configured-profile-validation
   - **targets**:
     - POL-AUTHORITY-001#rule.repository-meaning
     - POL-EVIDENCE-001#rule.default
@@ -37,6 +44,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
   - **targets**:
     - REQ-CLI-001#criterion.cli-contract/proof.default
+- **relation**: verifies
+  - **source**: REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
+  - **targets**:
+    - REQ-CLI-001#criterion.configured-profile-validation/proof.default
 - **relation**: verifies
   - **source**: REQ-CLI-001#binding.proof-graph-assessment-status-default/target.owner-1
   - **targets**:
@@ -69,6 +80,27 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: current_workspace_check_uses_the_cli_v2_envelope
+- **facet**: (empty)
+  - **id**: REQ-CLI-001#binding.proof-configured-profile-validation-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"check_json_includes_validation_from_non_active_profiles","harness":"Cargo.toml::cli"&#125;
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-CLI-001#criterion.configured-profile-validation
+            - **id**: default
+      - **current**: True
+      - **id**: REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: tests/cli.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: check_json_includes_validation_from_non_active_profiles
 - **facet**: (empty)
   - **id**: REQ-CLI-001#binding.proof-graph-assessment-status-default
   - **owns**:
@@ -122,6 +154,14 @@ description: "Requirement from the canonical semantic graph."
   - **verification**: declared
   - **verification_targets**:
     - REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
+- **id**: REQ-CLI-001#criterion.configured-profile-validation
+  - **implementation_targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.configured-profile-check
+  - **kind**: behavior
+  - **statement**: The CLI reports proof gaps from every configured inventory profile and exposes profile completeness in JSON.
+  - **verification**: declared
+  - **verification_targets**:
+    - REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
 - **id**: REQ-CLI-001#criterion.graph-assessment-status
   - **implementation_targets**:
     - FEAT-CLI-001#binding.facet-cli/target.assessment-status
@@ -147,6 +187,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-CLI-001#binding.facet-cli/target.cli-run
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-CLI-001#criterion.configured-profile-validation
+  - **targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.configured-profile-check
+- **relation**: catalog-implementation-targets
   - **source**: REQ-CLI-001#criterion.graph-assessment-status
   - **targets**:
     - FEAT-CLI-001#binding.facet-cli/target.assessment-status
@@ -160,6 +204,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
 - **relation**: catalog-verification-targets
+  - **source**: REQ-CLI-001#criterion.configured-profile-validation
+  - **targets**:
+    - REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
+- **relation**: catalog-verification-targets
   - **source**: REQ-CLI-001#criterion.graph-assessment-status
   - **targets**:
     - REQ-CLI-001#binding.proof-graph-assessment-status-default/target.owner-1
@@ -171,6 +219,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#criterion.cli-contract
   - **targets**:
     - FEAT-CLI-001#binding.facet-cli/target.cli-run
+- **relation**: implementation-targets
+  - **source**: REQ-CLI-001#criterion.configured-profile-validation
+  - **targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.configured-profile-check
 - **relation**: implementation-targets
   - **source**: REQ-CLI-001#criterion.graph-assessment-status
   - **targets**:
@@ -184,6 +236,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#criterion.cli-contract
   - **targets**:
     - REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
+- **relation**: verification-targets
+  - **source**: REQ-CLI-001#criterion.configured-profile-validation
+  - **targets**:
+    - REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
 - **relation**: verification-targets
   - **source**: REQ-CLI-001#criterion.graph-assessment-status
   - **targets**:
@@ -209,6 +265,16 @@ description: "Requirement from the canonical semantic graph."
     - **criterion**: REQ-CLI-001#criterion.cli-contract
     - **id**: default
   - **verification**: REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
+- **assessment**:
+    - **proof**:
+      - **criterion**: REQ-CLI-001#criterion.configured-profile-validation
+      - **id**: default
+    - **status**: valid
+    - **verification**: REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
+  - **proof**:
+    - **criterion**: REQ-CLI-001#criterion.configured-profile-validation
+    - **id**: default
+  - **verification**: REQ-CLI-001#binding.proof-configured-profile-validation-default/target.owner-1
 - **assessment**:
     - **proof**:
       - **criterion**: REQ-CLI-001#criterion.graph-assessment-status

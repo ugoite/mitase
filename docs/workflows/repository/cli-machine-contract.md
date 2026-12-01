@@ -23,13 +23,13 @@ Non-JSON text and YAML output keep their human-oriented forms.
 
 | Operation | `data` |
 | --- | --- |
-| `check`, `validate workspace`, `validate change` | Diagnostics are at the envelope level; all current obligations are evaluated. |
+| `check`, `validate workspace`, `validate change` | `data.profiles` reports inventory completeness and scopes per configured profile; diagnostics are at the envelope level and include profile evidence. All current obligations in every configured profile are evaluated. |
 | `config effective` | Effective configuration and convention provenance. |
 | `init` | Bounded initialization plan/result. |
 | `normalize` | Derived schema-less semantic graph and authoring provenance. |
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
 | `report graph` | The canonical exchange projection described below. |
-| `report pr` | Git change paths, semantic impact, and base/head evidence. |
+| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, and per-Criterion profile Proof transitions. |
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v4`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
@@ -51,6 +51,17 @@ as conditional reachability, missing native identity, or conflicting inventory
 records. Checkers remain separate artifacts and are not included in
 `proofs.native_tests`.
 
+Validation operations evaluate each configured inventory profile against the
+same authored specification graph. `data.profiles` reports each profile's
+`complete`, `partial`, or `unavailable` assessment and the contributing
+inventory collection scopes. Profile assessment completeness includes both
+collection coverage and bounded ownership expansion; scope entries describe
+runner collection coverage specifically. The envelope `status` is `partial`
+if any profile assessment is incomplete. Profile applicability affects which
+Criterion obligations are current within that profile; selecting one
+`active_profile` does not suppress the other configured profiles from `check`,
+`validate`, or LSP diagnostics.
+
 Proof assessment statuses distinguish eligible, invalid, catalog-only, and
 unknown conditional evidence; reasons describe static resolution and never
 mean a test ran or passed. Consumer tools join this projection with their own
@@ -63,6 +74,11 @@ cannot be loaded. It still reports the Git changes and head-side facts, and
 does not claim semantic additions, removals, or ownership transfers from that
 base. Unknown or malformed current schemas remain errors rather than being
 reclassified as legacy.
+The report compares base and head Proof state in every configured profile;
+an incomplete collection remains unknown evidence, not proof of absence. For
+the PR report, the JSON envelope `status` aggregates head-side inventory
+completeness across all configured profiles; a legacy base or any incomplete
+head profile makes it `partial`.
 
 The read models use canonical specification identifiers and exact relation
 references. Arrays are deterministic for the same snapshot and arguments.

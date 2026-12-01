@@ -192,6 +192,13 @@ requirements:
         governed_by: [POL-RESOLUTION-001#rule.default]
         implements: spec:FEAT-INVENTORY-001#target.inventory-registry
         verifies: crates/mitase-inventory/src/lib.rs#test=tests::language_aware_profile_discovers_each_supported_semantic_boundary
+      profile-projection:
+        statement: Each configured inventory profile projects the same authored graph and is independently evaluated for current implementation and Proof ownership.
+        governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
+        implements:
+        - spec:FEAT-IDENTITY-001#target.profile-projection
+        - spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::strict_validation_checks_current_criteria_in_non_active_profiles
       stable-identity:
         statement: Semantic identity is independent of source line numbers and remains stable across line movement and formatting.
         governed_by: [POL-GRAPH-001#rule.default]
@@ -282,6 +289,11 @@ requirements:
     governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
     implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
     verifies: crates/mitase-validation/src/lib.rs#test=tests::validate_reports_deleted_criterion_without_artifact_update
+  REQ-PROFILE-REPORT-001:
+    statement: PR context reports configured-profile inventory completeness and identifies when a previously owned current Criterion loses its Proof state.
+    governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
+    implements: spec:FEAT-CHANGE-VALIDATION-001#target.profile-proof-report
+    verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
   REQ-QUALITY-001:
     criteria:
       duplicate-obligation-identity:
@@ -316,6 +328,10 @@ requirements:
         statement: The graph report shows exact discovered native test ownership and source provenance while preserving partial inventory scopes.
         implements: spec:FEAT-CLI-001#target.graph-assessment
         verifies: tests/cli.rs#test=cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout
+      configured-profile-validation:
+        statement: The CLI reports proof gaps from every configured inventory profile and exposes profile completeness in JSON.
+        implements: spec:FEAT-CLI-001#target.configured-profile-check
+        verifies: tests/cli.rs#test=check_json_includes_validation_from_non_active_profiles
   REQ-LSP-001:
     governed_by: [POL-GRAPH-001#rule.default]
     criteria:
@@ -327,6 +343,10 @@ requirements:
         statement: Language-server notifications publish deterministic diagnostics for known canonical workspace documents.
         implements: spec:FEAT-LSP-001#target.lsp-server
         verifies: src/lsp/handlers.rs#test=tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
+      lsp-profile-diagnostics:
+        statement: Language-server diagnostics include Proof gaps from non-active configured profiles with profile evidence.
+        implements: spec:FEAT-LSP-001#target.profile-validation
+        verifies: src/lsp/handlers.rs#test=tests::handle_initialized_reports_proof_gaps_from_non_active_profiles
   REQ-DOCS-001:
     statement: Every canonical specification source has a current generated reference page and index entry.
     kind: documentation
@@ -414,9 +434,11 @@ features:
   FEAT-IDENTITY-001:
     targets:
       target-resolver: crates/mitase-workspace/src/lib.rs#symbol=resolve_target_against_inventory
+      profile-projection: crates/mitase-workspace/src/lib.rs#symbol=SpecWorkspace
     facets:
       identity:
       - target-resolver
+      - profile-projection
     owns:
     - crates/mitase-workspace/src/lib.rs#module=lib::SpecWorkspace
     - crates/mitase-workspace/src/lib.rs#module=lib::WorkspaceMatcher
@@ -455,9 +477,11 @@ features:
   FEAT-CHANGE-VALIDATION-001:
     targets:
       change-validate: crates/mitase-validation/src/lib.rs#symbol=validate
+      profile-proof-report: crates/mitase-validation/src/pr_context.rs#symbol=compare_profile_proofs
     facets:
       validation:
       - change-validate
+      - profile-proof-report
     owns:
     - crates/mitase-validation/src/lib.rs
     description: Validate changed artifacts against the canonical workspace and ownership.
@@ -473,11 +497,13 @@ features:
       cli-run: src/lib.rs#symbol=run
       graph-assessment: src/query.rs#symbol=GraphResult
       assessment-status: src/lib.rs#symbol=assessment_status
+      configured-profile-check: src/lib.rs#symbol=run_check
     facets:
       cli:
       - cli-run
       - graph-assessment
       - assessment-status
+      - configured-profile-check
     owns:
     - src/lib.rs#module=lib::Cli
     - src/lib.rs#module=lib::ValidationInputs
@@ -488,9 +514,11 @@ features:
   FEAT-LSP-001:
     targets:
       lsp-server: src/lsp/mod.rs#symbol=run_lsp_server
+      profile-validation: src/lsp/handlers.rs#symbol=handle_initialized
     facets:
       lsp:
       - lsp-server
+      - profile-validation
     description: Serve canonical specification diagnostics, navigation, and hover information.
   FEAT-FACET-PROJECTION-001:
     targets:

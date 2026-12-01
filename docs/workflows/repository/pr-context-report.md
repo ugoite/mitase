@@ -15,9 +15,16 @@ mitase report pr --base <base-sha> --head <head-sha> --format json
 ```
 
 JSON uses the `mitase/cli/v2` envelope and identifies its report payload with
-`mitase/pr-context-report/v3`. Verification evidence includes exact declared
+`mitase/pr-context-report/v4`. Verification evidence includes exact declared
 relations to current native test identities and their shared structural
-assessments; it carries no runner command or result.
+assessments; it carries no runner command or result. The report compares every
+configured inventory profile on base and head, includes each profile's
+assessment completeness and collection scope states, and lists Criterion
+Proof-state changes such as a guarantee becoming planned, inapplicable,
+unresolved, or unowned. The JSON envelope status is partial when any head
+profile assessment is incomplete or unavailable; a legacy base also keeps the
+report partial. An incomplete inventory is unknown evidence, not proof of
+absence.
 JSON and Markdown render the same typed report.
 Items and their evidence are sorted deterministically.
 
@@ -46,4 +53,5 @@ The report describes declarations and resolvable repository evidence. A valid
 current native test proof-owner relation does not mean its test ran or passed.
 The command does not execute verifiers, modify specifications, or decide
 whether a Philosophy or Policy is substantively satisfied. Reviewers make
-those judgments.
+those judgments. The `active_profile` still selects the ordinary graph
+projection; it does not suppress profile comparisons in this report.

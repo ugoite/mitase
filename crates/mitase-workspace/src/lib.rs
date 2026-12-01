@@ -369,6 +369,46 @@ impl SpecWorkspace {
         SpecIndex::build(self)
     }
 
+    /// Project the shared authored graph through one configured inventory
+    /// profile. `active_profile` selects an inventory projection; it does not
+    /// rewrite the specification or become a second authority.
+    pub fn for_inventory_profile(&self, profile: &str) -> Result<Self> {
+        if !self
+            .config
+            .inventory
+            .profiles
+            .iter()
+            .any(|candidate| candidate.id == profile)
+        {
+            bail!("inventory profile is not defined: {profile}");
+        }
+        let mut projected = self.clone();
+        projected.config.inventory.active_profile = profile.to_owned();
+        add_explicit_declared_targets(
+            &mut projected.config,
+            &projected.documents,
+            &projected.matcher,
+        );
+        Ok(projected)
+    }
+
+    /// Return the same authored workspace projected through every configured
+    /// inventory profile, in stable profile-id order.
+    pub fn inventory_profile_workspaces(&self) -> Result<Vec<Self>> {
+        let mut profiles = self
+            .config
+            .inventory
+            .profiles
+            .iter()
+            .map(|profile| profile.id.clone())
+            .collect::<Vec<_>>();
+        profiles.sort();
+        profiles
+            .iter()
+            .map(|profile| self.for_inventory_profile(profile))
+            .collect()
+    }
+
     pub fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         Ok(fs::read(path)?)
     }
@@ -1387,11 +1427,14 @@ impl SpecIndex {
 
     pub fn criterion_is_current(&self, anchor: &SpecAnchor) -> bool {
         self.criterion_status.get(anchor) == Some(&ItemStatus::Implemented)
-            && self
-                .criterion_applicability
-                .get(anchor)
-                .copied()
-                .unwrap_or(true)
+            && self.criterion_applies_to_profile(anchor)
+    }
+
+    pub fn criterion_applies_to_profile(&self, anchor: &SpecAnchor) -> bool {
+        self.criterion_applicability
+            .get(anchor)
+            .copied()
+            .unwrap_or(true)
     }
 
     fn insert(
@@ -3140,6 +3183,84 @@ mod tests {
         let (_, _, _, _, excerpt) = openapi_operation_span(openapi, "get", "/items").unwrap();
         assert!(excerpt.contains("get:"));
         assert!(!excerpt.contains("post:"));
+    }
+
+    #[test]
+    fn one_authored_graph_can_be_projected_through_every_configured_profile() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n",
+                "  active_profile: default\n",
+                "  profiles:\n",
+                "    - id: default\n",
+                "      providers: { rust: { roots: [src/default.rs] } }\n",
+                "    - id: alternate\n",
+                "      providers: { rust: { roots: [src/alternate.rs] } }\n",
+            ),
+        )
+        .expect("config");
+        fs::write(
+            tempdir.path().join("src/default.rs"),
+            "pub fn default_behavior() {}\n",
+        )
+        .expect("default source");
+        fs::write(
+            tempdir.path().join("src/alternate.rs"),
+            "pub fn alternate_behavior() {}\n",
+        )
+        .expect("alternate source");
+        fs::write(
+            tempdir.path().join("docs/mitase/profile.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-PROFILE-001:\n",
+                "    statement: Alternate deployments preserve this behavior.\n",
+                "    when: [alternate]\n",
+                "    implements: src/alternate.rs#symbol=alternate_behavior\n",
+            ),
+        )
+        .expect("specification");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let default_index = workspace.index().expect("active index");
+        let alternate = workspace
+            .for_inventory_profile("alternate")
+            .expect("alternate profile");
+        let alternate_index = alternate.index().expect("alternate index");
+        let criterion: SpecAnchor = "REQ-PROFILE-001#criterion.default".parse().unwrap();
+
+        assert!(!default_index.criterion_applies_to_profile(&criterion));
+        assert!(!default_index.criterion_is_current(&criterion));
+        assert!(alternate_index.criterion_applies_to_profile(&criterion));
+        assert!(alternate_index.criterion_is_current(&criterion));
+        assert!(
+            default_index
+                .artifact_units
+                .iter()
+                .all(|unit| unit.path.to_string_lossy() != "src/alternate.rs")
+        );
+        assert!(
+            alternate_index
+                .artifact_units
+                .iter()
+                .any(|unit| unit.path.to_string_lossy() == "src/alternate.rs")
+        );
+        assert_eq!(
+            workspace
+                .inventory_profile_workspaces()
+                .expect("all profiles")
+                .iter()
+                .map(|workspace| workspace.config.inventory.active_profile.as_str())
+                .collect::<Vec<_>>(),
+            ["alternate", "default"]
+        );
+        assert_eq!(workspace.documents.len(), alternate.documents.len());
     }
 
     #[test]
