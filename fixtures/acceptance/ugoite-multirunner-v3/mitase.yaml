@@ -8,6 +8,9 @@ inventory:
     - id: default
       providers:
         rust: { mode: test, include_tests: true }
+        typescript: { roots: [tools, frontend, docsite] }
+    - id: browser
+      providers:
         typescript: { roots: [tools, frontend, docsite, e2e] }
 validation:
   preset: strict

@@ -130,7 +130,7 @@ def fingerprint(collections: list[dict[str, object]], checker_inputs: list[dict[
     return f"sha256:{hashed.hexdigest()}"
 
 
-def snapshot(root: Path, revision: str) -> dict[str, object]:
+def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
     if len(revision) not in {40, 64} or any(char not in "0123456789abcdefABCDEF" for char in revision):
         raise ValueError("revision must be a full hexadecimal Git object id")
 
@@ -168,38 +168,80 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
                 root, "docsite/src/site.test.ts", "docsite/deno.json", "vitest"
             ),
         ),
-        collection(
-            root,
-            "playwright",
-            playwright_version,
-            "e2e",
-            "complete",
-            ["e2e/portable-space.test.ts"],
-            ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-            discovered_test_records(
-                root, "e2e/portable-space.test.ts", "e2e/deno.json", "playwright"
-            ),
+    ]
+    if profile == "browser":
+        collections.extend(
+            [
+                collection(
+                    root,
+                    "playwright",
+                    playwright_version,
+                    "e2e",
+                    "complete",
+                    ["e2e/portable-space.test.ts"],
+                    ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
+                    discovered_test_records(
+                        root, "e2e/portable-space.test.ts", "e2e/deno.json", "playwright"
+                    ),
+                ),
+                collection(
+                    root,
+                    "playwright",
+                    playwright_version,
+                    "e2e",
+                    "partial",
+                    ["e2e/optional-recovery.test.ts"],
+                    ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
+                    discovered_test_records(
+                        root, "e2e/optional-recovery.test.ts", "e2e/deno.json", "playwright"
+                    ),
+                ),
+            ]
+        )
+    mise_source = (root / "mise.toml").read_text(encoding="utf-8")
+    mise_config = tomllib.loads(mise_source)
+    checker_specs = [
+        (
+            "check:wasm:parity",
+            "tools/parity_check.ts",
+            "check_wasm_parity",
         ),
-        collection(
-            root,
-            "playwright",
-            playwright_version,
-            "e2e",
-            "partial",
-            ["e2e/optional-recovery.test.ts"],
-            ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-            discovered_test_records(
-                root, "e2e/optional-recovery.test.ts", "e2e/deno.json", "playwright"
-            ),
+        (
+            "check:cli:surface",
+            "tools/cli_surface_check.ts",
+            "check_cli_surface",
+        ),
+        (
+            "check:compatibility:surface",
+            "tools/compatibility_check.ts",
+            "check_compatibility_surface",
         ),
     ]
-    mise_config = tomllib.loads((root / "mise.toml").read_text(encoding="utf-8"))
-    checker_task = mise_config.get("tasks", {}).get("check:wasm:parity", {})
-    if "tools/parity_check.ts" not in checker_task.get("run", ""):
-        raise ValueError("Mise parity task does not invoke its checker entrypoint")
-    cli_task = mise_config.get("tasks", {}).get("check:cli:surface", {})
-    if "tools/cli_surface_check.ts" not in cli_task.get("run", ""):
-        raise ValueError("Mise CLI task does not invoke its checker entrypoint")
+    checker_lines = {}
+    for name, path, _ in checker_specs:
+        task = mise_config.get("tasks", {}).get(name, {})
+        if path not in task.get("run", ""):
+            raise ValueError(f"Mise task {name} does not invoke its checker entrypoint")
+        section = f'[tasks."{name}"]'
+        checker_lines[name] = next(
+            (
+                line_number
+                for line_number, line in enumerate(mise_source.splitlines(), 1)
+                if line == section
+            ),
+            None,
+        )
+        if checker_lines[name] is None:
+            raise ValueError(f"Mise checker task {name} has no exact manifest section")
+
+    # The evidence collector is intentionally scoped to this acceptance fixture.
+    # Keep its profile snapshots aligned with the actual configured profile IDs.
+    profile_ids = re.findall(
+        r"(?m)^\s+- id: ([A-Za-z0-9_-]+)\s*$",
+        (root / "mitase.yaml").read_text(encoding="utf-8"),
+    )
+    if profile_ids != ["default", "browser"]:
+        raise ValueError(f"unexpected acceptance fixture inventory profiles: {profile_ids}")
     checker_inputs = [
         file_digest(root, path)
         for path in [
@@ -207,11 +249,29 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
             "tools/parity_check.ts",
             "tools/parity.ts",
             "tools/cli_surface_check.ts",
+            "tools/compatibility_check.ts",
         ]
+    ]
+    checkers = [
+        {
+            "manifest": "mise.toml",
+            "name": name,
+            "entrypoint": {
+                "adapter": "typescript",
+                "path": path,
+                "selector": {"kind": "symbol", "name": symbol},
+            },
+            "location": {
+                "start_line": checker_lines[name],
+                "end_line": checker_lines[name] + 1,
+            },
+            "applicability": "active",
+        }
+        for name, path, symbol in checker_specs
     ]
     return {
         "revision": revision,
-        "profile": "default",
+        "profile": profile,
         "fingerprint": fingerprint(collections, checker_inputs),
         "collections": collections,
         "checkers": [
@@ -219,30 +279,7 @@ def snapshot(root: Path, revision: str) -> dict[str, object]:
                 "provider": "mise",
                 "provider_version": "acceptance-fixture",
                 "inputs": checker_inputs,
-                "checkers": [
-                    {
-                        "manifest": "mise.toml",
-                        "name": "check:wasm:parity",
-                        "entrypoint": {
-                            "adapter": "typescript",
-                            "path": "tools/parity_check.ts",
-                            "selector": {"kind": "symbol", "name": "check_wasm_parity"},
-                        },
-                        "location": {"start_line": 4, "end_line": 5},
-                        "applicability": "active",
-                    },
-                    {
-                        "manifest": "mise.toml",
-                        "name": "check:cli:surface",
-                        "entrypoint": {
-                            "adapter": "typescript",
-                            "path": "tools/cli_surface_check.ts",
-                            "selector": {"kind": "symbol", "name": "check_cli_surface"},
-                        },
-                        "location": {"start_line": 7, "end_line": 8},
-                        "applicability": "active",
-                    },
-                ],
+                "checkers": checkers,
             }
         ],
     }
@@ -275,7 +312,10 @@ def main() -> None:
         raise SystemExit("fixture source must be clean before generating exact inventory evidence")
     inventory = {
         "schema": "mitase/test-inventory/v2",
-        "snapshots": [snapshot(root, revision)],
+        "snapshots": [
+            snapshot(root, revision, profile)
+            for profile in ["default", "browser"]
+        ],
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8")

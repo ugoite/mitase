@@ -479,15 +479,54 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             .iter()
             .all(|diagnostic| { diagnostic["severity"] != "error" })
     );
+    let unclaimed = check["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
+        .collect::<Vec<_>>();
     assert_eq!(
-        check["diagnostics"]
+        unclaimed.len(),
+        2,
+        "shared unclaimed identities are deduplicated across profiles"
+    );
+    for profile in ["browser", "default"] {
+        assert_eq!(
+            unclaimed
+                .iter()
+                .filter(|diagnostic| {
+                    diagnostic["evidence"].as_array().is_some_and(|evidence| {
+                        evidence.iter().any(|entry| {
+                            entry["kind"] == "inventory-profile" && entry["value"] == profile
+                        })
+                    })
+                })
+                .count(),
+            2,
+            "unclaimed native-test findings identify the profile they describe"
+        );
+    }
+    let profiles = check["data"]["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 2, "every configured profile is evaluated");
+    assert_eq!(profiles[0]["profile"], "browser");
+    assert_eq!(profiles[1]["profile"], "default");
+    assert_eq!(profiles[0]["completeness"], "partial");
+    assert_eq!(profiles[0]["scopes"].as_array().unwrap().len(), 3);
+    assert!(
+        profiles[0]["scopes"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-001")
-            .count(),
-        2,
-        "only the two active, exact but unclaimed tests are reported"
+            .any(|scope| { scope["provider"] == "playwright" && scope["status"] == "partial" })
+    );
+    assert_eq!(profiles[1]["completeness"], "complete");
+    assert_eq!(profiles[1]["scopes"].as_array().unwrap().len(), 2);
+    assert!(
+        profiles[1]["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|scope| { scope["provider"] == "vitest" && scope["status"] == "complete" })
     );
 
     let graph = Command::cargo_bin("mitase")
@@ -503,15 +542,13 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    assert_eq!(graph["status"], "partial");
-    assert_eq!(
+    assert_eq!(graph["status"], "complete");
+    assert!(
         graph["data"]["inventory_scopes"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|scope| scope["provider"] == "playwright")
-            .unwrap()["status"],
-        "partial"
+            .all(|scope| scope["provider"] == "vitest" && scope["status"] == "complete")
     );
     let checkers = graph["data"]["artifacts"]
         .as_array()
@@ -519,17 +556,25 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .iter()
         .filter(|artifact| artifact["kind"] == "checker")
         .collect::<Vec<_>>();
-    assert_eq!(checkers.len(), 2, "both Mise tasks resolve independently");
+    assert_eq!(checkers.len(), 3, "all Mise tasks resolve independently");
     assert!(
         checkers
             .iter()
             .all(|checker| checker["path"] == "mise.toml")
     );
-    assert_ne!(checkers[0]["identity"], checkers[1]["identity"]);
+    let checker_identities = checkers
+        .iter()
+        .map(|checker| checker["identity"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        checker_identities.len(),
+        3,
+        "task identity is the merge key"
+    );
     let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
     assert_eq!(
         native_tests.len(),
-        8,
+        6,
         "an exact Rust native identity replaces its source-level alias row"
     );
     assert!(
@@ -558,11 +603,6 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         "inactive"
     );
     assert_eq!(status_for("vitest", "renders-navigation"), "unclaimed");
-    assert_eq!(status_for("playwright", "reopens-space"), "owned");
-    assert_eq!(
-        status_for("playwright", "retries-after-lost-response"),
-        "unknown"
-    );
     for test in native_tests.iter().filter(|test| {
         test["native_test"]["provider"] == "vitest"
             || test["native_test"]["provider"] == "playwright"
@@ -604,7 +644,35 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     );
     let inventory: serde_json::Value =
         serde_json::from_slice(&fs::read(inventory_path).unwrap()).unwrap();
-    let checker = &inventory["snapshots"][0]["checkers"][0]["checkers"][0];
+    let snapshots = inventory["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0]["profile"], "default");
+    assert_eq!(snapshots[1]["profile"], "browser");
+    for snapshot in snapshots {
+        assert_eq!(
+            snapshot["checkers"][0]["checkers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+    let checker_records = &snapshots[0]["checkers"][0]["checkers"];
+    let checker_names = checker_records
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|checker| checker["name"].as_str().unwrap())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        checker_names,
+        BTreeSet::from([
+            "check:wasm:parity",
+            "check:cli:surface",
+            "check:compatibility:surface",
+        ])
+    );
+    let checker = &checker_records[0];
     assert_eq!(checker["entrypoint"]["path"], "tools/parity_check.ts");
     assert_eq!(
         checker["entrypoint"]["selector"]["name"],
