@@ -1396,11 +1396,14 @@ fn requires_change_ownership(
     unit: &mitase_inventory::ArtifactUnit,
     owners: &[mitase_workspace::OwnershipRef],
 ) -> bool {
-    // Declared file units describe repository support and control-plane
-    // artifacts. Their delivery contract lives in repository tooling, so an
-    // unowned declared file must not be mistaken for an unowned product
-    // implementation or verification target.
+    // Support artifacts describe repository machinery rather than product
+    // behavior, and inactive units do not participate in the selected
+    // workspace snapshot. Neither should acquire an ownership obligation just
+    // because its file changed. Declared file units likewise belong to the
+    // repository's support boundary.
     owners.is_empty()
+        && unit.exposure != ArtifactExposure::Support
+        && unit.reachability != ArtifactReachability::Inactive
         && !(unit.adapter == "declared"
             && matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File))
 }
@@ -1531,10 +1534,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
             .collect::<Vec<_>>();
         let semantic_units = units
             .iter()
-            .filter(|(unit, _)| {
-                !matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File)
-                    && unit.exposure != mitase_inventory::ArtifactExposure::Support
-            })
+            .filter(|(unit, _)| !matches!(unit.kind, mitase_inventory::ArtifactUnitKind::File))
             .cloned()
             .collect::<Vec<_>>();
         if !semantic_units.is_empty() {
@@ -5641,6 +5641,75 @@ fn proof() { assert!(true); }
                 && diagnostic.message.contains("no ownership binding")
                 && diagnostic.primary.path == "web/orphan.ts"
         }));
+    }
+
+    #[test]
+    fn support_and_inactive_semantic_changes_do_not_require_ownership() {
+        for make_support_only in [true, false] {
+            let repository = tempdir().expect("temporary repository");
+            copy_dir(&fixture_root(), repository.path());
+            let config_path = repository.path().join("mitase.yaml");
+            let config = fs::read_to_string(&config_path)
+                .expect("fixture config")
+                .replace("    require_owned_changes: true\n", "");
+            fs::write(&config_path, config).expect("minimal config");
+            fs::write(
+                repository.path().join("web/orphan.ts"),
+                "export const orphan = () => true;\n",
+            )
+            .expect("unowned implementation");
+
+            let workspace = SpecWorkspace::load(repository.path()).expect("workspace");
+            assert!(workspace.config.validation.changed.require_owned_changes);
+            let mut index = workspace.index().expect("index");
+            let changed_units = index
+                .artifact_units
+                .iter_mut()
+                .filter(|unit| unit.path.to_string_lossy() == "web/orphan.ts")
+                .collect::<Vec<_>>();
+            assert!(
+                changed_units
+                    .iter()
+                    .any(|unit| { !matches!(unit.kind, ArtifactUnitKind::File) })
+            );
+            for unit in changed_units {
+                if make_support_only {
+                    unit.exposure = ArtifactExposure::Support;
+                } else {
+                    unit.reachability = ArtifactReachability::Inactive;
+                }
+            }
+            let changed_files = vec![ChangedFile {
+                status: ChangeStatus::Added,
+                old_path: None,
+                new_path: Some(RepoPath::new("web/orphan.ts").unwrap()),
+                hunks: vec![ChangedRange {
+                    old_start: 0,
+                    old_end: 0,
+                    new_start: 1,
+                    new_end: 1,
+                }],
+            }];
+            let result = validate(&ValidationContext {
+                config: &workspace.config,
+                workspace: &workspace,
+                index: &index,
+                changed_files: Some(&changed_files),
+                reported_changed_files: None,
+                revision: None,
+                change_base_revision: None,
+                baseline: None,
+            });
+
+            assert!(
+                !result
+                    .diagnostics
+                    .iter()
+                    .any(|diagnostic| diagnostic.rule_id == "MITASE-CHANGE-001"),
+                "support/inactive artifact was rejected: {:?}",
+                result.diagnostics
+            );
+        }
     }
 
     #[test]
