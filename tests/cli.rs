@@ -33,7 +33,7 @@ fn current_workspace_check_uses_the_cli_v2_envelope() {
     let check_result: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
     assert_eq!(check_result["schema_version"], "mitase/cli/v2");
     assert_eq!(check_result["operation"], "check");
-    assert_eq!(check_result["status"], "partial");
+    assert_eq!(check_result["status"], "complete");
     assert!(check_result["diagnostics"].is_array());
 }
 
@@ -134,14 +134,13 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
-    assert_eq!(graph["status"], "partial");
-    assert_eq!(graph["data"]["assessment_status"], "partial");
+    assert_eq!(graph["status"], "complete");
+    assert_eq!(graph["data"]["assessment_status"], "complete");
     assert!(
         graph["data"]["inventory_scopes"]
             .as_array()
             .unwrap()
-            .iter()
-            .any(|scope| scope["status"] == "missing")
+            .is_empty()
     );
     assert!(graph["data"]["snapshot_id"].is_string());
     assert!(graph["data"]["artifacts"].is_array());
@@ -352,19 +351,23 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
         .output()
         .unwrap();
 
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "strict validation must fail when a configured test scope is partial; stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(
-        result["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|diagnostic| diagnostic["severity"] != "error")
-    );
+    let incomplete = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "MITASE-INVENTORY-002")
+        .collect::<Vec<_>>();
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0]["severity"], "error");
+    assert_eq!(incomplete[0]["evidence"][3]["value"], "partial");
     let unclaimed = result["diagnostics"]
         .as_array()
         .unwrap()
@@ -374,6 +377,30 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
     assert_eq!(unclaimed.len(), 1);
     assert_eq!(unclaimed[0]["severity"], "warning");
     assert_eq!(unclaimed[0]["primary"]["path"], "src/save.test.ts");
+
+    let config_path = repository.path().join("mitase.yaml");
+    let standard_config = fs::read_to_string(&config_path)
+        .unwrap()
+        .replace("preset: strict", "preset: standard");
+    fs::write(&config_path, standard_config).unwrap();
+    let standard = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .arg("--format")
+        .arg("json")
+        .env("MITASE_TEST_INVENTORY", &evidence_path)
+        .output()
+        .unwrap();
+    assert_eq!(standard.status.code(), Some(0));
+    let standard: serde_json::Value = serde_json::from_slice(&standard.stdout).unwrap();
+    let standard_inventory = standard["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "MITASE-INVENTORY-002")
+        .unwrap();
+    assert_eq!(standard_inventory["severity"], "warning");
 
     let graph = Command::cargo_bin("mitase")
         .unwrap()
@@ -466,18 +493,27 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .env("MITASE_TEST_INVENTORY", &inventory_path)
         .output()
         .unwrap();
-    assert!(
-        check.status.success(),
-        "{}",
+    assert_eq!(
+        check.status.code(),
+        Some(1),
+        "strict must fail the configured partial Playwright scope: {}",
         String::from_utf8_lossy(&check.stdout)
     );
     let check: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
+    let incomplete_scopes = check["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "MITASE-INVENTORY-002")
+        .collect::<Vec<_>>();
+    assert_eq!(incomplete_scopes.len(), 1, "{check:#}");
+    assert_eq!(incomplete_scopes[0]["severity"], "error");
     assert!(
-        check["diagnostics"]
+        incomplete_scopes[0]["evidence"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|diagnostic| { diagnostic["severity"] != "error" })
+            .any(|entry| entry["kind"] == "inventory-profile" && entry["value"] == "browser")
     );
     let unclaimed = check["diagnostics"]
         .as_array()
@@ -571,6 +607,23 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         3,
         "task identity is the merge key"
     );
+    let checker_evidence = graph["data"]["checker_evidence"].as_array().unwrap();
+    assert_eq!(checker_evidence.len(), 3);
+    assert_eq!(
+        checker_evidence
+            .iter()
+            .map(|checker| checker["identity"].as_str().unwrap())
+            .collect::<BTreeSet<_>>()
+            .len(),
+        3
+    );
+    assert!(checker_evidence.iter().all(|checker| {
+        checker["entrypoint_relation"] == "manifest-direct-script"
+            && checker["task_registration"] == "mise-manifest"
+            && checker["manifest"] == "mise.toml"
+            && checker["entrypoint"]["path"].is_string()
+            && checker["task"].is_string()
+    }));
     let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
     assert_eq!(
         native_tests.len(),

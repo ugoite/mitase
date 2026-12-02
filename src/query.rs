@@ -97,6 +97,7 @@ pub struct GraphResult {
     pub inventory_profile: String,
     pub assessment_status: String,
     pub inventory_scopes: Vec<mitase_inventory::InventoryScopeAssessment>,
+    pub checker_evidence: Vec<mitase_inventory::ResolvedCheckerEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inventory_error: Option<String>,
     pub items: Vec<ShowResult>,
@@ -278,6 +279,7 @@ pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) ->
             "complete".into()
         },
         inventory_scopes: index.inventory_scopes.clone(),
+        checker_evidence: index.checker_evidence.clone(),
         inventory_error: index.inventory_error.clone(),
         items,
         artifacts: index.artifact_units.clone(),

@@ -148,8 +148,14 @@ if any(
     for scope in default["scopes"]
 ):
     raise SystemExit("default profile did not preserve its exact Vitest collection state")
-if any(diagnostic.get("severity") == "error" for diagnostic in check.get("diagnostics", [])):
-    raise SystemExit("multi-profile strict acceptance reported an error")
+inventory_errors = [
+    diagnostic
+    for diagnostic in check.get("diagnostics", [])
+    if diagnostic.get("code") == "MITASE-INVENTORY-002"
+    and diagnostic.get("severity") == "error"
+]
+if not inventory_errors:
+    raise SystemExit("strict acceptance did not fail the partial browser inventory scope")
 
 graph = json.loads(Path(os.environ["GRAPH_PATH"]).read_text(encoding="utf-8"))
 if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph":
@@ -166,6 +172,18 @@ if len(checkers) != 3 or len({checker.get("identity") for checker in checkers}) 
     raise SystemExit("graph did not preserve three exact checker identities from one manifest")
 if any(checker.get("path") != "mise.toml" for checker in checkers):
     raise SystemExit("checker projection lost the common manifest identity")
+checker_evidence = data.get("checker_evidence", [])
+if len(checker_evidence) != 3:
+    raise SystemExit("graph did not preserve each checker task and entrypoint relation")
+if len({item.get("identity") for item in checker_evidence}) != 3:
+    raise SystemExit("checker evidence collapsed distinct task identities")
+if any(
+    item.get("entrypoint_relation") != "manifest-direct-script"
+    or item.get("task_registration") != "mise-manifest"
+    or not item.get("entrypoint", {}).get("path")
+    for item in checker_evidence
+):
+    raise SystemExit("checker projection lost the collector trust basis or exact entrypoint")
 tests = data.get("proofs", {}).get("native_tests", [])
 if len(tests) != 6:
     raise SystemExit("graph did not preserve the exact multi-runner test inventory")
@@ -185,8 +203,17 @@ case "$version" in
     python3 scripts/acceptance/generate-ugoite-multirunner-inventory.py \
       --workspace "$multirunner_fixture" \
       --output "$tmp_dir/ugoite-multirunner-inventory.json"
-    MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
-      run_mitase check "$multirunner_fixture" --format json >"$tmp_dir/multirunner-check.json"
+    if MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
+      run_mitase check "$multirunner_fixture" --format json >"$tmp_dir/multirunner-check.json"; then
+      echo "strict check unexpectedly accepted a partial runner inventory" >&2
+      exit 1
+    else
+      check_status=$?
+      if [[ "$check_status" -ne 1 ]]; then
+        echo "strict check failed unexpectedly with exit $check_status" >&2
+        exit "$check_status"
+      fi
+    fi
     MITASE_TEST_INVENTORY="$tmp_dir/ugoite-multirunner-inventory.json" \
       run_mitase report graph "$multirunner_fixture" >"$tmp_dir/multirunner-graph.json"
     assert_multirunner_acceptance \

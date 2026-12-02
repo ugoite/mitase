@@ -133,10 +133,12 @@ configured Vitest and Playwright projects, and a Mise checker. It exercises the
 external inventory boundary without copying Ugoite production files or running
 any test tool from Mitase. A deterministic fixture collector supplied exact,
 revision-bound evidence for the configured runners. The fixture intentionally
-contains a partial Playwright scope, so strict `check`, graph, and PR reports
-return `partial`; strict validation exits successfully with no errors. Its
-five informational diagnostics are three resolved configuration conventions
-and two discovered-but-unclaimed tests.
+contains a partial Playwright scope. The graph and PR report still expose that
+partial state, while strict `check` now fails with `MITASE-INVENTORY-002`;
+Standard reports the same scope as a warning. This supersedes the v0.3.2
+acceptance behavior, which allowed strict validation to exit successfully
+with a partial runner scope. Resolved configuration conventions and
+discovered-but-unclaimed tests remain independent findings.
 
 The proof projection now collapses a source-level test symbol only when its
 adapter, path, and full source span match one consistent native identity. A

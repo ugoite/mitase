@@ -1,3 +1,5 @@
 schema: mitase/config/v2
+workspace:
+  excludes: [fixtures/**]
 validation:
   preset: strict

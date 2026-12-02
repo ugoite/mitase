@@ -4,9 +4,9 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use mitase_authoring::{AUTHORING_SCHEMA, AuthoringDocument};
 use mitase_code_intel::resolve_symbol;
 use mitase_inventory::{
-    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, ExternalCheckerEntrypoint,
+    ArtifactReachability, ArtifactUnit, ArtifactUnitKind, CheckerEntrypointRelation,
     ExternalTestInventory, InventoryContext, InventoryRegistry, InventoryScopeAssessment,
-    InventoryScopeStatus, explicit_marker_units, literal_marker_spans,
+    InventoryScopeStatus, ResolvedCheckerEvidence, explicit_marker_units, literal_marker_spans,
     required_external_inventory_scopes,
 };
 use mitase_project_model::{
@@ -196,6 +196,9 @@ pub struct SpecIndex {
     /// Derived configured-runner coverage. Missing discovery is distinct
     /// from a complete empty collection.
     pub inventory_scopes: Vec<InventoryScopeAssessment>,
+    /// Exact checker task, manifest, collector-reported entrypoint, and
+    /// relation basis. Kept paired so same-manifest checkers cannot collapse.
+    pub checker_evidence: Vec<ResolvedCheckerEvidence>,
     /// Distinct Features that claim canonical ownership of one exact artifact.
     pub ownership_conflicts: Vec<OwnershipConflict>,
     /// Authored exact target identities, including planned items and targets
@@ -500,6 +503,7 @@ fn semantic_targets(document: &SemanticDocument) -> Vec<&ArtifactTarget> {
 struct WorkspaceInventory {
     units: Vec<ArtifactUnit>,
     scopes: Vec<InventoryScopeAssessment>,
+    checker_evidence: Vec<ResolvedCheckerEvidence>,
 }
 
 fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceInventory> {
@@ -552,8 +556,14 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
             |path| workspace.path_is_excluded(path.as_path()),
         )?;
         scopes = resolved.scopes;
-        validate_checker_entrypoints(&units, &resolved.checker_entrypoints)?;
         units = merge_inventory_units(units, resolved.units)?;
+        validate_checker_evidence(&units, &resolved.checker_evidence)?;
+        let checker_evidence = resolved.checker_evidence;
+        return Ok(WorkspaceInventory {
+            units,
+            scopes,
+            checker_evidence,
+        });
     }
     let active_files = units
         .iter()
@@ -583,7 +593,11 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
     }
     scopes.sort();
     scopes.dedup();
-    Ok(WorkspaceInventory { units, scopes })
+    Ok(WorkspaceInventory {
+        units,
+        scopes,
+        checker_evidence: Vec::new(),
+    })
 }
 
 /// Merge provider output by canonical artifact identity. A path and an
@@ -620,11 +634,41 @@ fn merge_inventory_units(
     Ok(by_identity.into_values().collect())
 }
 
-fn validate_checker_entrypoints(
+fn validate_checker_evidence(
     units: &[ArtifactUnit],
-    entrypoints: &[ExternalCheckerEntrypoint],
+    checkers: &[ResolvedCheckerEvidence],
 ) -> Result<()> {
-    for entrypoint in entrypoints {
+    let mut identities = BTreeSet::new();
+    for checker in checkers {
+        if !identities.insert(checker.identity.as_str()) {
+            bail!(
+                "external checker evidence repeats identity {}",
+                checker.identity
+            );
+        }
+        let expected_identity = format!(
+            "declared:{}::check::{}",
+            checker.manifest.to_string_lossy(),
+            checker.task
+        );
+        if checker.identity != expected_identity
+            || !units.iter().any(|unit| {
+                unit.identity == checker.identity
+                    && unit.path == checker.manifest
+                    && unit.kind == ArtifactUnitKind::Checker
+                    && unit.adapter == "declared"
+            })
+        {
+            bail!(
+                "external checker evidence does not resolve to its exact registered task identity {}",
+                checker.identity
+            );
+        }
+        match checker.entrypoint_relation {
+            CheckerEntrypointRelation::ManifestDirectScript
+            | CheckerEntrypointRelation::ExternalCollector => {}
+        }
+        let entrypoint = &checker.entrypoint;
         let matches = units
             .iter()
             .filter(|unit| {
@@ -1131,6 +1175,7 @@ impl SpecIndex {
             Some(inventory) => inventory.map(|units| WorkspaceInventory {
                 units,
                 scopes: Vec::new(),
+                checker_evidence: Vec::new(),
             }),
             None => discover_workspace_inventory(workspace),
         };
@@ -1138,6 +1183,7 @@ impl SpecIndex {
             Ok(inventory) => {
                 out.artifact_units = inventory.units;
                 out.inventory_scopes = inventory.scopes;
+                out.checker_evidence = inventory.checker_evidence;
             }
             Err(error) => out.inventory_error = Some(error.to_string()),
         }
@@ -3055,6 +3101,7 @@ fn extract_heading_block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mitase_inventory::ExternalCheckerEntrypoint;
     use std::fs;
     use tempfile::tempdir;
 
@@ -3136,19 +3183,54 @@ mod tests {
             native_test: None,
         };
         let exact = unit("verify", ArtifactReachability::Active);
+        let checker = ResolvedCheckerEvidence {
+            identity: "declared:mise.toml::check::check:verify".into(),
+            manifest: RepoPath::new("mise.toml").unwrap(),
+            task: "check:verify".into(),
+            entrypoint: entrypoint.clone(),
+            task_registration: mitase_inventory::CheckerTaskRegistration::MiseManifest,
+            entrypoint_relation: CheckerEntrypointRelation::ExternalCollector,
+        };
+        let checker_unit = ArtifactUnit {
+            adapter: "declared".into(),
+            path: RepoPath::new("mise.toml").unwrap(),
+            identity: checker.identity.clone(),
+            kind: ArtifactUnitKind::Checker,
+            exposure: mitase_inventory::ArtifactExposure::Support,
+            reachability: ArtifactReachability::Active,
+            span: mitase_inventory::SourceSpan {
+                byte_start: 0,
+                byte_end: 1,
+                line_start: 1,
+                line_end: 1,
+            },
+            digest: "sha256:fixture".into(),
+            structural_digest: "sha256:fixture".into(),
+            native_test: None,
+        };
 
         assert!(
-            validate_checker_entrypoints(std::slice::from_ref(&exact), &[entrypoint.clone()])
+            validate_checker_evidence(&[exact.clone(), checker_unit.clone()], &[checker.clone()])
                 .is_ok()
         );
-        assert!(validate_checker_entrypoints(&[], &[entrypoint.clone()]).is_err());
+        assert!(validate_checker_evidence(&[], &[checker.clone()]).is_err());
         let ambiguous = [
             unit("module_a::verify", ArtifactReachability::Active),
             unit("module_b::verify", ArtifactReachability::Active),
         ];
-        assert!(validate_checker_entrypoints(&ambiguous, &[entrypoint.clone()]).is_err());
+        assert!(
+            validate_checker_evidence(
+                &[
+                    checker_unit.clone(),
+                    ambiguous[0].clone(),
+                    ambiguous[1].clone()
+                ],
+                &[checker.clone()]
+            )
+            .is_err()
+        );
         let inactive = unit("verify", ArtifactReachability::Inactive);
-        assert!(validate_checker_entrypoints(&[inactive], &[entrypoint]).is_err());
+        assert!(validate_checker_evidence(&[checker_unit, inactive], &[checker]).is_err());
     }
 
     fn target(adapter: &str, path: &str, selector: Selector) -> mitase_spec_model::ArtifactTarget {

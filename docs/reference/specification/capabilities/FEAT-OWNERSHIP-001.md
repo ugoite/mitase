@@ -16,6 +16,10 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
 ## Authored Relations
 
 - **relation**: satisfies
+  - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.inventory-completeness
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.runner-scope-completeness
+- **relation**: satisfies
   - **source**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.ownership-conflict-diagnostic
   - **targets**:
     - REQ-RESOLUTION-001#criterion.ownership-conflicts
@@ -77,6 +81,18 @@ Resolve unique canonical owners, surface incomplete scope, and assess proof appl
   - **responsibility**: (empty)
   - **role**: implementation
   - **targets**:
+    - **adapter**: rust
+      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate_inventory_completeness
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.runner-scope-completeness
+          - **kind**: satisfies
+      - **current**: True
+      - **id**: FEAT-OWNERSHIP-001#binding.facet-ownership/target.inventory-completeness
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: validate_inventory_completeness
     - **adapter**: rust
       - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate_ownership_conflicts
       - **claims**:

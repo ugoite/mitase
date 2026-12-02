@@ -9,7 +9,7 @@ sidebar_position: 9
 **Status:** Accepted
 **Date:** 2026-11-30
 **Amends:** ADR 0005 for v0.3.1 native test reporting.
-**Diagnostic severity amended by:** ADR 0009 for v0.3.2.
+**Diagnostic severity amended by:** ADR 0009 for v0.3.2; inventory completeness by ADR 0006 for v0.3.3.
 
 ## Context
 
@@ -36,6 +36,8 @@ report must distinguish exact facts from an incomplete search.
    Its existing inventory completeness, partial scopes, and error fields
    remain authoritative about discovery coverage. A partial report describes
    the identities found; it does not claim that undiscovered tests are absent.
+   `MITASE-INVENTORY-002` separately reports every non-complete configured
+   runner scope, as Warning in Standard and Error in Strict by default.
 4. **MITASE-TEST-001** is an informational advisory for exact active
    unclaimed tests. Configuration may keep it informational or raise it to
    warning, but may not turn it into an error. Standard and strict derive

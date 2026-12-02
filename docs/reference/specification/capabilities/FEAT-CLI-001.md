@@ -35,6 +35,10 @@ Expose workspace validation and deterministic read-only specification discovery.
   - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
   - **targets**:
     - REQ-CLI-001#criterion.graph-native-test-audit
+- **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.checker-evidence-projection
 
 ## Bindings
 
@@ -126,6 +130,8 @@ Expose workspace validation and deterministic read-only specification discovery.
         - **criterion**: REQ-CLI-001#criterion.graph-assessment-status
           - **kind**: satisfies
         - **criterion**: REQ-CLI-001#criterion.graph-native-test-audit
+          - **kind**: satisfies
+        - **criterion**: REQ-INVENTORY-001#criterion.checker-evidence-projection
           - **kind**: satisfies
       - **current**: True
       - **id**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment

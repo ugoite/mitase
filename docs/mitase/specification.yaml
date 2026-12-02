@@ -192,6 +192,16 @@ requirements:
         governed_by: [POL-RESOLUTION-001#rule.default]
         implements: spec:FEAT-INVENTORY-001#target.inventory-registry
         verifies: crates/mitase-inventory/src/lib.rs#test=tests::language_aware_profile_discovers_each_supported_semantic_boundary
+      runner-scope-completeness:
+        statement: Every configured dynamic runner scope is reported as complete or incomplete, and Standard versus Strict changes its severity without changing the assessed scope facts.
+        governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
+        implements: spec:FEAT-OWNERSHIP-001#target.inventory-completeness
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::every_incomplete_runner_scope_state_fails_strict_without_changing_assessment
+      checker-evidence-projection:
+        statement: The graph preserves each registered checker task with its exact source entrypoint and distinguishes a directly corroborated script path from a collector-supplied relation.
+        governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
+        implements: spec:FEAT-CLI-001#target.graph-assessment
+        verifies: tests/cli.rs#test=ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
       profile-projection:
         statement: Each configured inventory profile projects the same authored graph and is independently evaluated for current implementation and Proof ownership.
         governed_by: [POL-RELATION-001#rule.default, POL-EVIDENCE-001#rule.default]
@@ -465,6 +475,7 @@ features:
       ownership-conflicts: crates/mitase-workspace/src/lib.rs#symbol=OwnershipConflict
       ownership-conflict-diagnostic: crates/mitase-validation/src/lib.rs#symbol=validate_ownership_conflicts
       scope-completeness: crates/mitase-validation/src/lib.rs#symbol=validate_scope_completeness
+      inventory-completeness: crates/mitase-validation/src/lib.rs#symbol=validate_inventory_completeness
       proof-assessment: crates/mitase-validation/src/lib.rs#symbol=ProofAssessment
     facets:
       ownership:
@@ -472,6 +483,7 @@ features:
       - ownership-conflicts
       - ownership-conflict-diagnostic
       - scope-completeness
+      - inventory-completeness
       - proof-assessment
     description: Resolve unique canonical owners, surface incomplete scope, and assess proof applicability without path-only inference.
   FEAT-CHANGE-VALIDATION-001:
