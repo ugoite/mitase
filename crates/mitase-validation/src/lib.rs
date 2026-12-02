@@ -4833,6 +4833,84 @@ mod tests {
     }
 
     #[test]
+    fn pr_report_keeps_deterministic_boundary_errors_invalid_without_implementations() {
+        let proof_entries = concat!(
+            "          local:\n",
+            "            scope: spec:FEAT-TEST-001#target.implementation\n",
+            "            verifies: tests/proof.rs#test=proof\n",
+            "          remote:\n",
+            "            scope: spec:FEAT-TEST-001#target.remote\n",
+            "            verifies: tests/proof.rs#test=proof\n",
+        );
+        let proof_source = "#[test]\nfn proof() { assert!(true); }\n";
+        let (_base_dir, base_workspace, base_index, _) =
+            split_verification_fixture_with_second_target(
+                proof_entries,
+                proof_source,
+                "remote",
+                "src/lib.rs",
+                "remote_implementation",
+            );
+        let (_head_dir, head_workspace, mut head_index, _) =
+            split_verification_fixture_with_second_target(
+                proof_entries,
+                proof_source,
+                "remote",
+                "src/lib.rs",
+                "remote_implementation",
+            );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let implementation_refs = head_index
+            .all_criteria_to_implementation_targets
+            .remove(&criterion)
+            .expect("criterion implementation refs");
+        head_index
+            .criteria_to_implementation_targets
+            .remove(&criterion)
+            .expect("resolved implementation refs");
+        let local_scope = implementation_refs
+            .iter()
+            .find(|target| target.to_string().contains("target.implementation"))
+            .expect("local proof scope");
+        head_index.target_to_artifact.remove(local_scope);
+        head_index.inventory_scopes.push(InventoryScopeAssessment {
+            provider: "external-runner".into(),
+            scope: RepoPath::new("tests/runner.config.ts").unwrap(),
+            root: Some(RepoPath::new("tests").unwrap()),
+            status: mitase_inventory::InventoryScopeStatus::Partial,
+        });
+
+        let report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let change = report
+            .profile_proof_changes
+            .iter()
+            .find(|change| change.profile == "default" && change.criterion == criterion.to_string())
+            .expect("criterion comparison exists for the partial profile");
+        assert_eq!(change.before, crate::pr_context::ProfileProofState::Owned);
+        assert_eq!(
+            change.after,
+            crate::pr_context::ProfileProofState::InvalidBoundary
+        );
+        assert!(change.regression);
+        assert!(report.head_inventory_is_partial());
+    }
+
+    #[test]
     fn pr_report_keeps_owned_to_owned_owner_replacement_visible() {
         let (_base_dir, base_workspace, base_index) = load_profile_comparison_fixture(false);
         let (head_dir, _, _) = load_profile_comparison_fixture(false);

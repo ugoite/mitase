@@ -123,6 +123,14 @@ def main() -> int:
     active_evaluation = profiles.get(active_profile)
     if active_evaluation is None:
         raise SystemExit("coverage summary active profile is absent from the graph projection")
+    active_inventory = active_evaluation.get("inventory")
+    if not isinstance(active_inventory, dict) or not isinstance(
+        active_inventory.get("completeness"), str
+    ):
+        raise SystemExit("coverage summary active profile inventory status is unavailable")
+    active_target_assessments = active_evaluation.get("target_assessments")
+    if not isinstance(active_target_assessments, list):
+        raise SystemExit("coverage summary active profile target assessment is unavailable")
 
     requirements = {
         item["id"]: item for item in items if item.get("kind") == "requirement"
@@ -137,7 +145,7 @@ def main() -> int:
 
     current_targets = {
         target.get("target")
-        for target in active_evaluation.get("target_assessments") or []
+        for target in active_target_assessments
         if target.get("status") == "current"
     }
 
@@ -257,7 +265,7 @@ def main() -> int:
             "",
             "This report combines Rust line coverage from `cargo llvm-cov` with the current",
             "`mitase report graph` projection. It uses the graph's active inventory profile",
-            f"(`{active_profile}`) and does not parse or reinterpret authoring YAML.",
+            f"(`{active_profile}`; completeness: `{active_inventory['completeness']}`) and does not parse or reinterpret authoring YAML.",
             "",
             "## Requirements",
             "",

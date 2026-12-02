@@ -71,7 +71,9 @@ Criterion obligations are current within that profile; selecting one
 Proof assessment statuses distinguish eligible, invalid, catalog-only, and
 unknown conditional evidence; reasons describe static resolution and never
 mean a test ran or passed. Consumer tools join this projection with their own
-execution or coverage data and do not parse authoring YAML.
+execution or coverage data and do not parse authoring YAML. The single LCOV
+coverage summary selects `active_profile`, includes its inventory completeness,
+and never unions target status across profiles.
 
 Contract Proof boundaries expose one canonical identity made from the exact
 source artifact and sorted participant artifact identities. The representative

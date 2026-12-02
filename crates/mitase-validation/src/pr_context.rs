@@ -1342,20 +1342,6 @@ fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileP
     let Some(obligation) = assessment.obligation(criterion) else {
         return ProfileProofState::Unknown;
     };
-    if !obligation.has_implementation() {
-        // An authored exact link that failed to resolve under a partial
-        // inventory is not evidence that the implementation is absent. Keep
-        // that distinction visible in PR comparisons.
-        if index.assessment_is_partial()
-            && index
-                .all_criteria_to_implementation_targets
-                .get(criterion)
-                .is_some_and(|targets| !targets.is_empty())
-        {
-            return ProfileProofState::IncompleteInventory;
-        }
-        return ProfileProofState::MissingImplementation;
-    }
     if obligation.proofs.iter().any(|proof| {
         !proof.duplicate_with.is_empty()
             || matches!(
@@ -1374,6 +1360,20 @@ fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileP
             }) && !index.assessment_is_partial())
     }) {
         return ProfileProofState::InvalidBoundary;
+    }
+    if !obligation.has_implementation() {
+        // An authored exact link that failed to resolve under a partial
+        // inventory is not evidence that the implementation is absent. Keep
+        // that distinction visible in PR comparisons.
+        if index.assessment_is_partial()
+            && index
+                .all_criteria_to_implementation_targets
+                .get(criterion)
+                .is_some_and(|targets| !targets.is_empty())
+        {
+            return ProfileProofState::IncompleteInventory;
+        }
+        return ProfileProofState::MissingImplementation;
     }
     if obligation.has_owner_conflict() {
         return ProfileProofState::ConflictingOwners;
