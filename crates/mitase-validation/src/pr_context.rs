@@ -1361,6 +1361,11 @@ fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileP
     }) {
         return ProfileProofState::InvalidBoundary;
     }
+    if obligation.proofs.iter().any(|proof| {
+        proof.boundary_issue == Some(crate::ProofBoundaryIssue::UnknownScopeApplicability)
+    }) {
+        return ProfileProofState::Unknown;
+    }
     if !obligation.has_implementation() {
         // An authored exact link that failed to resolve under a partial
         // inventory is not evidence that the implementation is absent. Keep
@@ -1377,11 +1382,6 @@ fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileP
     }
     if obligation.has_owner_conflict() {
         return ProfileProofState::ConflictingOwners;
-    }
-    if obligation.proofs.iter().any(|proof| {
-        proof.boundary_issue == Some(crate::ProofBoundaryIssue::UnknownScopeApplicability)
-    }) {
-        return ProfileProofState::Unknown;
     }
     if index.assessment_is_partial()
         && obligation.proofs.iter().any(|proof| {

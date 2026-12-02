@@ -4833,7 +4833,7 @@ mod tests {
     }
 
     #[test]
-    fn pr_report_keeps_deterministic_boundary_errors_invalid_without_implementations() {
+    fn pr_report_keeps_conditional_proof_scope_unknown_without_implementations() {
         let proof_entries = concat!(
             "          local:\n",
             "            scope: spec:FEAT-TEST-001#target.implementation\n",
@@ -4861,18 +4861,122 @@ mod tests {
             );
         let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
         let implementation_refs = head_index
-            .all_criteria_to_implementation_targets
+            .criteria_to_implementation_targets
             .remove(&criterion)
+            .expect("resolved implementation refs");
+        for target in implementation_refs {
+            let identity = head_index
+                .target_to_artifact
+                .remove(&target)
+                .expect("conditional implementation identity");
+            head_index
+                .conditional_target_to_artifact
+                .insert(target, identity);
+        }
+
+        let report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let change = report
+            .profile_proof_changes
+            .iter()
+            .find(|change| change.profile == "default" && change.criterion == criterion.to_string())
+            .expect("criterion comparison exists for the profile");
+        assert_eq!(change.before, crate::pr_context::ProfileProofState::Owned);
+        assert_eq!(change.after, crate::pr_context::ProfileProofState::Unknown);
+        assert!(!change.regression);
+        assert!(!report.head_inventory_is_partial());
+    }
+
+    #[test]
+    fn pr_report_keeps_deterministic_boundary_errors_invalid_without_implementations() {
+        let proof_entries = concat!(
+            "          local:\n",
+            "            scope: spec:FEAT-TEST-001#target.implementation\n",
+            "            verifies: tests/proof.rs#test=proof\n",
+            "          remote:\n",
+            "            scope: spec:FEAT-TEST-001#target.remote\n",
+            "            verifies: tests/proof.rs#test=proof\n",
+        );
+        let proof_source = "#[test]\nfn proof() { assert!(true); }\n";
+        let (base_dir, _, _, _) = split_verification_fixture_with_second_target(
+            proof_entries,
+            proof_source,
+            "remote",
+            "src/lib.rs",
+            "remote_implementation",
+        );
+        let (head_dir, _, _, _) = split_verification_fixture_with_second_target(
+            proof_entries,
+            proof_source,
+            "remote",
+            "src/lib.rs",
+            "remote_implementation",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+
+        for directory in [&base_dir, &head_dir] {
+            let source_path = directory.path().join("src/lib.rs");
+            let mut source = fs::read_to_string(&source_path).expect("read implementations");
+            source.push_str("pub fn outside_criterion() {}\n");
+            fs::write(source_path, source).expect("add exact out-of-scope artifact");
+
+            let spec_path = directory.path().join("spec/specification.yaml");
+            let spec = fs::read_to_string(&spec_path).expect("read specification");
+            fs::write(
+                spec_path,
+                spec.replace(
+                    "      remote: src/lib.rs#symbol=remote_implementation\n",
+                    "      remote: src/lib.rs#symbol=remote_implementation\n      outside: src/lib.rs#symbol=outside_criterion\n",
+                ),
+            )
+            .expect("add exact out-of-scope target");
+        }
+        let base_workspace = SpecWorkspace::load(base_dir.path()).expect("base workspace");
+        let base_index = base_workspace.index().expect("base index");
+        let head_workspace = SpecWorkspace::load(head_dir.path()).expect("head workspace");
+        let mut head_index = head_workspace.index().expect("head index");
+        let implementation_refs = head_index
+            .all_criteria_to_implementation_targets
+            .get(&criterion)
+            .cloned()
             .expect("criterion implementation refs");
+        let outside_scope = head_index
+            .target_to_artifact
+            .keys()
+            .find(|target| target.target_id.0 == "outside")
+            .cloned()
+            .expect("exact target outside the criterion");
         head_index
             .criteria_to_implementation_targets
             .remove(&criterion)
             .expect("resolved implementation refs");
-        let local_scope = implementation_refs
-            .iter()
-            .find(|target| target.to_string().contains("target.implementation"))
-            .expect("local proof scope");
-        head_index.target_to_artifact.remove(local_scope);
+        for target in &implementation_refs {
+            head_index.target_to_artifact.remove(target);
+        }
+        let Some(AnchorValue::Criterion(criterion_value)) = head_index.anchors.get_mut(&criterion)
+        else {
+            panic!("criterion anchor");
+        };
+        let remote_proof = criterion_value
+            .proofs
+            .iter_mut()
+            .find(|proof| proof.id.0 == "remote")
+            .expect("remote proof");
+        remote_proof.scope = Some(outside_scope.clone());
         head_index.inventory_scopes.push(InventoryScopeAssessment {
             provider: "external-runner".into(),
             scope: RepoPath::new("tests/runner.config.ts").unwrap(),
