@@ -72,6 +72,10 @@ source artifact and sorted participant artifact identities. The representative
 `contract` anchor and `contracts` anchors are provenance; Contract IDs, kind
 labels, participant roles, aliases, repeated identities, and declaration
 ordering do not change the boundary.
+Two different participant sets on one source are independent guarantees only
+when each set has an exact participant absent from the other; adding a
+participant on one side alone describes an extension. Distinct identity data
+is therefore not by itself proof of an independent obligation.
 
 Proof ownership is part of `report graph`; there is no independent
 `report proofs` output with a second evaluation. `report pr` identifies

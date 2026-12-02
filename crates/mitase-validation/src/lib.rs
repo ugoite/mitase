@@ -623,22 +623,47 @@ impl ProofAssessment {
                             .push(position);
                     }
                 }
-                let boundary_conflicts = proofs_by_boundary
+                let mut duplicate_with = vec![BTreeSet::new(); proofs.len()];
+                for positions in proofs_by_boundary
                     .values()
                     .filter(|positions| positions.len() > 1)
-                    .flat_map(|positions| {
-                        positions.iter().map(|position| {
-                            let duplicates = positions
+                {
+                    for position in positions {
+                        duplicate_with[*position].extend(
+                            positions
                                 .iter()
                                 .filter(|other| *other != position)
-                                .map(|other| proofs[*other].proof.clone())
-                                .collect::<Vec<_>>();
-                            (*position, duplicates)
-                        })
+                                .map(|other| proofs[*other].proof.clone()),
+                        );
+                    }
+                }
+
+                let contract_boundaries = proofs_by_boundary
+                    .iter()
+                    .filter_map(|(boundary, positions)| match boundary {
+                        ProofBoundaryKey::Contract(identity) => Some((identity, positions)),
+                        _ => None,
                     })
                     .collect::<Vec<_>>();
-                for (position, duplicates) in boundary_conflicts {
-                    proofs[position].duplicate_with = duplicates;
+                for left in 0..contract_boundaries.len() {
+                    for right in (left + 1)..contract_boundaries.len() {
+                        let (left_identity, left_positions) = contract_boundaries[left];
+                        let (right_identity, right_positions) = contract_boundaries[right];
+                        if left_identity.is_independent_from(right_identity) {
+                            continue;
+                        }
+                        for left_position in left_positions {
+                            for right_position in right_positions {
+                                duplicate_with[*left_position]
+                                    .insert(proofs[*right_position].proof.clone());
+                                duplicate_with[*right_position]
+                                    .insert(proofs[*left_position].proof.clone());
+                            }
+                        }
+                    }
+                }
+                for (proof, duplicates) in proofs.iter_mut().zip(duplicate_with) {
+                    proof.duplicate_with = duplicates.into_iter().collect();
                 }
                 (
                     criterion.clone(),
@@ -5540,7 +5565,7 @@ fn proof() { assert!(true); }
         };
         let second = ProofBoundary::Contract {
             contract: "FEAT-SAVE-001#contract.released".parse().unwrap(),
-            identity,
+            identity: identity.clone(),
             contracts: [
                 "FEAT-SAVE-001#contract.released".parse().unwrap(),
                 "FEAT-SAVE-001#contract.alias".parse().unwrap(),
@@ -5552,6 +5577,38 @@ fn proof() { assert!(true); }
         assert_ne!(first, second, "provenance remains part of the projection");
         assert_eq!(first.key(), second.key());
         assert_eq!(BTreeSet::from([first.key(), second.key()]).len(), 1);
+
+        let participant_extension = ContractBoundaryIdentity {
+            source_identity: identity.source_identity.clone(),
+            participant_identities: vec![
+                "rust:src/store.rs::lib::Store".into(),
+                "typescript:web/save.ts::module::save".into(),
+                "typescript:web/save.test.ts::module::audit".into(),
+            ],
+        };
+        assert!(identity != participant_extension);
+        assert!(
+            !identity.is_independent_from(&participant_extension),
+            "adding one participant only extends the shared boundary"
+        );
+
+        let distinct_participants = ContractBoundaryIdentity {
+            source_identity: identity.source_identity.clone(),
+            participant_identities: vec![
+                "rust:src/store.rs::lib::Store".into(),
+                "typescript:web/save.test.ts::module::audit".into(),
+            ],
+        };
+        assert!(identity.is_independent_from(&distinct_participants));
+
+        let directional = ContractBoundaryIdentity {
+            source_identity: "rust:src/store.rs::lib::Store".into(),
+            participant_identities: vec![
+                "rust:src/save.rs::lib::save".into(),
+                "typescript:web/save.ts::module::save".into(),
+            ],
+        };
+        assert_ne!(identity, directional, "the source role remains directional");
     }
 
     #[test]
@@ -7120,6 +7177,14 @@ fn proof() { assert!(true); }
                 "        scope: spec:FEAT-Q-DUP#target.contract-a-participant\n",
                 "      alias:\n",
                 "        scope: spec:FEAT-Q-DUP#target.contract-a-participant-alias\n",
+                "  REQ-Q-027:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-e\n",
+                "  REQ-Q-028:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-f\n",
                 "  REQ-Q2-001:\n",
                 "    statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
                 "    governed_by: [POL-Q2-001#rule.solo]\n",
@@ -7159,6 +7224,7 @@ fn proof() { assert!(true); }
             "      contract-a-participant: src/lib.rs#symbol=contract_a_participant\n",
             "      contract-a-participant-alias: src/lib.rs#symbol=contract_a_participant\n",
             "      contract-a-second-participant: src/lib.rs#symbol=contract_a_second_participant\n",
+            "      contract-a-third-participant: src/lib.rs#symbol=contract_b_participant\n",
             "      contract-b-source: src/lib.rs#symbol=contract_b_source\n",
             "      contract-b-participant: src/lib.rs#symbol=contract_b_participant\n",
             "      contract-b-second-participant: src/lib.rs#symbol=contract_b_second_participant\n",
@@ -7176,6 +7242,12 @@ fn proof() { assert!(true); }
             "        kind: http\n",
             "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
             "        participants: { client: spec:FEAT-Q-DUP#target.contract-a-participant-alias, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant, observer: spec:FEAT-Q-DUP#target.contract-a-participant }\n",
+            "      boundary-e:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant, extension: spec:FEAT-Q-DUP#target.contract-a-third-participant }\n",
+            "      boundary-f:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-second-participant, extension: spec:FEAT-Q-DUP#target.contract-a-third-participant }\n",
             "  FEAT-Q2:\n    targets:\n      solo: src/lib.rs#symbol=q2_solo\n      guarded: src/lib.rs#symbol=q2_guarded\n      coin: src/lib.rs#symbol=q2_coin\n      multi: src/lib.rs#symbol=q2_multi\n",
         );
         fs::write(tempdir.path().join("spec/features.yaml"), features).expect("feature fixture");
@@ -7269,7 +7341,7 @@ fn proof() { assert!(true); }
             .collect();
         assert_eq!(
             duplicates.len(),
-            9,
+            12,
             "all pairs with exact text and the same current implementation fire: {:?}",
             duplicates
                 .iter()
@@ -7285,6 +7357,20 @@ fn proof() { assert!(true); }
                 ))
                 .collect::<Vec<_>>()
         );
+        let has_duplicate_pair = |first: &str, second: &str| {
+            duplicates.iter().any(|diagnostic| {
+                let subject = diagnostic
+                    .subject
+                    .as_ref()
+                    .map(|subject| subject.value.as_str());
+                let reference = diagnostic
+                    .reference
+                    .as_ref()
+                    .map(|reference| reference.value.as_str());
+                (subject == Some(first) && reference == Some(second))
+                    || (subject == Some(second) && reference == Some(first))
+            })
+        };
         let finding = duplicates
             .iter()
             .copied()
@@ -7472,6 +7558,18 @@ fn proof() { assert!(true); }
                         .is_some_and(|reference| reference.value == "REQ-Q-025#criterion.default")
             }),
             "kind, role, alias, order, and repeated participant labels cannot create an independent Contract boundary"
+        );
+        assert!(has_duplicate_pair(
+            "REQ-Q-024#criterion.default",
+            "REQ-Q-027#criterion.default"
+        ));
+        assert!(has_duplicate_pair(
+            "REQ-Q-027#criterion.default",
+            "REQ-Q-028#criterion.default"
+        ));
+        assert!(
+            !has_duplicate_pair("REQ-Q-024#criterion.default", "REQ-Q-028#criterion.default"),
+            "same-source Contract boundaries with unique participants on both sides are independent"
         );
         assert!(
             duplicates.iter().all(|diagnostic| {

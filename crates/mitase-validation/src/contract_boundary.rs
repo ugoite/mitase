@@ -25,6 +25,25 @@ impl ContractBoundaryIdentity {
                 .binary_search_by(|participant| participant.as_str().cmp(identity))
                 .is_ok()
     }
+
+    /// Structural identity alone does not prove independent guarantees. A
+    /// different source is an independent boundary; for a shared source, both
+    /// sides need an exact participant that the other side does not contain.
+    pub(crate) fn is_independent_from(&self, other: &Self) -> bool {
+        if self.source_identity != other.source_identity {
+            return true;
+        }
+
+        let self_has_unique_participant = self
+            .participant_identities
+            .iter()
+            .any(|identity| !other.participant_identities.contains(identity));
+        let other_has_unique_participant = other
+            .participant_identities
+            .iter()
+            .any(|identity| !self.participant_identities.contains(identity));
+        self_has_unique_participant && other_has_unique_participant
+    }
 }
 
 /// Current Contracts guaranteed by one Criterion, grouped by canonical

@@ -35,13 +35,18 @@ make Proof and duplicate-obligation assessment disagree.
    once for its snapshot. Proof scope resolution, duplicate Proof detection,
    and `MITASE-QUALITY-004` consume those same groups. Equivalent Contract
    anchors share one boundary; their authored anchors remain available in the
-   graph projection as provenance.
+   graph projection as provenance. A larger participant set is not an
+   independent Proof boundary when it only extends another set on the same
+   source.
 4. Q004 may suppress a deterministic duplicate only when each Criterion has
-   exactly one fully resolved guaranteed Contract boundary and those
-   canonical identities differ. It still requires equal normalized normative
-   text and overlapping current exact implementation identities. Similarity
-   heuristics do not create errors. Standard warns and Strict errors through
-   the common diagnostic severity resolver.
+   exactly one fully resolved guaranteed Contract boundary and the two
+   boundaries are independent: their exact sources differ, or they share a
+   source and each has an exact participant absent from the other. A one-sided
+   participant addition is an extension, not evidence of a distinct
+   guarantee. Q004 still requires equal normalized normative text and
+   overlapping current exact implementation identities. Similarity heuristics
+   do not create errors. Standard warns and Strict errors through the common
+   diagnostic severity resolver.
 5. The Proof boundary projection adds canonical source/participant identity
    and equivalent Contract anchors while retaining a representative Contract
    anchor for display. The facet projection contract advances to
@@ -53,8 +58,10 @@ make Proof and duplicate-obligation assessment disagree.
 ## Consequences
 
 Changing only a Contract identifier, role, kind label, participant order, or
-alias cannot split a Proof or make duplicated Criteria appear independent.
-Different exact source or participant artifacts remain distinguishable when
-existing guarantee relations connect them to the Criteria. Proof ownership,
-quality diagnostics, and facet projection share one structural identity
-instead of maintaining separate Contract comparators.
+alias cannot split a Proof or make duplicated Criteria appear independent. A
+one-sided participant extension also cannot establish independent guarantees;
+same-source Contracts need unique exact participants on both sides. Different
+exact sources remain independent when existing guarantee relations connect
+them to the Criteria. Proof ownership, quality diagnostics, and facet
+projection share one structural identity instead of maintaining separate
+Contract comparators.

@@ -901,7 +901,9 @@ fn has_distinct_guaranteed_contracts(
         unique_boundary(proof_assessment, first),
         unique_boundary(proof_assessment, second),
     ) {
-        (Some(first_boundary), Some(second_boundary)) => first_boundary != second_boundary,
+        (Some(first_boundary), Some(second_boundary)) => {
+            first_boundary.is_independent_from(second_boundary)
+        }
         _ => false,
     }
 }
