@@ -4198,7 +4198,7 @@ fn validate_targets(
                     out,
                     "MITASE-PROOF-004",
                     format!(
-                        "proofs {} and {} resolve to the same canonical boundary",
+                        "proofs {} and {} do not resolve to independent canonical boundaries",
                         proof.proof.id, other.id
                     ),
                     &path,
@@ -5666,7 +5666,9 @@ fn proof() { assert!(true); }
         assert!(!obligation.has_one_owner());
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-PROOF-004"
-                && diagnostic.message.contains("same canonical boundary")
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
         }));
     }
 
@@ -5726,7 +5728,9 @@ fn proof() { assert!(true); }
         assert!(!obligation.has_one_owner());
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-PROOF-004"
-                && diagnostic.message.contains("same canonical boundary")
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
         }));
     }
 
