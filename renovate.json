@@ -1,0 +1,108 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    ":enableVulnerabilityAlerts"
+  ],
+  "timezone": "UTC",
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "dependencyDashboardApproval": false,
+  "prCreation": "immediate",
+  "automerge": true,
+  "platformAutomerge": true,
+  "separateMajorMinor": false,
+  "separateMinorPatch": false,
+  "groupSingleUpdates": true,
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 0,
+  "lockFileMaintenance": {
+    "enabled": false
+  },
+  "enabledManagers": [
+    "cargo",
+    "github-actions",
+    "npm",
+    "renovate-config",
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update pinned self-hosted Renovate CLI version",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/renovate\\.yml$/"
+      ],
+      "matchStrings": [
+        "renovate-version:\\s*[\\\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\\\"']?\\s*# renovate: datasource=(?<datasource>github-releases) depName=(?<depName>[^\\s]+)"
+      ],
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Keep routine npm updates within Dependabot's existing website scope",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "!website/**"
+      ],
+      "matchJsonata": [
+        "$not($exists(isVulnerabilityAlert) and isVulnerabilityAlert)"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Group all Rust crate updates",
+      "matchManagers": [
+        "cargo"
+      ],
+      "groupName": "rust-crates",
+      "groupSlug": "rust-crates"
+    },
+    {
+      "description": "Group all GitHub Actions updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github-actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Group website npm updates",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "website/**"
+      ],
+      "groupName": "docs-site-npm",
+      "groupSlug": "docs-site-npm"
+    },
+    {
+      "description": "Group Renovate CLI self updates",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "groupName": "renovate-cli",
+      "groupSlug": "renovate-cli"
+    },
+    {
+      "description": "Group Renovate configuration updates",
+      "matchManagers": [
+        "renovate-config"
+      ],
+      "groupName": "renovate-config",
+      "groupSlug": "renovate-config"
+    },
+    {
+      "description": "Allow vulnerability alert fixes through routine scope holds",
+      "matchJsonata": [
+        "$exists(isVulnerabilityAlert) and isVulnerabilityAlert"
+      ],
+      "enabled": true
+    }
+  ]
+}
