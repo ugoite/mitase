@@ -8,7 +8,7 @@ use mitase_diagnostics::{
 };
 use mitase_inventory::{
     ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind,
-    InventoryScopeAssessment, NativeTestIdentity, SourceSpan,
+    InventoryScopeAssessment, InventoryScopeStatus, NativeTestIdentity, SourceSpan,
 };
 use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
@@ -759,6 +759,7 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-TARGET-004"),
     fixed_metadata!("MITASE-TARGET-005"),
     fixed_metadata!("MITASE-INVENTORY-001"),
+    graduated_metadata!("MITASE-INVENTORY-002"),
     metadata!("MITASE-FACET-001"),
     metadata!("MITASE-FACET-002"),
     fixed_metadata!("MITASE-CONTRACT-001"),
@@ -807,6 +808,7 @@ pub fn phase_for_rule(rule: &str) -> ValidationPhase {
         || rule == "MITASE-BASELINE-001"
         || rule == "MITASE-OPERATION-001"
         || rule.starts_with("MITASE-SCOPE-")
+        || rule.starts_with("MITASE-INVENTORY-")
     {
         ValidationPhase::Scope
     } else if [
@@ -1369,6 +1371,9 @@ fn validate_profile(ctx: &ValidationContext<'_>) -> ValidationResult {
     let start = diagnostics.len();
     validate_scope_completeness(ctx, &proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
+    let start = diagnostics.len();
+    validate_inventory_completeness(ctx, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
     resolve_diagnostic_severities(ctx, &mut diagnostics);
     diagnostics.sort_by(|a, b| {
         (&a.rule_id, &a.primary.path, &a.message).cmp(&(&b.rule_id, &b.primary.path, &b.message))
@@ -1522,6 +1527,61 @@ fn validate_scope_completeness(
             "workspace",
             None,
         );
+    }
+}
+
+fn validate_inventory_completeness(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
+    // A malformed or stale supplied snapshot already has the fixed
+    // MITASE-INVENTORY-001 failure. Avoid repeating it as a scope-state
+    // finding; this rule covers valid snapshots whose admitted scopes are
+    // absent, selected, partial, or otherwise unknown.
+    if ctx.index.inventory_error.is_some() {
+        return;
+    }
+    for scope in &ctx.index.inventory_scopes {
+        if scope.status == InventoryScopeStatus::Complete {
+            continue;
+        }
+        let status = match scope.status {
+            InventoryScopeStatus::Complete => unreachable!(),
+            InventoryScopeStatus::SelectedOnly => "selected-only",
+            InventoryScopeStatus::Partial => "partial",
+            InventoryScopeStatus::Missing => "missing",
+            InventoryScopeStatus::Unknown => "unknown",
+        };
+        let path = scope.scope.to_string_lossy().into_owned();
+        let root = scope
+            .root
+            .as_ref()
+            .map(|root| root.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workspace".into());
+        let mut diagnostic = Diagnostic::warning(
+            "MITASE-INVENTORY-002",
+            format!(
+                "{} inventory for {} under {} is {status}; the configured test scope is not fully assessed",
+                scope.provider, path, root
+            ),
+            path.clone(),
+        );
+        diagnostic.evidence.extend([
+            Evidence {
+                kind: "inventory-provider".into(),
+                value: scope.provider.clone(),
+            },
+            Evidence {
+                kind: "inventory-scope".into(),
+                value: path,
+            },
+            Evidence {
+                kind: "inventory-root".into(),
+                value: root,
+            },
+            Evidence {
+                kind: "inventory-status".into(),
+                value: status.into(),
+            },
+        ]);
+        out.push(diagnostic);
     }
 }
 
@@ -4480,6 +4540,66 @@ mod tests {
             "{:#?}",
             result.diagnostics
         );
+    }
+
+    #[test]
+    fn every_incomplete_runner_scope_state_fails_strict_without_changing_assessment() {
+        let (_tempdir, workspace, base_index) = load_fixture_workspace();
+        assert!(base_index.inventory_error.is_none());
+        let statuses = [
+            InventoryScopeStatus::Complete,
+            InventoryScopeStatus::SelectedOnly,
+            InventoryScopeStatus::Partial,
+            InventoryScopeStatus::Missing,
+            InventoryScopeStatus::Unknown,
+        ];
+        for status in statuses {
+            let mut index = base_index.clone();
+            index.inventory_scopes = vec![InventoryScopeAssessment {
+                provider: "vitest".into(),
+                scope: RepoPath::new("web/vitest.config.ts").unwrap(),
+                root: Some(RepoPath::new("web").unwrap()),
+                status,
+            }];
+            let strict = validate_loaded_workspace(&workspace, &index);
+            let mut standard_config = workspace.config.clone();
+            standard_config.validation.preset = ValidationPreset::Standard;
+            let standard = validate(&ValidationContext {
+                config: &standard_config,
+                workspace: &workspace,
+                index: &index,
+                changed_files: None,
+                reported_changed_files: None,
+                revision: None,
+                change_base_revision: None,
+                baseline: None,
+            });
+            assert_eq!(strict.profiles, standard.profiles);
+
+            let strict_finding = strict
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-INVENTORY-002");
+            let standard_finding = standard
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-INVENTORY-002");
+            if status == InventoryScopeStatus::Complete {
+                assert!(strict_finding.is_none());
+                assert!(standard_finding.is_none());
+            } else {
+                assert_eq!(
+                    strict_finding.map(|diagnostic| diagnostic.severity),
+                    Some(Severity::Error),
+                    "strict status {status:?}"
+                );
+                assert_eq!(
+                    standard_finding.map(|diagnostic| diagnostic.severity),
+                    Some(Severity::Warning),
+                    "standard status {status:?}"
+                );
+            }
+        }
     }
 
     #[test]

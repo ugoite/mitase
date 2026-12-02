@@ -278,10 +278,10 @@ impl ExternalTestInventory {
             );
         }
 
-        validate_registered_checkers(root, selected)?;
+        let registered_checker_runs = registered_checker_runs(root, selected)?;
 
         let mut units = Vec::new();
-        let mut checker_entrypoints = Vec::new();
+        let mut checker_evidence = Vec::new();
         let mut scopes = Vec::new();
         let mut identities = BTreeSet::new();
         for collection in &selected.collections {
@@ -344,7 +344,19 @@ impl ExternalTestInventory {
                 if !identities.insert(unit.identity.clone()) {
                     bail!("external inventory repeats identity {}", unit.identity);
                 }
-                checker_entrypoints.push(checker.entrypoint.clone());
+                checker_evidence.push(ResolvedCheckerEvidence {
+                    identity: unit.identity.clone(),
+                    manifest: checker.manifest.clone(),
+                    task: checker.name.clone(),
+                    entrypoint: checker.entrypoint.clone(),
+                    task_registration: CheckerTaskRegistration::MiseManifest,
+                    entrypoint_relation: registered_checker_runs
+                        .get(&checker.name)
+                        .and_then(Option::as_deref)
+                        .filter(|run| direct_deno_script(run, &checker.entrypoint.path))
+                        .map(|_| CheckerEntrypointRelation::ManifestDirectScript)
+                        .unwrap_or(CheckerEntrypointRelation::ExternalCollector),
+                });
                 units.push(unit);
             }
         }
@@ -358,7 +370,7 @@ impl ExternalTestInventory {
             revision: selected.revision.clone(),
             units,
             scopes,
-            checker_entrypoints,
+            checker_evidence,
         })
     }
 }
@@ -368,7 +380,39 @@ pub struct ResolvedExternalInventory {
     pub revision: String,
     pub units: Vec<ArtifactUnit>,
     pub scopes: Vec<InventoryScopeAssessment>,
-    pub checker_entrypoints: Vec<ExternalCheckerEntrypoint>,
+    pub checker_evidence: Vec<ResolvedCheckerEvidence>,
+}
+
+/// The exact registered checker task and its collector-reported source
+/// entrypoint remain paired after resolution. Task registration is confirmed
+/// from `mise.toml`; the task-to-entrypoint relation is an external
+/// collector assertion because Mise tasks may use wrappers or compose tasks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedCheckerEvidence {
+    pub identity: String,
+    pub manifest: RepoPath,
+    pub task: String,
+    pub entrypoint: ExternalCheckerEntrypoint,
+    /// This task name was found in the checked Mise manifest.
+    pub task_registration: CheckerTaskRegistration,
+    /// Provenance for the task's relation to the entrypoint file.
+    pub entrypoint_relation: CheckerEntrypointRelation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckerTaskRegistration {
+    MiseManifest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckerEntrypointRelation {
+    /// The task is a literal, shell-free `deno run` of this exact file.
+    ManifestDirectScript,
+    /// The relationship was supplied by the revision-bound external collector.
+    ExternalCollector,
 }
 
 fn validate_revision(revision: &str) -> Result<()> {
@@ -498,13 +542,16 @@ fn validate_checker_collection(collection: &ExternalCheckerCollection) -> Result
     Ok(())
 }
 
-fn validate_registered_checkers(root: &Path, snapshot: &InventorySnapshot) -> Result<()> {
+fn registered_checker_runs(
+    root: &Path,
+    snapshot: &InventorySnapshot,
+) -> Result<BTreeMap<String, Option<String>>> {
     if !snapshot
         .checkers
         .iter()
         .any(|collection| !collection.checkers.is_empty())
     {
-        return Ok(());
+        return Ok(BTreeMap::new());
     }
 
     let manifest =
@@ -515,19 +562,57 @@ fn validate_registered_checkers(root: &Path, snapshot: &InventorySnapshot) -> Re
         .get("tasks")
         .and_then(toml::Value::as_table)
         .context("checker manifest must define a [tasks] table")?;
+    let mut registered = BTreeMap::new();
     for checker in snapshot
         .checkers
         .iter()
         .flat_map(|collection| &collection.checkers)
     {
-        if !tasks.contains_key(&checker.name) {
+        let Some(task) = tasks.get(&checker.name) else {
             bail!(
                 "external checker task {:?} is not registered in mise.toml",
                 checker.name
             );
-        }
+        };
+        let run = task
+            .as_str()
+            .or_else(|| task.get("run").and_then(toml::Value::as_str))
+            .map(str::to_owned);
+        registered.insert(checker.name.clone(), run);
     }
-    Ok(())
+    Ok(registered)
+}
+
+/// Recognize only a shell-free `deno run` command with one literal source
+/// file that exactly matches the collector's entrypoint path. Wrappers,
+/// composed tasks, quoted commands, shell syntax, and other launchers remain
+/// collector evidence; this deliberately does not interpret command syntax.
+fn direct_deno_script(run: &str, entrypoint: &RepoPath) -> bool {
+    if run.is_empty()
+        || run
+            .chars()
+            .any(|character| ";&|$<>`'\"\\(){}*?\n\r".contains(character))
+    {
+        return false;
+    }
+    let mut words = run.split_ascii_whitespace();
+    if words.next() != Some("deno") || words.next() != Some("run") {
+        return false;
+    }
+    let scripts = words
+        .filter(|word| {
+            !word.starts_with('-')
+                && [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
+                    .iter()
+                    .any(|extension| word.ends_with(extension))
+        })
+        .collect::<Vec<_>>();
+    if let [script] = scripts.as_slice() {
+        let script = script.strip_prefix("./").unwrap_or(script);
+        script == entrypoint.to_string_lossy()
+    } else {
+        false
+    }
 }
 
 fn validate_file_digests(files: &[InventoryFileDigest], field: &str) -> Result<()> {
@@ -853,6 +938,32 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    #[test]
+    fn direct_checker_script_recognition_uses_only_literal_single_file_calls() {
+        let entrypoint = RepoPath::new("tools/check.ts").unwrap();
+        assert!(direct_deno_script(
+            "deno run -A tools/check.ts",
+            &entrypoint
+        ));
+        assert!(direct_deno_script(
+            "deno run --allow-all ./tools/check.ts",
+            &entrypoint
+        ));
+        assert!(!direct_deno_script("deno task check", &entrypoint));
+        assert!(!direct_deno_script(
+            "deno run -A tools/wrapper.ts",
+            &entrypoint
+        ));
+        assert!(!direct_deno_script(
+            "deno run -A tools/check.ts && echo done",
+            &entrypoint
+        ));
+        assert!(!direct_deno_script(
+            "deno run -A 'tools/check.ts'",
+            &entrypoint
+        ));
+    }
+
     fn file(path: &str, bytes: &[u8]) -> InventoryFileDigest {
         InventoryFileDigest {
             path: RepoPath::new(path).unwrap(),
@@ -1101,6 +1212,7 @@ mod tests {
         let manifest = concat!(
             "[tasks.\"check:wasm:composition-parity\"]\nrun = \"deno task parity\"\n",
             "[tasks.\"check:cli:compatibility\"]\nrun = \"deno task compatibility\"\n",
+            "[tasks.\"check:direct-parity\"]\nrun = \"deno run -A tools/parity.ts\"\n",
         );
         let source = "export function verify_wasm_parity() { return true; }\n";
         fs::write(temp.path().join("mise.toml"), manifest).unwrap();
@@ -1123,25 +1235,29 @@ mod tests {
                     provider: "mise".into(),
                     provider_version: "2026.11".into(),
                     inputs: vec![manifest_digest, source_digest],
-                    checkers: ["check:wasm:composition-parity", "check:cli:compatibility"]
-                        .into_iter()
-                        .map(|name| ExternalCheckerRecord {
-                            manifest: RepoPath::new("mise.toml").unwrap(),
-                            name: name.into(),
-                            entrypoint: ExternalCheckerEntrypoint {
-                                adapter: "typescript".into(),
-                                path: RepoPath::new("tools/parity.ts").unwrap(),
-                                selector: ExactSelector::Symbol {
-                                    name: "verify_wasm_parity".into(),
-                                },
+                    checkers: [
+                        "check:wasm:composition-parity",
+                        "check:cli:compatibility",
+                        "check:direct-parity",
+                    ]
+                    .into_iter()
+                    .map(|name| ExternalCheckerRecord {
+                        manifest: RepoPath::new("mise.toml").unwrap(),
+                        name: name.into(),
+                        entrypoint: ExternalCheckerEntrypoint {
+                            adapter: "typescript".into(),
+                            path: RepoPath::new("tools/parity.ts").unwrap(),
+                            selector: ExactSelector::Symbol {
+                                name: "verify_wasm_parity".into(),
                             },
-                            location: InventoryTestLocation {
-                                start_line: 1,
-                                end_line: 2,
-                            },
-                            applicability: InventoryTestApplicability::Active,
-                        })
-                        .collect(),
+                        },
+                        location: InventoryTestLocation {
+                            start_line: 1,
+                            end_line: 2,
+                        },
+                        applicability: InventoryTestApplicability::Active,
+                    })
+                    .collect(),
                 }],
             }],
         };
@@ -1150,7 +1266,7 @@ mod tests {
                 false
             })
             .unwrap();
-        assert_eq!(resolved.units.len(), 2);
+        assert_eq!(resolved.units.len(), 3);
         assert!(
             resolved
                 .units
@@ -1166,7 +1282,37 @@ mod tests {
                 .identity,
             "declared:mise.toml::check::check:wasm:composition-parity"
         );
-        assert_eq!(resolved.checker_entrypoints.len(), 2);
+        assert_eq!(resolved.checker_evidence.len(), 3);
+        let parity = resolved
+            .checker_evidence
+            .iter()
+            .find(|checker| checker.task == "check:wasm:composition-parity")
+            .unwrap();
+        assert_eq!(
+            parity.identity,
+            "declared:mise.toml::check::check:wasm:composition-parity"
+        );
+        assert_eq!(
+            parity.entrypoint.path,
+            RepoPath::new("tools/parity.ts").unwrap()
+        );
+        assert_eq!(
+            parity.entrypoint_relation,
+            CheckerEntrypointRelation::ExternalCollector
+        );
+        assert_eq!(
+            parity.task_registration,
+            CheckerTaskRegistration::MiseManifest
+        );
+        let direct = resolved
+            .checker_evidence
+            .iter()
+            .find(|checker| checker.task == "check:direct-parity")
+            .unwrap();
+        assert_eq!(
+            direct.entrypoint_relation,
+            CheckerEntrypointRelation::ManifestDirectScript
+        );
 
         let missing_task = inventory.clone();
         let mut missing_task = missing_task;

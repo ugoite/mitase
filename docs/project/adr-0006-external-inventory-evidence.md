@@ -7,8 +7,8 @@ sidebar_position: 7
 # ADR 0006: External inventory evidence
 
 **Status:** Accepted
-**Date:** 2026-11-30, amended for v0.3.2
-**Amends:** ADR 0005 for v0.3.1 inventory resolution; this amendment defines v0.3.2 identity and completeness checks.
+**Date:** 2026-11-30, amended for v0.3.3
+**Amends:** ADR 0005 for v0.3.1 inventory resolution; amendments define v0.3.2 identity checks and v0.3.3 strict completeness behavior.
 
 ## Context
 
@@ -61,14 +61,35 @@ entrypoint whose static identity and current contents Mitase can verify.
    does not require a particular runner, CI platform, collector implementation,
    or repository-specific adapter. Unresolved discovery must be reported as
    partial or unknown rather than treated as complete.
+6. Every configured runner scope is assessed from the resolved snapshot. A
+   `complete` scope is accepted; `missing`, `selected-only`, `partial`, and
+   `unknown` each produce `MITASE-INVENTORY-002` (Warning in Standard, Error
+   in Strict by default). Repositories may configure a weaker severity when
+   they intentionally validate a subset. An invalid or stale snapshot remains
+   the fixed `MITASE-INVENTORY-001` error and does not emit a duplicate
+   completeness finding.
+   Repository fixtures are not implicitly production runner scopes: the
+   Mitase self-workspace excludes `fixtures/**`, and acceptance evaluates each
+   fixture as its own workspace with its own configured inventory boundary.
+7. Checker evidence retains the exact registered Mise task identity, manifest,
+   resolved source entrypoint, and the basis for the task-to-entrypoint
+   relation. Task registration is confirmed from `mise.toml`. Mitase marks a
+   relation `manifest-direct-script` only for a shell-free `deno run` command
+   with one literal script path equal to the entrypoint path. This confirms
+   file launch identity, not that the selected symbol runs or that its checks
+   pass. Wrappers, composed tasks, quoted or dynamic commands, and other
+   launchers remain `external-collector` evidence. The exact entrypoint must
+   still resolve to one active source symbol. Mitase does not interpret or
+   execute the task.
 
 ## Consequences
 
 The compiler can use exact identities produced by existing Vitest,
 Playwright, Deno, and other repository tooling without requiring new
 per-test authoring or static interpretation of arbitrary JavaScript
-configuration. Strict validation can accept active exact owners from a
-complete snapshot while rejecting stale or partial evidence. The snapshot
+configuration. Strict validation can accept active exact owners only when
+all configured inventory scopes are complete; incomplete scope states fail
+by default while remaining explicitly diagnosable in Standard. The snapshot
 proves only static registration, identity, and applicability; execution,
 assertion quality, and pass/fail status remain the responsibility of the
 external CI workflow.

@@ -3,12 +3,13 @@
 mod external;
 
 pub use external::{
-    ExternalCheckerCollection, ExternalCheckerEntrypoint, ExternalCheckerRecord,
-    ExternalInventoryScope, ExternalTestCollection, ExternalTestInventory, ExternalTestRecord,
-    INVENTORY_SNAPSHOT_SCHEMA, InventoryCompleteness, InventoryFileDigest,
-    InventoryScopeAssessment, InventoryScopeStatus, InventorySelection, InventorySnapshot,
-    InventoryTestApplicability, InventoryTestLocation, MAX_EXTERNAL_TEST_INVENTORY_BYTES,
-    ResolvedExternalInventory, inventory_file_digest, inventory_snapshot_fingerprint,
+    CheckerEntrypointRelation, CheckerTaskRegistration, ExternalCheckerCollection,
+    ExternalCheckerEntrypoint, ExternalCheckerRecord, ExternalInventoryScope,
+    ExternalTestCollection, ExternalTestInventory, ExternalTestRecord, INVENTORY_SNAPSHOT_SCHEMA,
+    InventoryCompleteness, InventoryFileDigest, InventoryScopeAssessment, InventoryScopeStatus,
+    InventorySelection, InventorySnapshot, InventoryTestApplicability, InventoryTestLocation,
+    MAX_EXTERNAL_TEST_INVENTORY_BYTES, ResolvedCheckerEvidence, ResolvedExternalInventory,
+    inventory_file_digest, inventory_snapshot_fingerprint,
 };
 
 use anyhow::{Context, Result, bail};
