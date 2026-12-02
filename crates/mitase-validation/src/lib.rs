@@ -4526,6 +4526,11 @@ mod tests {
             result.diagnostics
         );
         assert!(
+            !codes.contains("MITASE-INVENTORY-002"),
+            "a failed inventory must not also report scope completeness:\n{:#?}",
+            result.diagnostics
+        );
+        assert!(
             !codes.contains("MITASE-TARGET-002"),
             "{:#?}",
             result.diagnostics
