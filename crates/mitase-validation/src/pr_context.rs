@@ -1272,7 +1272,7 @@ fn compare_profile_proofs(
                 before_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
             let after_proofs =
                 after_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
-            let proof_identities_changed = before_proofs != after_proofs;
+            let proof_identities_changed = proof_identities_changed(&before_proofs, &after_proofs);
             if before == after && !proof_identities_changed {
                 continue;
             }
@@ -1306,6 +1306,19 @@ fn is_proof_regression(after: ProfileProofState) -> bool {
             | ProfileProofState::NotConfigured
             | ProfileProofState::ProfileRemoved
     )
+}
+
+fn proof_identities_changed(
+    before: &Option<Vec<ProfileProofIdentity>>,
+    after: &Option<Vec<ProfileProofIdentity>>,
+) -> bool {
+    fn is_resolved(identities: &[ProfileProofIdentity]) -> bool {
+        identities
+            .iter()
+            .all(|identity| identity.boundary.is_some() && identity.boundary_issue.is_none())
+    }
+
+    matches!((before, after), (Some(before), Some(after)) if is_resolved(before) && is_resolved(after) && before != after)
 }
 
 fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileProofState {
@@ -1343,15 +1356,45 @@ fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileP
         }
         return ProfileProofState::MissingImplementation;
     }
-    if obligation
-        .proofs
-        .iter()
-        .any(|proof| proof.boundary_issue.is_some() || !proof.duplicate_with.is_empty())
-    {
+    if obligation.proofs.iter().any(|proof| {
+        !proof.duplicate_with.is_empty()
+            || matches!(
+                proof.boundary_issue,
+                Some(
+                    crate::ProofBoundaryIssue::ScopeOutsideCriterion
+                        | crate::ProofBoundaryIssue::AmbiguousContract
+                )
+            )
+            || (proof.boundary_issue.is_some_and(|issue| {
+                matches!(
+                    issue,
+                    crate::ProofBoundaryIssue::UnresolvedScope
+                        | crate::ProofBoundaryIssue::UnresolvedContractBoundary
+                )
+            }) && !index.assessment_is_partial())
+    }) {
         return ProfileProofState::InvalidBoundary;
     }
     if obligation.has_owner_conflict() {
         return ProfileProofState::ConflictingOwners;
+    }
+    if obligation.proofs.iter().any(|proof| {
+        proof.boundary_issue == Some(crate::ProofBoundaryIssue::UnknownScopeApplicability)
+    }) {
+        return ProfileProofState::Unknown;
+    }
+    if index.assessment_is_partial()
+        && obligation.proofs.iter().any(|proof| {
+            matches!(
+                proof.boundary_issue,
+                Some(
+                    crate::ProofBoundaryIssue::UnresolvedScope
+                        | crate::ProofBoundaryIssue::UnresolvedContractBoundary
+                )
+            )
+        })
+    {
+        return ProfileProofState::IncompleteInventory;
     }
     if obligation.has_one_owner() {
         return ProfileProofState::Owned;
@@ -1573,4 +1616,35 @@ fn item_entry(workspace: &SpecWorkspace, id: &str) -> Option<SpecEntry> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProfileProofIdentity, proof_identities_changed};
+
+    fn identity(boundary: &str) -> ProfileProofIdentity {
+        ProfileProofIdentity {
+            boundary: Some(boundary.into()),
+            boundary_issue: None,
+            owners: vec!["rust:tests/proof.rs::test::proof".into()],
+        }
+    }
+
+    #[test]
+    fn unavailable_profile_proof_identity_is_not_reported_as_a_change() {
+        let before = Some(vec![identity("artifact:src/lib.rs::save")]);
+        let after = None;
+        assert!(!proof_identities_changed(&before, &after));
+        assert!(!proof_identities_changed(&after, &before));
+        assert!(proof_identities_changed(
+            &before,
+            &Some(vec![identity("artifact:src/lib.rs::recover")])
+        ));
+        let unresolved = Some(vec![ProfileProofIdentity {
+            boundary: None,
+            boundary_issue: Some(crate::ProofBoundaryIssue::UnresolvedScope),
+            owners: vec!["rust:tests/proof.rs::test::proof".into()],
+        }]);
+        assert!(!proof_identities_changed(&before, &unresolved));
+    }
 }

@@ -114,6 +114,16 @@ def main() -> int:
         raise SystemExit("coverage summary requires the canonical all-profile graph projection")
 
     items = graph.get("items", [])
+    profiles = {
+        profile.get("profile"): profile
+        for profile in graph["profiles"]
+        if isinstance(profile, dict) and isinstance(profile.get("profile"), str)
+    }
+    active_profile = graph.get("active_profile")
+    active_evaluation = profiles.get(active_profile)
+    if active_evaluation is None:
+        raise SystemExit("coverage summary active profile is absent from the graph projection")
+
     requirements = {
         item["id"]: item for item in items if item.get("kind") == "requirement"
     }
@@ -127,8 +137,7 @@ def main() -> int:
 
     current_targets = {
         target.get("target")
-        for profile in graph["profiles"]
-        for target in profile.get("target_assessments") or []
+        for target in active_evaluation.get("target_assessments") or []
         if target.get("status") == "current"
     }
 
@@ -247,7 +256,8 @@ def main() -> int:
             "# Coverage by requirement and feature",
             "",
             "This report combines Rust line coverage from `cargo llvm-cov` with the current",
-            "`mitase report graph` projection. It does not parse or reinterpret authoring YAML.",
+            "`mitase report graph` projection. It uses the graph's active inventory profile",
+            f"(`{active_profile}`) and does not parse or reinterpret authoring YAML.",
             "",
             "## Requirements",
             "",
