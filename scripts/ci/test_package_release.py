@@ -53,7 +53,7 @@ import json
 import sys
 
 if sys.argv[1:] == ["--version"]:
-    print("mitase 0.3.2")
+    print("mitase 0.3.3")
     raise SystemExit(0)
 if sys.argv[1] in {"check", "validate"}:
     if "authoring-v2" in " ".join(sys.argv):
@@ -71,18 +71,23 @@ if sys.argv[1:3] == ["report", "graph"]:
         "schema_version": "mitase/cli/v2", "operation": "report graph",
         "status": "complete", "diagnostics": [],
         "data": {
+            "contract_version": "mitase/graph-report/v1",
             "items": [{"id": "REQ-TEST-001"}],
-            "artifacts": [{"identity": "rust:src/lib.rs::save", "span": {"byte_start": 0, "byte_end": 1}}],
-            "proofs": {
-                "obligations": [
-                    {
-                        "assessment": {
-                            "criterion": "REQ-TEST-001#criterion.default",
-                            "proofs": [],
-                        }
-                    }
-                ]
-            },
+            "profiles": [
+                {
+                    "profile": "default",
+                    "proofs": {
+                        "obligations": [
+                            {
+                                "assessment": {
+                                    "criterion": "REQ-TEST-001#criterion.default",
+                                    "proofs": [],
+                                }
+                            }
+                        ]
+                    },
+                }
+            ],
         },
     }))
     raise SystemExit(0)
@@ -111,18 +116,18 @@ raise SystemExit(2)
                     "x86_64-unknown-linux-gnu",
                     str(binary),
                     str(output),
-                    "v0.3.2",
+                    "v0.3.3",
                 ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            archive = output / "mitase-v0.3.2-x86_64-unknown-linux-gnu.tar.gz"
+            archive = output / "mitase-v0.3.3-x86_64-unknown-linux-gnu.tar.gz"
             smoke = subprocess.run(
                 [
                     str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                    "v0.3.2",
+                    "v0.3.3",
                     "x86_64-unknown-linux-gnu",
                     str(archive),
                     str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),

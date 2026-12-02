@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -29,13 +32,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse((ROOT / ".release-please-manifest.json").exists())
         self.assertFalse((ROOT / "release-please-config.json").exists())
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.2"', installer)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.3"', installer)
         self.assertNotIn("__MITASE_RELEASE_TAG__", installer)
         candidate = CANDIDATE.read_text(encoding="utf-8")
         self.assertIn('Path("Cargo.toml")', candidate)
         self.assertIn(r"\[workspace\.package\]", candidate)
 
-    def test_v032_is_the_authoritative_stable_release(self) -> None:
+    def test_v033_is_the_authoritative_stable_release(self) -> None:
         cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
@@ -45,30 +48,66 @@ class ReleaseWorkflowTests(unittest.TestCase):
         release_notes = (ROOT / "docs/project/release-notes-0.2.0.md").read_text(
             encoding="utf-8"
         )
-        current_release_notes = (ROOT / "docs/project/release-notes-0.3.2.md").read_text(
+        current_release_notes = (ROOT / "docs/project/release-notes-0.3.3.md").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn('version = "0.3.2"', cargo)
+        self.assertIn('version = "0.3.3"', cargo)
         workspace_versions = re.findall(
-            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.2"$', lock
+            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.3"$', lock
         )
         # The migration crate was removed by the v0.3 breaking authoring cutover.
         self.assertEqual(len(workspace_versions), 9)
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.2"', installer)
-        self.assertIn("# Mitase 0.3.2 release notes", current_release_notes)
-        self.assertIn("`v0.3.2`", current_release_notes)
-        self.assertIn("## v0.3.2 candidate gates", acceptance)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.3"', installer)
+        self.assertIn("# Mitase 0.3.3 release notes", current_release_notes)
+        self.assertIn("`v0.3.3`", current_release_notes)
+        self.assertIn("## v0.3.3 candidate gates", acceptance)
         candidate_contract = (
             ROOT / "docs/project/release-candidate-contract.md"
         ).read_text(encoding="utf-8")
-        self.assertIn("release line is v0.3.2", candidate_contract)
+        self.assertIn("release line is v0.3.3", candidate_contract)
         self.assertIn(
             "Earlier release tags remain immutable historical artifacts",
             " ".join(acceptance.split()),
         )
         self.assertIn("first stable release", release_notes)
         self.assertIn("not supported release channels", release_notes)
+
+    def test_candidate_summary_renders_literal_markdown_code_spans(self) -> None:
+        workflow = CANDIDATE.read_text(encoding="utf-8")
+        marker = "          {\n            printf '%s\\n' '### Mitase release candidate'"
+        start = workflow.index(marker)
+        closing = '          } >>"$GITHUB_STEP_SUMMARY"'
+        end = workflow.index(closing, start) + len(closing)
+        script = "set -euo pipefail\n" + textwrap.dedent(workflow[start:end])
+
+        with tempfile.TemporaryDirectory() as directory:
+            summary_path = Path(directory) / "summary.md"
+            environment = dict(os.environ)
+            environment.update(
+                {
+                    "VERSION": "v0.3.3",
+                    "SOURCE_SHA": "a" * 40,
+                    "candidate_id": "sha256:" + "b" * 64,
+                    "GITHUB_STEP_SUMMARY": str(summary_path),
+                }
+            )
+            result = subprocess.run(
+                ["bash", "-c", script],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=environment,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(
+                summary_path.read_text(encoding="utf-8"),
+                "### Mitase release candidate\n"
+                "- version: `v0.3.3`\n"
+                f"- source SHA: `{environment['SOURCE_SHA']}`\n"
+                f"- candidate ID: `{environment['candidate_id']}`\n",
+            )
 
     def test_candidate_requires_source_sha_and_builds_manifest_after_packaging(self) -> None:
         workflow = CANDIDATE.read_text(encoding="utf-8")

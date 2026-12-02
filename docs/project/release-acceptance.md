@@ -8,9 +8,10 @@ sidebar_position: 5
 
 The v0.3.1 release followed the breaking v0.3.0 release built from sparse
 authoring v3 and the single derived ProofAssessment. Earlier release tags remain
-immutable historical artifacts; the v0.3.2 acceptance below extends that
-product contract to all configured inventory profiles and multiple exact
-checkers.
+immutable historical artifacts. The v0.3.2 acceptance below records the
+transition to complete configured inventory profiles and multiple exact
+checkers. The v0.3.3 candidate gates at the end of this document add native
+Ugoite collection acceptance and all-profile scope reporting.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
@@ -371,3 +372,29 @@ This measures inventory resolution only. It does not include a migrated
 Ugoite semantic graph, a full Mitase `check`, cold cache, test-body execution,
 or a before/after baseline, so it is not evidence of end-to-end latency or a
 CI speedup. The complete Ugoite adoption check remains a Ugoite-side gate.
+
+## v0.3.3 candidate gates
+
+The v0.3.3 candidate must pass `mise run ci`, the release-line acceptance
+script, and the cutover-debt audit on the exact merged source revision. The
+release-line gate checks the self-specification under Strict, canonical
+Proof/Contract boundaries, incomplete inventory severity, all-profile graph
+projection, PR scope regressions, and package smoke. It rejects the pre-v3
+authoring input and does not retain an alternate parser or machine-report
+reader.
+
+The bounded Ugoite collection probe above is part of the candidate evidence.
+It consumes captured outputs from native Vitest, Playwright, Nextest, and Deno
+collection/reporting commands, cross-checks the converted identities against
+source spans and native Rust discovery, and runs negative controls for omitted
+identities, replaced identities, and missing Playwright projects. The evidence
+is scoped to the pinned Ugoite revision and explicitly records that Deno test
+bodies ran to produce the selected test identities. It is not a full Ugoite
+specification migration, execution result for all suites, or CI performance
+claim.
+
+Release publishing remains separate from candidate validation. Build the four
+Unix archives from the exact merged SHA, verify native package smoke and the
+candidate manifest, then publish those same bytes using the recorded run ID
+and candidate ID. Never rebuild from the release tag or overwrite a published
+tag or archive.

@@ -19,6 +19,10 @@ Parse sparse authoring and derive the semantic graph without admitting empty nor
   - **source**: FEAT-AUTHORING-001#binding.facet-authoring/target.authoring-normalize
   - **targets**:
     - REQ-AUTHORING-001#criterion.default
+- **relation**: satisfies
+  - **source**: FEAT-AUTHORING-001#binding.facet-authoring/target.exact-reference
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.line-qualifier-syntax
 
 ## Bindings
 
@@ -39,6 +43,16 @@ Parse sparse authoring and derive the semantic graph without admitting empty nor
       - **selector**:
         - **kind**: symbol
         - **name**: AuthoringDocument
+    - **adapter**: rust
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+          - **kind**: satisfies
+      - **id**: FEAT-AUTHORING-001#binding.facet-authoring/target.exact-reference
+      - **lifecycle**: present
+      - **path**: crates/mitase-authoring/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: parse_artifact_ref
 
 ## Status
 

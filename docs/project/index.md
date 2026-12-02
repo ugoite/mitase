@@ -29,7 +29,9 @@ making architecture jargon the first thing a new user sees.
   metadata without reopening workspace mutation.
 - [Release candidate identity](./release-candidate-contract.md) — the
   reproducible source and artifact identity contract for release promotion.
-- [Release train acceptance](./release-acceptance.md) — the v0.3.2 candidate gates and historical v0.3.0/v0.3.1 profiles.
+- [Release train acceptance](./release-acceptance.md) — the v0.3.3 candidate gates and historical v0.3.0–v0.3.2 profiles.
+- [0.3.3 release notes](./release-notes-0.3.3.md) — complete inventory scopes,
+  canonical Proof boundaries, all-profile reports, and native runner acceptance.
 - [0.3.2 release notes](./release-notes-0.3.2.md) — strict ownership audits,
   deterministic duplicate checks, multi-profile completeness, and checker
   identity validation.
