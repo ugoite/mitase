@@ -260,8 +260,11 @@ observation, not a runtime regression measurement. The candidate comparison
 predates the native duplicate-label line qualifier added for the live Ugoite
 collection probe; that fixture has no duplicate native labels, so the
 qualifier does not change its graph projection. The captured outputs are
-available from the acceptance run; they are not checked in as generated
-artifacts.
+generated JSON streams and are not checked in. Their SHA-256 digests were
+`7e837d77672cd150043ec0403a4b6a8976f17c1bf275f454671691488d5185e2` for the
+all-profile candidate and
+`9da173f07b0d109a971622fac90306870136db615947293380a22d964425380b` for the
+v0.3.2 release output.
 
 ## v0.3.3 live Ugoite runner collection probe
 
