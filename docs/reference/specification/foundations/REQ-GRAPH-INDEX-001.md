@@ -33,13 +33,11 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-workspace/src/lib.rs::test::&#123;"provider":"rust","name":"tests::nested_spec_directories_load_from_noncanonical_workspace_roots","harness":"crates/mitase-workspace/Cargo.toml::mitase_workspace"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
             - **criterion**: REQ-GRAPH-INDEX-001#criterion.default
             - **id**: default
-      - **current**: True
       - **id**: REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1
       - **lifecycle**: present
       - **path**: crates/mitase-workspace/src/lib.rs
@@ -54,7 +52,6 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-INDEX-001#binding.facet-index/target.spec-index
   - **kind**: behavior
   - **statement**: The workspace index loads configured specification roots and derives exact graph and target relations.
-  - **verification**: declared
   - **verification_targets**:
     - REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1
 
@@ -68,28 +65,7 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-GRAPH-INDEX-001#criterion.default
   - **targets**:
     - REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1
-- **relation**: implementation-targets
-  - **source**: REQ-GRAPH-INDEX-001#criterion.default
-  - **targets**:
-    - FEAT-INDEX-001#binding.facet-index/target.spec-index
-- **relation**: verification-targets
-  - **source**: REQ-GRAPH-INDEX-001#criterion.default
-  - **targets**:
-    - REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1
 
 ## Status
 
 - implemented
-
-## Verification Claims
-
-- **assessment**:
-    - **proof**:
-      - **criterion**: REQ-GRAPH-INDEX-001#criterion.default
-      - **id**: default
-    - **status**: valid
-    - **verification**: REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-GRAPH-INDEX-001#criterion.default
-    - **id**: default
-  - **verification**: REQ-GRAPH-INDEX-001#binding.proof-default-default/target.owner-1

@@ -107,6 +107,11 @@ def main() -> int:
     if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
         raise SystemExit("coverage summary requires the canonical v2 graph envelope")
     graph = envelope.get("data", {})
+    if (
+        graph.get("contract_version") != "mitase/graph-report/v1"
+        or not isinstance(graph.get("profiles"), list)
+    ):
+        raise SystemExit("coverage summary requires the canonical all-profile graph projection")
 
     items = graph.get("items", [])
     requirements = {
@@ -120,12 +125,19 @@ def main() -> int:
         if target.get("id")
     }
 
+    current_targets = {
+        target.get("target")
+        for profile in graph["profiles"]
+        for target in profile.get("target_assessments") or []
+        if target.get("status") == "current"
+    }
+
     feature_details: dict[str, dict[str, Any]] = {}
     for feature_id, item in sorted(features.items()):
         implementation_targets = [
             target
             for target in graph_targets(item)
-            if target.get("current") and target.get("lifecycle") == "present"
+            if target.get("id") in current_targets and target.get("lifecycle") == "present"
         ]
         target_ids = {target["id"] for target in implementation_targets}
         linked_requirements = sorted(
@@ -170,7 +182,7 @@ def main() -> int:
             for target_id in verification_refs
             if (target := targets_by_id.get(target_id))
             and target.get("adapter") == "rust"
-            and target.get("current")
+            and target_id in current_targets
             and target.get("lifecycle") == "present"
         ]
         test_covered, test_total, test_instrumented_paths = summarize_paths(

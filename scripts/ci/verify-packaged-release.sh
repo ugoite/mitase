@@ -129,10 +129,20 @@ from pathlib import Path
 
 graph = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
 data = graph.get("data", {})
-if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph" or not data.get("items"):
+if (
+    graph.get("schema_version") != "mitase/cli/v2"
+    or graph.get("operation") != "report graph"
+    or data.get("contract_version") != "mitase/graph-report/v1"
+    or not data.get("items")
+    or not data.get("profiles")
+):
     raise SystemExit("package smoke graph report is invalid")
-if not data.get("proofs", {}).get("obligations"):
-    raise SystemExit("package smoke proof report is invalid")
+if not any(
+    isinstance(profile.get("proofs", {}).get("obligations"), list)
+    for profile in data["profiles"]
+    if profile.get("proofs") is not None
+):
+    raise SystemExit("package smoke profile Proof report is invalid")
 PY
 
     "$binary" normalize "${repo_root}/fixtures/first-run-short/docs/mitase/requirement.yaml" --stdout --format json >"$temp_dir/normalized.json"

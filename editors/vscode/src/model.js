@@ -206,7 +206,12 @@ async function loadSpecModel(workspaceRoot, binaryPath = 'mitase') {
     throw new Error('The mitase CLI returned an unsupported semantic graph envelope.')
   }
   const graph = envelope.data
-  if (!graph || !Array.isArray(graph.items)) {
+  if (
+    !graph ||
+    graph.contract_version !== 'mitase/graph-report/v1' ||
+    !Array.isArray(graph.items) ||
+    !Array.isArray(graph.profiles)
+  ) {
     throw new Error('The mitase CLI returned an unsupported semantic graph projection.')
   }
 

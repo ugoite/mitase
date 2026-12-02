@@ -10,12 +10,17 @@ discovery, while the browser profile adds Playwright and its release guarantee.
 
 The integration test supplies one ephemeral external inventory snapshot per
 profile from outside the fixture checkout. The fixture evidence generator
-reads native test names and source lines from the test files, runner versions
-from Deno imports, and all three checker tasks from Mise for each configured
-profile. The default profile collects two complete Vitest scopes. The browser
-profile adds complete and partial Playwright scopes. Mitase consumes those
-exact identities and source locations; it does not invoke Deno, Vitest,
-Playwright, nextest, or any checker.
+uses an explicit, checked-in set of native identity records and validates each
+record's exact source span. It never attempts to discover tests by parsing
+source text. Runner versions come from Deno imports and checker registrations
+come from Mise for each configured profile. The default profile collects two
+complete Vitest scopes. The browser profile adds complete and partial
+Playwright scopes. Mitase consumes those identities and source locations; it
+does not invoke Deno, Vitest, Playwright, nextest, or any checker.
+
+These compact records test Mitase's external-inventory consumer contract. They
+are not evidence that a runner discovered the repository's complete test set;
+release acceptance records live native collection separately.
 
 The authoring file has one Requirement per independent product guarantee. The
 additional native test identities are inventory evidence, not generated

@@ -106,7 +106,8 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
             )
         };
         out.push_str(&format!(
-            "- Criterion `{}` — claim `{}`: base `{}`, head `{}`{}\n",
+            "- Profile `{}` — Criterion `{}` — claim `{}`: base `{}`, head `{}`{}\n",
+            item.profile,
             item.criterion,
             serde_json::to_string(&item.claim).unwrap_or_default(),
             assessment_label(&item.base_assessment),
@@ -166,11 +167,16 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
     }
     for change in &report.profile_proof_changes {
         out.push_str(&format!(
-            "- Profile `{}` — Criterion `{}`: `{:?}` → `{:?}`{}\n",
+            "- Profile `{}` — Criterion `{}`: `{:?}` → `{:?}`{}{}\n",
             change.profile,
             change.criterion,
             change.before,
             change.after,
+            if change.proof_identities_changed {
+                " (canonical Proof boundary or owner identities changed)"
+            } else {
+                ""
+            },
             if change.regression {
                 " (**Proof regression**)"
             } else {
@@ -188,6 +194,27 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
     } else {
         out.push('\n');
     }
+    out.push_str("## Effective Scope Changes\n\n");
+    if report.scope_changes.is_empty() {
+        out.push_str("No effective validation scope or gate changes were identified.\n\n");
+    }
+    for change in &report.scope_changes {
+        let profile = change
+            .profile
+            .as_deref()
+            .map(|profile| format!(" in profile `{profile}`"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "- `{}`{} `{}`: `{}` → `{}` ({:?})\n",
+            change.kind,
+            profile,
+            change.subject,
+            change.before.as_deref().unwrap_or("∅"),
+            change.after.as_deref().unwrap_or("∅"),
+            change.impact
+        ));
+    }
+    out.push('\n');
     out.push_str("## Evidence Gaps\n\n");
     if report.evidence_gaps.is_empty() {
         out.push_str("No evidence gaps were identified.\n");
@@ -255,7 +282,7 @@ mod tests {
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
         let mut report = PrContextReport {
-            contract_version: "mitase/pr-context-report/v4".into(),
+            contract_version: "mitase/pr-context-report/v5".into(),
             semantic_base: mitase_validation::pr_context::SemanticBase {
                 status: "complete".into(),
                 reason: None,
@@ -270,6 +297,7 @@ mod tests {
             verification_evidence: vec![],
             inventory_profiles: vec![],
             profile_proof_changes: vec![],
+            scope_changes: vec![],
             evidence_gaps: vec![],
         };
         assert!(report.head_inventory_is_partial());
@@ -301,6 +329,7 @@ mod tests {
             "Verification Evidence",
             "Inventory Profiles",
             "Profile Proof Changes",
+            "Effective Scope Changes",
             "Evidence Gaps",
         ] {
             assert!(markdown.contains(&format!("## {heading}")));

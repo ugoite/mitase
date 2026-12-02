@@ -17,7 +17,8 @@ use mitase_project_model::{
 };
 use mitase_spec_model::RepoPath;
 use mitase_validation::{
-    ChangeStatus, ChangedFile, ChangedRange, ValidationContext, WorkspaceValidationResult, validate,
+    ChangeStatus, ChangedFile, ChangedRange, ValidationContext, WorkspaceProfileEvaluation,
+    WorkspaceValidationResult, validate,
 };
 use mitase_workspace::{
     FrontendDiagnostic, FrontendDiagnosticError, FrontendSeverity, SpecWorkspace,
@@ -102,6 +103,23 @@ fn assessment_status(index: &mitase_workspace::SpecIndex) -> AssessmentStatus {
 
 fn profile_assessment_status(result: &WorkspaceValidationResult) -> AssessmentStatus {
     if result.is_partial() {
+        AssessmentStatus::Partial
+    } else {
+        AssessmentStatus::Complete
+    }
+}
+
+fn evaluation_assessment_status(evaluation: &WorkspaceProfileEvaluation) -> AssessmentStatus {
+    if evaluation.profiles.is_empty()
+        || evaluation
+            .profiles
+            .iter()
+            .all(|profile| profile.index.is_none())
+    {
+        AssessmentStatus::Unavailable
+    } else if evaluation.profiles.iter().any(|profile| {
+        profile.inventory.completeness != mitase_validation::InventoryCompleteness::Complete
+    }) {
         AssessmentStatus::Partial
     } else {
         AssessmentStatus::Complete
@@ -335,10 +353,14 @@ fn run_report_graph(workspace: &Path) -> Result<i32> {
     let Some(workspace) = load_workspace_or_report(workspace, Format::Json, "report graph")? else {
         return Ok(1);
     };
-    let index = workspace.index()?;
+    let evaluation = WorkspaceProfileEvaluation::build(&workspace);
     let snapshot_id = revision(&workspace.root)?;
-    let report = query::graph(&workspace, &index, &snapshot_id);
-    print_json("report graph", assessment_status(&index), &report)?;
+    let report = query::graph(&evaluation, &snapshot_id);
+    print_json(
+        "report graph",
+        evaluation_assessment_status(&evaluation),
+        &report,
+    )?;
     Ok(0)
 }
 

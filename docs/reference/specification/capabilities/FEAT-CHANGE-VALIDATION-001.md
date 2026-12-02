@@ -52,7 +52,6 @@ Validate changed artifacts against the canonical workspace and ownership.
   - **role**: implementation
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::lib::validate
       - **claims**:
         - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
           - **kind**: satisfies
@@ -62,7 +61,6 @@ Validate changed artifacts against the canonical workspace and ownership.
           - **kind**: satisfies
         - **criterion**: REQ-QUALITY-001#criterion.duplicate-obligation-target-control
           - **kind**: satisfies
-      - **current**: True
       - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
       - **lifecycle**: present
       - **path**: crates/mitase-validation/src/lib.rs
@@ -70,11 +68,9 @@ Validate changed artifacts against the canonical workspace and ownership.
         - **kind**: symbol
         - **name**: validate
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/pr_context.rs::pr_context::compare_profile_proofs
       - **claims**:
         - **criterion**: REQ-PROFILE-REPORT-001#criterion.default
           - **kind**: satisfies
-      - **current**: True
       - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.profile-proof-report
       - **lifecycle**: present
       - **path**: crates/mitase-validation/src/pr_context.rs

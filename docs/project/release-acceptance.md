@@ -240,3 +240,37 @@ numbers validate multi-profile behavior and resource scaling on the fixture,
 not whole-repository Ugoite latency. Cold filesystem-cache runs and source
 parse counters were unavailable. Mitase does not add these measurements to
 routine CI or claim a Ugoite CI speedup.
+
+## v0.3.3 live Ugoite runner collection probe
+
+On 2026-12-02, native collection was checked against clean Ugoite revision
+`478eb991be5c191aa343829943896a292a14f835`, without changing its checkout.
+Using Deno 2.9.8, the official Vitest JSON list contained 1,407 frontend tests
+and 8 Docsite tests. The official Playwright `test --list --reporter=json`
+reported 173 E2E declarations without running their bodies. Cargo Nextest 0.9.143
+listed all 55 `ugoite-core` test identities without running them. The root Deno
+tool tests were run and passed: 174 passed, 0 failed. These commands exercise
+the existing runner configuration and dynamic test names rather than a Mitase
+source parser.
+
+The captured runner outputs had these SHA-256 digests:
+
+| Collection | Output digest |
+| --- | --- |
+| Frontend Vitest JSON list | `b0024b53e0fee25c962db84b2aa86b9196a6488c8f77ab4d89a0d8747332d598` |
+| Docsite Vitest JSON list | `5c90277d2940c4491fd943f3d205249ab492d301acc2d53f3727363794118b36` |
+| Playwright JSON list | `8f051e569f9b63ca7fc435b5c90390be9b1cfd84331f0f75fec286d660f06bb9` |
+| Nextest JSON list (`ugoite-core`) | `6095fa4ba8a4d27de8519202a4d2482bf7b88e16582410e4b4b1903311731afb` |
+
+This is a runner collection probe, not a full Ugoite migration or strict
+workspace acceptance: that revision still uses the pre-v3 authoring config.
+The release fixture separately checks that Mitase consumes per-profile
+external inventory, reports profile-specific Proof state, and keeps the
+result independent of `active_profile`. The checked-in compact fixture uses
+explicit identity records and validates their source spans; it does not infer
+test names from source text and does not claim native collection by itself.
+Production Ugoite adoption must pass its own complete profile inventory and
+CI execution-result checks after its authoring migration. This probe did not
+compile/list the full Rust workspace or execute the Vitest, Playwright, or
+Nextest test bodies; the native listing and `ugoite-core` package sample are
+not a substitute for those adoption checks.

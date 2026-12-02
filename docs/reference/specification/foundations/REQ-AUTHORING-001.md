@@ -33,13 +33,11 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-authoring/src/lib.rs::test::&#123;"provider":"rust","name":"tests::normative_statements_must_contain_non_whitespace_text","harness":"crates/mitase-authoring/Cargo.toml::mitase_authoring"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
             - **criterion**: REQ-AUTHORING-001#criterion.default
             - **id**: default
-      - **current**: True
       - **id**: REQ-AUTHORING-001#binding.proof-default-default/target.owner-1
       - **lifecycle**: present
       - **path**: crates/mitase-authoring/src/lib.rs
@@ -54,7 +52,6 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-AUTHORING-001#binding.facet-authoring/target.authoring-normalize
   - **kind**: behavior
   - **statement**: Normative authoring values must contain meaningful statement text before entering the semantic graph.
-  - **verification**: declared
   - **verification_targets**:
     - REQ-AUTHORING-001#binding.proof-default-default/target.owner-1
 
@@ -68,28 +65,7 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-AUTHORING-001#criterion.default
   - **targets**:
     - REQ-AUTHORING-001#binding.proof-default-default/target.owner-1
-- **relation**: implementation-targets
-  - **source**: REQ-AUTHORING-001#criterion.default
-  - **targets**:
-    - FEAT-AUTHORING-001#binding.facet-authoring/target.authoring-normalize
-- **relation**: verification-targets
-  - **source**: REQ-AUTHORING-001#criterion.default
-  - **targets**:
-    - REQ-AUTHORING-001#binding.proof-default-default/target.owner-1
 
 ## Status
 
 - implemented
-
-## Verification Claims
-
-- **assessment**:
-    - **proof**:
-      - **criterion**: REQ-AUTHORING-001#criterion.default
-      - **id**: default
-    - **status**: valid
-    - **verification**: REQ-AUTHORING-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-AUTHORING-001#criterion.default
-    - **id**: default
-  - **verification**: REQ-AUTHORING-001#binding.proof-default-default/target.owner-1

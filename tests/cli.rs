@@ -135,15 +135,20 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
     assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["assessment_status"], "complete");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v1");
+    assert_eq!(graph["data"]["active_profile"], "default");
+    assert_eq!(graph["data"]["profiles"].as_array().unwrap().len(), 1);
+    let profile = &graph["data"]["profiles"][0];
+    assert_eq!(profile["profile"], "default");
+    assert_eq!(profile["inventory"]["completeness"], "complete");
     assert!(
-        graph["data"]["inventory_scopes"]
+        profile["inventory"]["scopes"]
             .as_array()
             .unwrap()
             .is_empty()
     );
     assert!(graph["data"]["snapshot_id"].is_string());
-    assert!(graph["data"]["artifacts"].is_array());
+    assert!(profile["artifacts"].is_array());
     assert!(
         graph["data"]["items"]
             .as_array()
@@ -157,7 +162,7 @@ fn graph_report_contains_the_canonical_proof_assessment() {
             .any(|item| item["id"] == "REQ-SPEC-MODEL-001")
     );
 
-    let obligations = graph["data"]["proofs"]["obligations"].as_array().unwrap();
+    let obligations = profile["proofs"]["obligations"].as_array().unwrap();
     assert!(!obligations.is_empty());
     assert!(obligations.iter().all(|entry| entry["source"].is_string()));
     assert!(
@@ -416,8 +421,14 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["status"], "partial");
+    let profile = graph["data"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["profile"] == "default")
+        .unwrap();
     assert_eq!(
-        graph["data"]["inventory_scopes"]
+        profile["inventory"]["scopes"]
             .as_array()
             .unwrap()
             .iter()
@@ -425,7 +436,7 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
             .unwrap()["status"],
         "partial"
     );
-    let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
+    let native_tests = profile["proofs"]["native_tests"].as_array().unwrap();
     let status_for = |provider: &str, name: &str| {
         native_tests
             .iter()
@@ -448,7 +459,7 @@ fn cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout() {
             .all(|test| test["sources"][0]["path"] == "src/save.test.ts")
     );
     assert!(
-        graph["data"]["artifacts"]
+        profile["artifacts"]
             .as_array()
             .unwrap()
             .iter()
@@ -578,15 +589,27 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    assert_eq!(graph["status"], "complete");
+    assert_eq!(graph["status"], "partial");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v1");
+    assert_eq!(graph["data"]["active_profile"], "default");
+    let profiles = graph["data"]["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 2, "graph includes every configured profile");
+    assert_eq!(profiles[0]["profile"], "browser");
+    assert_eq!(profiles[1]["profile"], "default");
+    assert_eq!(profiles[0]["inventory"]["completeness"], "partial");
+    assert_eq!(profiles[1]["inventory"]["completeness"], "complete");
     assert!(
-        graph["data"]["inventory_scopes"]
+        profiles[1]["inventory"]["scopes"]
             .as_array()
             .unwrap()
             .iter()
             .all(|scope| scope["provider"] == "vitest" && scope["status"] == "complete")
     );
-    let checkers = graph["data"]["artifacts"]
+    let default_profile = profiles
+        .iter()
+        .find(|profile| profile["profile"] == "default")
+        .unwrap();
+    let checkers = default_profile["artifacts"]
         .as_array()
         .unwrap()
         .iter()
@@ -607,7 +630,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         3,
         "task identity is the merge key"
     );
-    let checker_evidence = graph["data"]["checker_evidence"].as_array().unwrap();
+    let checker_evidence = default_profile["checker_evidence"].as_array().unwrap();
     assert_eq!(checker_evidence.len(), 3);
     assert_eq!(
         checker_evidence
@@ -624,7 +647,9 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             && checker["entrypoint"]["path"].is_string()
             && checker["task"].is_string()
     }));
-    let native_tests = graph["data"]["proofs"]["native_tests"].as_array().unwrap();
+    let native_tests = default_profile["proofs"]["native_tests"]
+        .as_array()
+        .unwrap();
     assert_eq!(
         native_tests.len(),
         6,
@@ -681,7 +706,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
                 .as_array()
                 .is_some_and(|sources| !sources.is_empty())
     }));
-    let wasm_obligation = graph["data"]["proofs"]["obligations"]
+    let wasm_obligation = default_profile["proofs"]["obligations"]
         .as_array()
         .unwrap()
         .iter()
@@ -695,6 +720,53 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             .unwrap()
             .starts_with("declared:mise.toml::check::")
     );
+
+    let config_path = repository.path().join("mitase.yaml");
+    let original_config = fs::read_to_string(&config_path).unwrap();
+    let browser_config =
+        original_config.replace("active_profile: default", "active_profile: browser");
+    fs::write(&config_path, browser_config).unwrap();
+    let browser_active_graph = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph"])
+        .arg(repository.path())
+        .env("MITASE_TEST_INVENTORY", &inventory_path)
+        .output()
+        .unwrap();
+    assert!(
+        browser_active_graph.status.success(),
+        "{}",
+        String::from_utf8_lossy(&browser_active_graph.stderr)
+    );
+    let browser_active_graph: serde_json::Value =
+        serde_json::from_slice(&browser_active_graph.stdout).unwrap();
+    assert_eq!(browser_active_graph["status"], "partial");
+    assert_eq!(browser_active_graph["data"]["active_profile"], "browser");
+    assert_eq!(
+        browser_active_graph["data"]["profiles"], graph["data"]["profiles"],
+        "profile evaluation is independent of which profile the local view selects"
+    );
+    let browser_active_check = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .args(["--format", "json"])
+        .env("MITASE_TEST_INVENTORY", &inventory_path)
+        .output()
+        .unwrap();
+    assert_eq!(browser_active_check.status.code(), Some(1));
+    let browser_active_check: serde_json::Value =
+        serde_json::from_slice(&browser_active_check.stdout).unwrap();
+    assert_eq!(
+        browser_active_check["diagnostics"], check["diagnostics"],
+        "active profile selection does not change whole-workspace validation conclusions"
+    );
+    assert_eq!(
+        browser_active_check["data"]["profiles"], check["data"]["profiles"],
+        "active profile selection does not narrow the validated inventory set"
+    );
+    fs::write(&config_path, original_config).unwrap();
+
     let inventory: serde_json::Value =
         serde_json::from_slice(&fs::read(inventory_path).unwrap()).unwrap();
     let snapshots = inventory["snapshots"].as_array().unwrap();
@@ -762,7 +834,9 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     assert!(!invalid.status.success());
     assert!(
         String::from_utf8_lossy(&invalid.stderr)
-            .contains("root Deno test task must invoke the frontend and docsite workspace tasks")
+            .contains("root Deno test task must invoke the frontend and docsite workspace tasks"),
+        "unexpected inventory collector rejection: {}",
+        String::from_utf8_lossy(&invalid.stderr)
     );
 }
 
@@ -809,8 +883,14 @@ fn report_graph_reports_partial_ownership_status() {
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], "partial");
-    assert_eq!(report["data"]["assessment_status"], "partial");
-    assert_eq!(report["data"]["inventory_scopes"], serde_json::json!([]));
+    assert_eq!(
+        report["data"]["profiles"][0]["inventory"]["completeness"],
+        "partial"
+    );
+    assert_eq!(
+        report["data"]["profiles"][0]["inventory"]["scopes"],
+        serde_json::json!([])
+    );
 }
 
 #[test]
@@ -1281,7 +1361,13 @@ fn report_facets_projects_proof_evidence_once_at_its_boundary() {
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    let graph_proof = graph["data"]["proofs"]["obligations"]
+    let default_profile = graph["data"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["profile"] == "default")
+        .unwrap();
+    let graph_proof = default_profile["proofs"]["obligations"]
         .as_array()
         .unwrap()
         .iter()

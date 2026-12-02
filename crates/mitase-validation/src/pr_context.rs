@@ -1,9 +1,12 @@
+use crate::ProofBoundary;
 use crate::{
-    InventoryCompleteness, InventoryProfileAssessment, ProofAssessment, VerificationAssessment,
-    VerificationAssessmentStatus, inventory_profile_assessment,
+    InventoryCompleteness, InventoryProfileAssessment, ProfileEvaluation, ProofAssessment,
+    VerificationAssessment, VerificationAssessmentStatus, WorkspaceProfileEvaluation,
 };
 use globset::{Glob, GlobSetBuilder};
+use mitase_diagnostics::Severity;
 use mitase_inventory::{ArtifactUnitKind, SemanticChange, SemanticChangeKind};
+use mitase_project_model::ValidationPreset;
 use mitase_spec_model::{
     ExactSelector, ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor, TargetClaim,
 };
@@ -11,9 +14,9 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v4";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v5";
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChangeKind {
     Added,
@@ -72,6 +75,7 @@ pub struct RelatedSpecification {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VerificationEvidence {
+    pub profile: String,
     pub criterion: String,
     pub claim: TargetClaim,
     pub target: String,
@@ -106,6 +110,20 @@ pub struct ProfileProofChange {
     pub before: ProfileProofState,
     pub after: ProfileProofState,
     pub regression: bool,
+    pub proof_identities_changed: bool,
+    pub before_proofs: Option<Vec<ProfileProofIdentity>>,
+    pub after_proofs: Option<Vec<ProfileProofIdentity>>,
+}
+
+/// Canonical proof boundary and exact owner identities for a Criterion in one
+/// profile. Proof names and Contract labels are omitted because they are
+/// provenance, not obligation identity.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileProofIdentity {
+    pub boundary: Option<String>,
+    pub boundary_issue: Option<crate::ProofBoundaryIssue>,
+    pub owners: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -114,6 +132,32 @@ pub struct ProfileInventoryComparison {
     pub profile: String,
     pub base: Option<InventoryProfileAssessment>,
     pub head: Option<InventoryProfileAssessment>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScopeChangeImpact {
+    Reduced,
+    Expanded,
+    Changed,
+    Unknown,
+}
+
+/// A canonical before/after difference that can change which obligations or
+/// repository artifacts participate in validation. It reports effective
+/// facts rather than source YAML text.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeChange {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    pub subject: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    pub impact: ScopeChangeImpact,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -134,6 +178,7 @@ pub struct PrContextReport {
     pub verification_evidence: Vec<VerificationEvidence>,
     pub inventory_profiles: Vec<ProfileInventoryComparison>,
     pub profile_proof_changes: Vec<ProfileProofChange>,
+    pub scope_changes: Vec<ScopeChange>,
     pub evidence_gaps: Vec<EvidenceGap>,
 }
 
@@ -198,14 +243,32 @@ pub fn build_pr_context_report(
 ) -> PrContextReport {
     let base_sha = base_revision.to_owned();
     let head_sha = head.revision.to_owned();
-    let empty_base_index = SpecIndex::default();
     let has_base = base.is_some();
-    let base_index = base.map_or(&empty_base_index, |base| base.index);
     let head_index = head.index;
     let base_workspace = base.map(|base| base.workspace);
     let head = head.workspace;
-    let base_proof_assessment = ProofAssessment::evaluate(base_index);
-    let head_proof_assessment = ProofAssessment::evaluate(head_index);
+    let base_evaluation =
+        base.map(|side| WorkspaceProfileEvaluation::build_with_index(side.workspace, side.index));
+    let head_evaluation = WorkspaceProfileEvaluation::build_with_index(head, head_index);
+    let mut profile_sides = Vec::new();
+    for profile in base_evaluation
+        .as_ref()
+        .into_iter()
+        .flat_map(|evaluation| &evaluation.profiles)
+    {
+        if let (Some(workspace), Some(index)) =
+            (profile.workspace.as_deref(), profile.index.as_deref())
+        {
+            profile_sides.push((workspace, index, "base"));
+        }
+    }
+    for profile in &head_evaluation.profiles {
+        if let (Some(workspace), Some(index)) =
+            (profile.workspace.as_deref(), profile.index.as_deref())
+        {
+            profile_sides.push((workspace, index, "head"));
+        }
+    }
     let mut changed_symbol_identities: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for change in semantic_changes {
         let identity = change
@@ -213,10 +276,9 @@ pub fn build_pr_context_report(
             .as_deref()
             .or(change.before_identity.as_deref())
             .unwrap_or_default();
-        if base_index
-            .artifact_units
+        if profile_sides
             .iter()
-            .chain(&head_index.artifact_units)
+            .flat_map(|(_, index, _)| &index.artifact_units)
             .any(|unit| unit.identity == identity && unit.kind == ArtifactUnitKind::Symbol)
         {
             let path = change.path.to_string_lossy().into_owned();
@@ -241,14 +303,12 @@ pub fn build_pr_context_report(
     let mut criterion_paths: BTreeMap<SpecAnchor, BTreeSet<String>> = BTreeMap::new();
 
     let (inventory_profiles, profile_proof_changes) = compare_profile_proofs(
-        base_workspace,
-        base_index,
-        &base_proof_assessment,
-        head,
-        head_index,
-        &head_proof_assessment,
+        base_evaluation.as_ref(),
+        base_workspace.is_some(),
+        &head_evaluation,
         &mut gaps,
     );
+    let mut scope_changes = compare_effective_scope(base_workspace, head, &inventory_profiles);
 
     for change in changes {
         let paths: Vec<&str> = change
@@ -259,11 +319,7 @@ pub fn build_pr_context_report(
             .collect();
         let mut owners = BTreeSet::new();
         let mut resolved_targets = BTreeSet::new();
-        let sides = base_workspace
-            .into_iter()
-            .map(|workspace| (workspace, base_index, "base"))
-            .chain(std::iter::once((head, head_index, "head")));
-        for (side, index, side_name) in sides {
+        for (side, index, side_name) in profile_sides.iter().copied() {
             for path in &paths {
                 if let Some(targets) = index.path_to_targets.get(*path) {
                     for target in targets {
@@ -355,7 +411,7 @@ pub fn build_pr_context_report(
                 message: format!("{} current exact Binding targets match this changed artifact; ownership is ambiguous.", resolved_targets.len()),
             });
         }
-        let specification_change = base_workspace.into_iter().chain([head]).any(|workspace| {
+        let specification_change = profile_sides.iter().any(|(workspace, _, _)| {
             workspace.config.workspace.spec_roots.iter().any(|root| {
                 let root = root.as_path().to_string_lossy();
                 change.path.starts_with(&format!("{root}/")) || change.path == root
@@ -370,34 +426,34 @@ pub fn build_pr_context_report(
                     .into(),
             });
         }
-        let base_declared = has_base
-            && paths
+        let has_declared_target = |side: &str| {
+            profile_sides
                 .iter()
-                .any(|path| base_index.path_to_targets.contains_key(*path));
-        let head_declared = paths
-            .iter()
-            .any(|path| head_index.path_to_targets.contains_key(*path));
-        let base_bound = has_base
-            && paths.iter().any(|path| {
-                base_index
-                    .path_to_targets
-                    .get(*path)
-                    .is_some_and(|targets| {
-                        targets
-                            .iter()
-                            .any(|target| base_index.target_to_artifact.contains_key(target))
-                    })
-            });
-        let head_bound = paths.iter().any(|path| {
-            head_index
-                .path_to_targets
-                .get(*path)
-                .is_some_and(|targets| {
-                    targets
+                .filter(|(_, _, candidate_side)| *candidate_side == side)
+                .any(|(_, index, _)| {
+                    paths
                         .iter()
-                        .any(|target| head_index.target_to_artifact.contains_key(target))
+                        .any(|path| index.path_to_targets.contains_key(*path))
                 })
-        });
+        };
+        let has_resolved_target = |side: &str| {
+            profile_sides
+                .iter()
+                .filter(|(_, _, candidate_side)| *candidate_side == side)
+                .any(|(_, index, _)| {
+                    paths.iter().any(|path| {
+                        index.path_to_targets.get(*path).is_some_and(|targets| {
+                            targets
+                                .iter()
+                                .any(|target| index.target_to_artifact.contains_key(target))
+                        })
+                    })
+                })
+        };
+        let base_declared = has_base && has_declared_target("base");
+        let head_declared = has_declared_target("head");
+        let base_bound = has_base && has_resolved_target("base");
+        let head_bound = has_resolved_target("head");
         let state = if !has_base {
             match (head_bound, head_declared) {
                 (true, _) => "base-unavailable-bound-in-head",
@@ -437,10 +493,9 @@ pub fn build_pr_context_report(
             .as_deref()
             .or(change.before_identity.as_deref())
             .unwrap_or_default();
-        let is_symbol = base_index
-            .artifact_units
+        let is_symbol = profile_sides
             .iter()
-            .chain(&head_index.artifact_units)
+            .flat_map(|(_, index, _)| &index.artifact_units)
             .any(|unit| unit.identity == identity && unit.kind == ArtifactUnitKind::Symbol);
         if !is_symbol {
             continue;
@@ -453,16 +508,26 @@ pub fn build_pr_context_report(
             _ => ChangeKind::Modified,
         };
         let base_bound = change.before_identity.as_ref().is_some_and(|identity| {
-            base_index
-                .target_to_artifact
-                .values()
-                .any(|value| value == identity)
+            profile_sides
+                .iter()
+                .filter(|(_, _, side)| *side == "base")
+                .any(|(_, index, _)| {
+                    index
+                        .target_to_artifact
+                        .values()
+                        .any(|value| value == identity)
+                })
         });
         let head_bound = change.after_identity.as_ref().is_some_and(|identity| {
-            head_index
-                .target_to_artifact
-                .values()
-                .any(|value| value == identity)
+            profile_sides
+                .iter()
+                .filter(|(_, _, side)| *side == "head")
+                .any(|(_, index, _)| {
+                    index
+                        .target_to_artifact
+                        .values()
+                        .any(|value| value == identity)
+                })
         });
         let binding_state = match (base_bound, head_bound) {
             (true, true) => "symbol-bound-in-base-and-head",
@@ -492,11 +557,7 @@ pub fn build_pr_context_report(
 
     // Specification-only changes can remove a verification declaration
     // without touching any source artifact. Keep those Criteria in scope.
-    for (workspace, index) in base_workspace
-        .into_iter()
-        .map(|workspace| (workspace, base_index))
-        .chain(std::iter::once((head, head_index)))
-    {
+    for (workspace, index, _) in profile_sides.iter().copied() {
         for (item, document_path) in &index.item_paths {
             let document_path = document_path.to_string_lossy().replace('\\', "/");
             let Some(path) = changes.iter().find_map(|change| {
@@ -547,11 +608,7 @@ pub fn build_pr_context_report(
 
     // Follow the canonical reverse governance chain from directly changed
     // implementation bindings through Criterion, Policy, and Philosophy.
-    for index in base
-        .map(|base| base.index)
-        .into_iter()
-        .chain(std::iter::once(head_index))
-    {
+    for (_, index, _) in profile_sides.iter().copied() {
         for (criterion, implementations) in &index.all_criteria_to_implementation_targets {
             if implementations.iter().any(|target| {
                 changes.iter().any(|change| {
@@ -568,11 +625,7 @@ pub fn build_pr_context_report(
         }
     }
     for criterion in &affected_criteria {
-        let sides = base
-            .map(|base| (base.workspace, base.index, "base"))
-            .into_iter()
-            .chain(std::iter::once((head, head_index, "head")));
-        for (side, index, side_name) in sides {
+        for (side, index, side_name) in profile_sides.iter().copied() {
             let paths = criterion_paths.get(criterion).cloned().unwrap_or_default();
             let paths = if paths.is_empty() {
                 BTreeSet::from([String::new()])
@@ -637,48 +690,85 @@ pub fn build_pr_context_report(
     }
 
     let mut verifications = BTreeMap::new();
+    let profile_ids = base_evaluation
+        .as_ref()
+        .into_iter()
+        .flat_map(|evaluation| {
+            evaluation
+                .profiles
+                .iter()
+                .map(|profile| profile.profile.clone())
+        })
+        .chain(
+            head_evaluation
+                .profiles
+                .iter()
+                .map(|profile| profile.profile.clone()),
+        )
+        .collect::<BTreeSet<_>>();
     for criterion in affected_criteria {
-        let base_claims = if has_base {
-            claim_assessments(&base_proof_assessment, &criterion)
-        } else {
-            BTreeMap::new()
-        };
-        let head_claims = claim_assessments(&head_proof_assessment, &criterion);
-        let claims: BTreeSet<_> = base_claims
-            .keys()
-            .chain(head_claims.keys())
-            .cloned()
-            .collect();
-        for claim in claims {
-            let before = base_claims.get(&claim).cloned();
-            let after = head_claims.get(&claim).cloned();
-            let declaration = claim_declaration(base_index, &criterion, &claim)
-                .or_else(|| claim_declaration(head_index, &criterion, &claim))
-                .expect("indexed verification target retains its declaration");
-            verifications.insert(
-                (criterion.to_string(), claim.clone()),
-                VerificationEvidence {
-                    criterion: criterion.to_string(),
-                    claim: declaration,
-                    target: claim,
-                    evidence_lost: before
-                        .as_ref()
-                        .is_some_and(|a| a.status == VerificationAssessmentStatus::Valid)
-                        && !after
+        for profile in &profile_ids {
+            let base_profile = base_evaluation
+                .as_ref()
+                .and_then(|evaluation| evaluation.profile(profile));
+            let head_profile = head_evaluation.profile(profile);
+            let base_claims = if has_base {
+                base_profile
+                    .and_then(|profile| profile.proof_assessment.as_deref())
+                    .map(|assessment| claim_assessments(assessment, &criterion))
+                    .unwrap_or_default()
+            } else {
+                BTreeMap::new()
+            };
+            let head_claims = head_profile
+                .and_then(|profile| profile.proof_assessment.as_deref())
+                .map(|assessment| claim_assessments(assessment, &criterion))
+                .unwrap_or_default();
+            let claims: BTreeSet<_> = base_claims
+                .keys()
+                .chain(head_claims.keys())
+                .cloned()
+                .collect();
+            for claim in claims {
+                let before = base_claims.get(&claim).cloned();
+                let after = head_claims.get(&claim).cloned();
+                let declaration = base_profile
+                    .and_then(|profile| profile.index.as_deref())
+                    .and_then(|index| claim_declaration(index, &criterion, &claim))
+                    .or_else(|| {
+                        head_profile
+                            .and_then(|profile| profile.index.as_deref())
+                            .and_then(|index| claim_declaration(index, &criterion, &claim))
+                    })
+                    .expect("indexed verification target retains its declaration");
+                verifications.insert(
+                    (profile.clone(), criterion.to_string(), claim.clone()),
+                    VerificationEvidence {
+                        profile: profile.clone(),
+                        criterion: criterion.to_string(),
+                        claim: declaration,
+                        target: claim,
+                        evidence_lost: before
                             .as_ref()
-                            .is_some_and(|a| a.status == VerificationAssessmentStatus::Valid),
-                    base_assessment: before,
-                    head_assessment: after,
-                },
-            );
-        }
-        if base_claims.is_empty() && head_claims.is_empty() {
-            gaps.push(EvidenceGap {
-                kind: "missing-verification-claim".into(),
-                path: None,
-                id: Some(criterion.to_string()),
-                message: "No verification claim is declared for this affected Criterion.".into(),
-            });
+                            .is_some_and(|a| a.status == VerificationAssessmentStatus::Valid)
+                            && !after
+                                .as_ref()
+                                .is_some_and(|a| a.status == VerificationAssessmentStatus::Valid),
+                        base_assessment: before,
+                        head_assessment: after,
+                    },
+                );
+            }
+            if base_claims.is_empty() && head_claims.is_empty() {
+                gaps.push(EvidenceGap {
+                    kind: "missing-verification-claim".into(),
+                    path: None,
+                    id: Some(format!("{profile}:{criterion}")),
+                    message: format!(
+                        "No verification claim is declared for affected Criterion {criterion} in profile {profile}."
+                    ),
+                });
+            }
         }
     }
 
@@ -689,6 +779,11 @@ pub fn build_pr_context_report(
     gaps.dedup_by(|a, b| {
         a.kind == b.kind && a.path == b.path && a.id == b.id && a.message == b.message
     });
+    scope_changes.sort_by(|a, b| {
+        (&a.kind, &a.profile, &a.subject, &a.before, &a.after)
+            .cmp(&(&b.kind, &b.profile, &b.subject, &b.before, &b.after))
+    });
+    scope_changes.dedup();
     let related_specifications = related
         .into_iter()
         .map(|(id, (entry, reasons, evidence))| RelatedSpecification {
@@ -726,100 +821,388 @@ pub fn build_pr_context_report(
         verification_evidence: verifications.into_values().collect(),
         inventory_profiles,
         profile_proof_changes,
+        scope_changes,
         evidence_gaps: gaps,
     }
 }
 
-#[derive(Clone)]
-struct ProfileProofSnapshot {
-    index: Option<SpecIndex>,
-    assessment: Option<ProofAssessment>,
-    inventory: InventoryProfileAssessment,
-}
-
-fn profile_proof_snapshots(
-    workspace: &SpecWorkspace,
-    active_index: &SpecIndex,
-    active_assessment: &ProofAssessment,
-    side: &str,
-    gaps: &mut Vec<EvidenceGap>,
-) -> BTreeMap<String, ProfileProofSnapshot> {
-    let mut snapshots = BTreeMap::new();
-    let profiles = match workspace.inventory_profile_workspaces() {
-        Ok(profiles) => profiles,
-        Err(error) => {
-            gaps.push(EvidenceGap {
-                kind: "profile-inventory-unavailable".into(),
-                path: None,
-                id: Some(side.into()),
-                message: format!("could not enumerate {side} inventory profiles: {error:#}"),
-            });
-            return snapshots;
-        }
+fn compare_effective_scope(
+    base: Option<&SpecWorkspace>,
+    head: &SpecWorkspace,
+    inventory_profiles: &[ProfileInventoryComparison],
+) -> Vec<ScopeChange> {
+    let Some(base) = base else {
+        return Vec::new();
     };
-    for profile_workspace in profiles {
-        let profile = profile_workspace.config.inventory.active_profile.clone();
-        let result = if profile == workspace.config.inventory.active_profile {
-            Ok((active_index.clone(), active_assessment.clone()))
-        } else {
-            profile_workspace.index().map(|index| {
-                let assessment = ProofAssessment::evaluate(&index);
-                (index, assessment)
-            })
+    let mut changes = Vec::new();
+    let roots_before = base
+        .config
+        .workspace
+        .spec_roots
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect::<BTreeSet<_>>();
+    let roots_after = head
+        .config
+        .workspace
+        .spec_roots
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect::<BTreeSet<_>>();
+    for root in roots_before.difference(&roots_after) {
+        changes.push(scope_change(
+            "spec-root",
+            None,
+            root,
+            Some(root),
+            None,
+            ScopeChangeImpact::Reduced,
+        ));
+    }
+    for root in roots_after.difference(&roots_before) {
+        changes.push(scope_change(
+            "spec-root",
+            None,
+            root,
+            None,
+            Some(root),
+            ScopeChangeImpact::Expanded,
+        ));
+    }
+
+    let excludes_before = base
+        .config
+        .workspace
+        .excludes
+        .iter()
+        .map(|pattern| pattern.0.clone())
+        .collect::<BTreeSet<_>>();
+    let excludes_after = head
+        .config
+        .workspace
+        .excludes
+        .iter()
+        .map(|pattern| pattern.0.clone())
+        .collect::<BTreeSet<_>>();
+    for pattern in excludes_after.difference(&excludes_before) {
+        changes.push(scope_change(
+            "exclude-added",
+            None,
+            pattern,
+            None,
+            Some(pattern),
+            ScopeChangeImpact::Reduced,
+        ));
+    }
+    for pattern in excludes_before.difference(&excludes_after) {
+        changes.push(scope_change(
+            "exclude-removed",
+            None,
+            pattern,
+            Some(pattern),
+            None,
+            ScopeChangeImpact::Expanded,
+        ));
+    }
+
+    let profiles_before = base
+        .config
+        .inventory
+        .profiles
+        .iter()
+        .map(|profile| profile.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let profiles_after = head
+        .config
+        .inventory
+        .profiles
+        .iter()
+        .map(|profile| profile.id.as_str())
+        .collect::<BTreeSet<_>>();
+    for profile in profiles_before.difference(&profiles_after) {
+        changes.push(scope_change(
+            "profile-removed",
+            Some(profile),
+            profile,
+            Some(profile),
+            None,
+            ScopeChangeImpact::Reduced,
+        ));
+    }
+    for profile in profiles_after.difference(&profiles_before) {
+        changes.push(scope_change(
+            "profile-added",
+            Some(profile),
+            profile,
+            None,
+            Some(profile),
+            ScopeChangeImpact::Expanded,
+        ));
+    }
+
+    for profile in profiles_before.intersection(&profiles_after) {
+        let before = base
+            .config
+            .inventory
+            .profiles
+            .iter()
+            .find(|candidate| candidate.id == **profile);
+        let after = head
+            .config
+            .inventory
+            .profiles
+            .iter()
+            .find(|candidate| candidate.id == **profile);
+        let (Some(before), Some(after)) = (before, after) else {
+            continue;
         };
-        match result {
-            Ok((index, assessment)) => {
-                let inventory = inventory_profile_assessment(&profile, &index);
-                snapshots.insert(
-                    profile,
-                    ProfileProofSnapshot {
-                        index: Some(index),
-                        assessment: Some(assessment),
-                        inventory,
-                    },
-                );
-            }
-            Err(error) => {
-                gaps.push(EvidenceGap {
-                    kind: "profile-inventory-unavailable".into(),
-                    path: None,
-                    id: Some(format!("{side}:{profile}")),
-                    message: format!(
-                        "could not evaluate {side} inventory profile {profile}: {error:#}"
-                    ),
-                });
-                snapshots.insert(
-                    profile.clone(),
-                    ProfileProofSnapshot {
-                        index: None,
-                        assessment: None,
-                        inventory: InventoryProfileAssessment {
-                            profile,
-                            completeness: InventoryCompleteness::Unavailable,
-                            error: Some(error.to_string()),
-                            scopes: Vec::new(),
-                        },
-                    },
-                );
+        let providers_before = before.providers.keys().collect::<BTreeSet<_>>();
+        let providers_after = after.providers.keys().collect::<BTreeSet<_>>();
+        for provider in providers_before.difference(&providers_after) {
+            changes.push(scope_change(
+                "inventory-provider-removed",
+                Some(profile),
+                provider,
+                Some("configured"),
+                None,
+                ScopeChangeImpact::Reduced,
+            ));
+        }
+        for provider in providers_after.difference(&providers_before) {
+            changes.push(scope_change(
+                "inventory-provider-added",
+                Some(profile),
+                provider,
+                None,
+                Some("configured"),
+                ScopeChangeImpact::Expanded,
+            ));
+        }
+        for provider in providers_before.intersection(&providers_after) {
+            if before.providers.get(*provider) != after.providers.get(*provider) {
+                changes.push(scope_change(
+                    "inventory-provider-changed",
+                    Some(profile),
+                    provider,
+                    Some("configured"),
+                    Some("changed"),
+                    ScopeChangeImpact::Unknown,
+                ));
             }
         }
     }
-    snapshots
+
+    if base.config.validation.preset != head.config.validation.preset {
+        let before = format!("{:?}", base.config.validation.preset).to_lowercase();
+        let after = format!("{:?}", head.config.validation.preset).to_lowercase();
+        let impact = match (base.config.validation.preset, head.config.validation.preset) {
+            (ValidationPreset::Strict, ValidationPreset::Standard) => ScopeChangeImpact::Reduced,
+            (ValidationPreset::Standard, ValidationPreset::Strict) => ScopeChangeImpact::Expanded,
+            _ => ScopeChangeImpact::Changed,
+        };
+        changes.push(scope_change(
+            "validation-preset",
+            None,
+            "validation.preset",
+            Some(&before),
+            Some(&after),
+            impact,
+        ));
+    }
+
+    let rule_ids = base
+        .config
+        .validation
+        .rules
+        .keys()
+        .chain(head.config.validation.rules.keys())
+        .collect::<BTreeSet<_>>();
+    for rule in rule_ids {
+        let before = effective_rule_severity(&base.config, rule);
+        let after = effective_rule_severity(&head.config, rule);
+        if before == after {
+            continue;
+        }
+        let impact = match (before.as_deref(), after.as_deref()) {
+            (Some(before), Some(after)) if severity_rank(after) < severity_rank(before) => {
+                ScopeChangeImpact::Reduced
+            }
+            (Some(before), Some(after)) if severity_rank(after) > severity_rank(before) => {
+                ScopeChangeImpact::Expanded
+            }
+            (None, Some(_)) => ScopeChangeImpact::Expanded,
+            (Some(_), None) => ScopeChangeImpact::Reduced,
+            _ => ScopeChangeImpact::Unknown,
+        };
+        changes.push(scope_change(
+            "validation-rule-severity",
+            None,
+            rule,
+            before.as_deref(),
+            after.as_deref(),
+            impact,
+        ));
+    }
+
+    for comparison in inventory_profiles {
+        let Some(before) = comparison.base.as_ref() else {
+            continue;
+        };
+        let Some(after) = comparison.head.as_ref() else {
+            continue;
+        };
+        let scopes_before = before
+            .scopes
+            .iter()
+            .map(|scope| (inventory_scope_key(scope), scope))
+            .collect::<BTreeMap<_, _>>();
+        let scopes_after = after
+            .scopes
+            .iter()
+            .map(|scope| (inventory_scope_key(scope), scope))
+            .collect::<BTreeMap<_, _>>();
+        let scope_keys = scopes_before
+            .keys()
+            .chain(scopes_after.keys())
+            .collect::<BTreeSet<_>>();
+        for key in scope_keys {
+            let before_scope = scopes_before.get(key);
+            let after_scope = scopes_after.get(key);
+            let before_status = before_scope.map(|scope| inventory_scope_status(scope.status));
+            let after_status = after_scope.map(|scope| inventory_scope_status(scope.status));
+            if before_status == after_status {
+                continue;
+            }
+            let impact = match (before_status, after_status) {
+                (Some("complete"), Some(_)) | (Some(_), None) => ScopeChangeImpact::Reduced,
+                (Some(_), Some("complete")) | (None, Some(_)) => ScopeChangeImpact::Expanded,
+                _ => ScopeChangeImpact::Unknown,
+            };
+            changes.push(scope_change(
+                "inventory-scope",
+                Some(&comparison.profile),
+                key,
+                before_status,
+                after_status,
+                impact,
+            ));
+        }
+    }
+
+    changes
+}
+
+fn scope_change(
+    kind: &str,
+    profile: Option<&str>,
+    subject: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+    impact: ScopeChangeImpact,
+) -> ScopeChange {
+    ScopeChange {
+        kind: kind.into(),
+        profile: profile.map(str::to_owned),
+        subject: subject.into(),
+        before: before.map(str::to_owned),
+        after: after.map(str::to_owned),
+        impact,
+    }
+}
+
+fn inventory_scope_key(scope: &mitase_inventory::InventoryScopeAssessment) -> String {
+    format!(
+        "{}:{}:root={}",
+        scope.provider,
+        scope.scope.to_string_lossy(),
+        scope
+            .root
+            .as_ref()
+            .map(|root| root.to_string_lossy())
+            .unwrap_or_else(|| ".".into())
+    )
+}
+
+fn inventory_scope_status(status: mitase_inventory::InventoryScopeStatus) -> &'static str {
+    use mitase_inventory::InventoryScopeStatus;
+    match status {
+        InventoryScopeStatus::Complete => "complete",
+        InventoryScopeStatus::SelectedOnly => "selected-only",
+        InventoryScopeStatus::Partial => "partial",
+        InventoryScopeStatus::Missing => "missing",
+        InventoryScopeStatus::Unknown => "unknown",
+    }
+}
+
+fn effective_rule_severity(
+    config: &mitase_project_model::ProjectConfig,
+    rule_id: &str,
+) -> Option<String> {
+    if let Some(severity) = config.validation.rules.get(rule_id) {
+        return Some(format!("{severity:?}").to_lowercase());
+    }
+    let metadata = crate::rule_metadata(rule_id)?;
+    let severity = match config.validation.preset {
+        ValidationPreset::Standard => metadata.standard_severity,
+        ValidationPreset::Strict => metadata.strict_severity,
+    }?;
+    Some(severity_name(severity).into())
+}
+
+fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    }
+}
+
+fn severity_rank(severity: &str) -> u8 {
+    match severity {
+        "error" => 3,
+        "warning" => 2,
+        "info" => 1,
+        _ => 0,
+    }
+}
+
+fn profile_proof_snapshots(
+    evaluation: &WorkspaceProfileEvaluation,
+) -> BTreeMap<String, &ProfileEvaluation> {
+    evaluation
+        .profiles
+        .iter()
+        .map(|profile| (profile.profile.clone(), profile))
+        .collect()
 }
 
 fn compare_profile_proofs(
-    base_workspace: Option<&SpecWorkspace>,
-    base_index: &SpecIndex,
-    base_assessment: &ProofAssessment,
-    head_workspace: &SpecWorkspace,
-    head_index: &SpecIndex,
-    head_assessment: &ProofAssessment,
+    base_evaluation: Option<&WorkspaceProfileEvaluation>,
+    has_base: bool,
+    head_evaluation: &WorkspaceProfileEvaluation,
     gaps: &mut Vec<EvidenceGap>,
 ) -> (Vec<ProfileInventoryComparison>, Vec<ProfileProofChange>) {
-    let base = base_workspace.map(|workspace| {
-        profile_proof_snapshots(workspace, base_index, base_assessment, "base", gaps)
-    });
-    let head = profile_proof_snapshots(head_workspace, head_index, head_assessment, "head", gaps);
+    let base = base_evaluation.map(profile_proof_snapshots);
+    let head = profile_proof_snapshots(head_evaluation);
+    for (side, snapshots) in [("base", base.as_ref()), ("head", Some(&head))] {
+        for snapshot in snapshots
+            .into_iter()
+            .flat_map(|snapshots| snapshots.values())
+        {
+            if snapshot.index.is_none() {
+                gaps.push(EvidenceGap {
+                    kind: "profile-inventory-unavailable".into(),
+                    path: None,
+                    id: Some(format!("{side}:{}", snapshot.profile)),
+                    message: snapshot
+                        .inventory
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| format!("{side} profile evaluation is unavailable")),
+                });
+            }
+        }
+    }
     let base_ids = base
         .as_ref()
         .map(|snapshots| snapshots.keys().cloned().collect::<BTreeSet<_>>())
@@ -837,7 +1220,7 @@ fn compare_profile_proofs(
             head: head.get(profile).map(|snapshot| snapshot.inventory.clone()),
         })
         .collect();
-    if base.is_none() {
+    if !has_base {
         return (inventory_profiles, Vec::new());
     }
     let mut changes = Vec::new();
@@ -852,13 +1235,15 @@ fn compare_profile_proofs(
             .flat_map(|snapshot| {
                 snapshot
                     .index
-                    .iter()
+                    .as_deref()
+                    .into_iter()
                     .flat_map(|index| index.criterion_status.keys())
             })
             .chain(after_snapshot.into_iter().flat_map(|snapshot| {
                 snapshot
                     .index
-                    .iter()
+                    .as_deref()
+                    .into_iter()
                     .flat_map(|index| index.criterion_status.keys())
             }))
             .cloned()
@@ -883,7 +1268,12 @@ fn compare_profile_proofs(
                     .map(|snapshot| proof_state(snapshot, &criterion))
                     .unwrap_or(ProfileProofState::Unknown)
             };
-            if before == after {
+            let before_proofs =
+                before_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
+            let after_proofs =
+                after_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
+            let proof_identities_changed = before_proofs != after_proofs;
+            if before == after && !proof_identities_changed {
                 continue;
             }
             changes.push(ProfileProofChange {
@@ -892,6 +1282,9 @@ fn compare_profile_proofs(
                 regression: before == ProfileProofState::Owned && is_proof_regression(after),
                 before,
                 after,
+                proof_identities_changed,
+                before_proofs,
+                after_proofs,
             });
         }
     }
@@ -915,11 +1308,11 @@ fn is_proof_regression(after: ProfileProofState) -> bool {
     )
 }
 
-fn proof_state(snapshot: &ProfileProofSnapshot, criterion: &SpecAnchor) -> ProfileProofState {
-    let Some(index) = snapshot.index.as_ref() else {
+fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileProofState {
+    let Some(index) = snapshot.index.as_deref() else {
         return ProfileProofState::Unknown;
     };
-    let Some(assessment) = snapshot.assessment.as_ref() else {
+    let Some(assessment) = snapshot.proof_assessment.as_deref() else {
         return ProfileProofState::Unknown;
     };
     let Some(status) = index.criterion_status.get(criterion) else {
@@ -974,6 +1367,46 @@ fn proof_state(snapshot: &ProfileProofSnapshot, criterion: &SpecAnchor) -> Profi
         return ProfileProofState::IncompleteInventory;
     }
     ProfileProofState::MissingOwner
+}
+
+fn proof_identities(
+    snapshot: &ProfileEvaluation,
+    criterion: &SpecAnchor,
+) -> Option<Vec<ProfileProofIdentity>> {
+    let assessment = snapshot.proof_assessment.as_deref()?;
+    let mut identities = assessment
+        .obligation(criterion)
+        .map(|obligation| {
+            obligation
+                .proofs
+                .iter()
+                .map(|proof| ProfileProofIdentity {
+                    boundary: proof
+                        .boundary
+                        .as_ref()
+                        .and_then(canonical_boundary_identity),
+                    boundary_issue: proof.boundary_issue,
+                    owners: proof
+                        .owners
+                        .iter()
+                        .map(|owner| owner.identity.clone())
+                        .collect(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    identities.sort_by_key(|identity| serde_json::to_string(identity).unwrap_or_default());
+    Some(identities)
+}
+
+fn canonical_boundary_identity(boundary: &ProofBoundary) -> Option<String> {
+    match boundary {
+        ProofBoundary::Criterion { criterion } => Some(format!("criterion:{criterion}")),
+        ProofBoundary::Artifact { identity } => Some(format!("artifact:{identity}")),
+        ProofBoundary::Contract { identity, .. } => serde_json::to_string(identity)
+            .ok()
+            .map(|value| format!("contract:{value}")),
+    }
 }
 
 fn identity_path(identity: &str) -> Option<&str> {
