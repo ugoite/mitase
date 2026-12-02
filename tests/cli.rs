@@ -1186,7 +1186,7 @@ fn report_facets_projects_proof_evidence_once_at_its_boundary() {
     assert_eq!(report["status"], "complete");
     assert_eq!(
         report["data"]["contract_version"],
-        "mitase/facet-projection-report/v4"
+        "mitase/facet-projection-report/v5"
     );
     assert_eq!(report["data"]["source"], "FEAT-FACET-001");
     assert_eq!(report["data"]["source_kind"], "feature");
@@ -1253,6 +1253,50 @@ fn report_facets_projects_proof_evidence_once_at_its_boundary() {
     assert_eq!(verification.len(), 1, "one contract proof is listed once");
     assert_eq!(verification[0]["status"], "declared");
     assert_eq!(verification[0]["boundary"]["kind"], "contract");
+    assert!(
+        verification[0]["boundary"]["identity"]["source_identity"]
+            .as_str()
+            .is_some_and(|identity| identity.contains("api-contract.md"))
+    );
+    assert_eq!(
+        verification[0]["boundary"]["identity"]["participant_identities"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        verification[0]["boundary"]["contracts"][0],
+        "FEAT-FACET-001#contract.facet-coherence"
+    );
+    let graph = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph", "."])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        graph.status.success(),
+        "{}",
+        String::from_utf8_lossy(&graph.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+    let graph_proof = graph["data"]["proofs"]["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["assessment"]["criterion"] == "REQ-FACET-001#criterion.creation")
+        .and_then(|entry| entry["assessment"]["proofs"].as_array())
+        .and_then(|proofs| proofs.first())
+        .expect("graph projection shares the canonical Proof assessment");
+    assert_eq!(
+        graph_proof["boundary"]["identity"],
+        verification[0]["boundary"]["identity"]
+    );
+    assert_eq!(
+        graph_proof["boundary"]["contracts"],
+        verification[0]["boundary"]["contracts"]
+    );
     assert!(
         verification[0]["owners"][0]["verification_targets"]
             .as_array()
@@ -1412,7 +1456,7 @@ fn report_facets_keeps_operation_style_features_valid() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         report["data"]["contract_version"],
-        "mitase/facet-projection-report/v4"
+        "mitase/facet-projection-report/v5"
     );
     assert_eq!(report["data"]["criteria"].as_array().unwrap().len(), 1);
     let criterion = &report["data"]["criteria"][0];

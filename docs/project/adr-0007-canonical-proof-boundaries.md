@@ -7,8 +7,9 @@ sidebar_position: 8
 # ADR 0007: Canonical Proof boundaries
 
 **Status:** Accepted
-**Date:** 2026-11-30
+**Date:** 2026-11-30, amended for v0.3.3
 **Amends:** ADR 0005 for v0.3.1 Proof assessment and facet projection.
+**Amended by:** ADR 0010 for canonical Contract identity and duplicate-obligation boundaries.
 
 ## Context
 
@@ -45,16 +46,16 @@ display text as additional obligations.
 5. Facet projection lists Proof evidence once under its canonical boundary.
    Only exact Artifact-scoped evidence is associated with matching facet rows;
    shared Criterion and Contract evidence is not copied across those rows.
-   The facet report contract is `mitase/facet-projection-report/v4`.
+   The facet report contract is `mitase/facet-projection-report/v5`, as amended
+   by ADR 0010.
 6. `MITASE-QUALITY-004` is deterministic when normalized normative text is
    equal and current implementation identities overlap. A common Policy is
-   optional diagnostic context, not a prerequisite. Separate, uniquely
-   guaranteed current Contracts are independent guarantee boundaries only
-   when their resolved kind, source, or participant identities differ; a new
-   Contract ID or alias alone does not suppress this duplicate finding. The
-   same pairs are evaluated in Standard
-   and Strict; Standard reports a warning and Strict an error. Heuristic
-   quality findings remain advisory.
+   optional diagnostic context, not a prerequisite. Contract independence is
+   determined by the canonical resolved source and participant artifact
+   identities, as amended by ADR 0010; labels and declaration structure do not
+   add boundaries. The same pairs are evaluated in Standard and Strict;
+   Standard reports a warning and Strict an error. Heuristic quality findings
+   remain advisory.
 7. No authoring field, runner command, execution result, `covers` relation, or
    compatibility parser is added. Proof ownership remains a static relation;
    tests and checkers are still run by external repository tooling.

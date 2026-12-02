@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
+mod contract_boundary;
 pub mod pr_context;
 mod quality;
 use anyhow::{Context, Result, bail};
+pub use contract_boundary::ContractBoundaryIdentity;
+use contract_boundary::{CriterionContractBoundaries, resolve_contract_boundary_identity};
 use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, RelationRef, Severity, ValidationPhase,
     ValidationResult,
@@ -82,13 +85,42 @@ pub struct ProofOwnerAssessment {
 /// Canonical structural boundary for one proof obligation. Display names,
 /// observations, aliases, facets, and participant counts never create a
 /// boundary; only an existing Criterion, guaranteed Contract, or exact
-/// resolved implementation identity can do so.
+/// resolved implementation identity can do so. Contract identity is separate
+/// from this projection's authored anchor provenance; duplicate detection uses
+/// the canonical key rather than the serialized provenance.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ProofBoundary {
-    Criterion { criterion: SpecAnchor },
-    Contract { contract: SpecAnchor },
-    Artifact { identity: String },
+    Criterion {
+        criterion: SpecAnchor,
+    },
+    Contract {
+        contract: SpecAnchor,
+        identity: ContractBoundaryIdentity,
+        contracts: Vec<SpecAnchor>,
+    },
+    Artifact {
+        identity: String,
+    },
+}
+
+/// Structural key used for duplicate Proof detection. `ProofBoundary` also
+/// carries display provenance, which must not change this identity.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ProofBoundaryKey {
+    Criterion(SpecAnchor),
+    Contract(ContractBoundaryIdentity),
+    Artifact(String),
+}
+
+impl ProofBoundary {
+    fn key(&self) -> ProofBoundaryKey {
+        match self {
+            Self::Criterion { criterion } => ProofBoundaryKey::Criterion(criterion.clone()),
+            Self::Contract { identity, .. } => ProofBoundaryKey::Contract(identity.clone()),
+            Self::Artifact { identity } => ProofBoundaryKey::Artifact(identity.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -96,6 +128,7 @@ pub enum ProofBoundary {
 pub enum ProofBoundaryIssue {
     ScopeOutsideCriterion,
     UnresolvedScope,
+    UnresolvedContractBoundary,
     UnknownScopeApplicability,
     AmbiguousContract,
 }
@@ -160,6 +193,7 @@ pub struct ProofAssessment {
     pub obligations: BTreeMap<SpecAnchor, CriterionProofAssessment>,
     pub native_tests: Vec<NativeTestAssessment>,
     claims: BTreeMap<mitase_spec_model::ProofRef, BTreeMap<BoundTargetRef, VerificationAssessment>>,
+    contract_boundaries: BTreeMap<SpecAnchor, CriterionContractBoundaries>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -464,21 +498,32 @@ impl ProofAssessment {
             claims.insert(proof.clone(), assessments);
         }
 
-        let mut contracts_by_criterion = BTreeMap::<SpecAnchor, Vec<SpecAnchor>>::new();
+        let mut contract_boundaries = BTreeMap::<SpecAnchor, CriterionContractBoundaries>::new();
         for (contract_anchor, contract) in &index.contracts {
             if index.item_status.get(&contract_anchor.item) != Some(&ItemStatus::Implemented) {
                 continue;
             }
+            let identity = resolve_contract_boundary_identity(index, contract);
             for criterion in &contract.guarantees {
-                contracts_by_criterion
-                    .entry(criterion.clone())
-                    .or_default()
-                    .push(contract_anchor.clone());
+                let boundaries = contract_boundaries.entry(criterion.clone()).or_default();
+                if let Some(identity) = &identity {
+                    boundaries
+                        .resolved
+                        .entry(identity.clone())
+                        .or_default()
+                        .push(contract_anchor.clone());
+                } else {
+                    boundaries.unresolved.push(contract_anchor.clone());
+                }
             }
         }
-        for contracts in contracts_by_criterion.values_mut() {
-            contracts.sort();
-            contracts.dedup();
+        for boundaries in contract_boundaries.values_mut() {
+            for contracts in boundaries.resolved.values_mut() {
+                contracts.sort();
+                contracts.dedup();
+            }
+            boundaries.unresolved.sort();
+            boundaries.unresolved.dedup();
         }
 
         let obligations = index
@@ -507,10 +552,7 @@ impl ProofAssessment {
                                 index,
                                 criterion,
                                 proof_value.scope.as_ref(),
-                                contracts_by_criterion
-                                    .get(criterion)
-                                    .map(Vec::as_slice)
-                                    .unwrap_or_default(),
+                                contract_boundaries.get(criterion),
                             );
                             let mut owners: BTreeMap<String, Vec<BoundTargetRef>> = BTreeMap::new();
                             let mut invalid_claims = Vec::new();
@@ -572,31 +614,56 @@ impl ProofAssessment {
                     _ => Vec::new(),
                 };
 
-                let mut proofs_by_boundary = BTreeMap::<ProofBoundary, Vec<usize>>::new();
+                let mut proofs_by_boundary = BTreeMap::<ProofBoundaryKey, Vec<usize>>::new();
                 for (position, proof) in proofs.iter().enumerate() {
                     if let (Some(boundary), None) = (&proof.boundary, proof.boundary_issue) {
                         proofs_by_boundary
-                            .entry(boundary.clone())
+                            .entry(boundary.key())
                             .or_default()
                             .push(position);
                     }
                 }
-                let boundary_conflicts = proofs_by_boundary
+                let mut duplicate_with = vec![BTreeSet::new(); proofs.len()];
+                for positions in proofs_by_boundary
                     .values()
                     .filter(|positions| positions.len() > 1)
-                    .flat_map(|positions| {
-                        positions.iter().map(|position| {
-                            let duplicates = positions
+                {
+                    for position in positions {
+                        duplicate_with[*position].extend(
+                            positions
                                 .iter()
                                 .filter(|other| *other != position)
-                                .map(|other| proofs[*other].proof.clone())
-                                .collect::<Vec<_>>();
-                            (*position, duplicates)
-                        })
+                                .map(|other| proofs[*other].proof.clone()),
+                        );
+                    }
+                }
+
+                let contract_boundaries = proofs_by_boundary
+                    .iter()
+                    .filter_map(|(boundary, positions)| match boundary {
+                        ProofBoundaryKey::Contract(identity) => Some((identity, positions)),
+                        _ => None,
                     })
                     .collect::<Vec<_>>();
-                for (position, duplicates) in boundary_conflicts {
-                    proofs[position].duplicate_with = duplicates;
+                for left in 0..contract_boundaries.len() {
+                    for right in (left + 1)..contract_boundaries.len() {
+                        let (left_identity, left_positions) = contract_boundaries[left];
+                        let (right_identity, right_positions) = contract_boundaries[right];
+                        if left_identity.is_independent_from(right_identity) {
+                            continue;
+                        }
+                        for left_position in left_positions {
+                            for right_position in right_positions {
+                                duplicate_with[*left_position]
+                                    .insert(proofs[*right_position].proof.clone());
+                                duplicate_with[*right_position]
+                                    .insert(proofs[*left_position].proof.clone());
+                            }
+                        }
+                    }
+                }
+                for (proof, duplicates) in proofs.iter_mut().zip(duplicate_with) {
+                    proof.duplicate_with = duplicates.into_iter().collect();
                 }
                 (
                     criterion.clone(),
@@ -614,6 +681,7 @@ impl ProofAssessment {
             obligations,
             native_tests,
             claims,
+            contract_boundaries,
         }
     }
 
@@ -1357,7 +1425,12 @@ fn validate_profile(ctx: &ValidationContext<'_>) -> ValidationResult {
     validate_ownership_conflicts(ctx.index, &ctx.workspace.root, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
-    quality::validate_quality(ctx.workspace, ctx.index, &mut diagnostics);
+    quality::validate_quality(
+        ctx.workspace,
+        ctx.index,
+        &proof_assessment,
+        &mut diagnostics,
+    );
     set_phase(&mut diagnostics[start..], ValidationPhase::Graph);
     let start = diagnostics.len();
     validate_targets(ctx, &proof_assessment, &mut diagnostics);
@@ -3488,45 +3561,46 @@ fn resolve_proof_boundary(
     index: &SpecIndex,
     criterion: &SpecAnchor,
     scope: Option<&BoundTargetRef>,
-    guaranteed_contracts: &[SpecAnchor],
+    guaranteed_contracts: Option<&CriterionContractBoundaries>,
 ) -> (Option<ProofBoundary>, Option<ProofBoundaryIssue>) {
     if let Some(scope) = scope {
         let scope_identity = index.target_to_artifact.get(scope);
         if scope_identity.is_none() && index.conditional_target_to_artifact.contains_key(scope) {
             return (None, Some(ProofBoundaryIssue::UnknownScopeApplicability));
         }
-        let matching_contracts = guaranteed_contracts
+        let Some(guaranteed_contracts) = guaranteed_contracts else {
+            return implementation_proof_boundary(index, criterion, scope, scope_identity);
+        };
+        if guaranteed_contracts
+            .unresolved
             .iter()
-            .filter(|contract_anchor| {
-                index
-                    .contracts
-                    .get(*contract_anchor)
-                    .is_some_and(|contract| {
-                        std::iter::once(&contract.source)
-                            .chain(
-                                contract
-                                    .participants
-                                    .iter()
-                                    .map(|participant| &participant.target),
-                            )
-                            .any(|target| {
-                                target == scope
-                                    || scope_identity.is_some_and(|identity| {
-                                        index.target_to_artifact.get(target) == Some(identity)
-                                    })
-                            })
-                    })
+            .any(|contract| contract_contains_scope(index, contract, scope, scope_identity))
+        {
+            return (None, Some(ProofBoundaryIssue::UnresolvedContractBoundary));
+        }
+        let matching_contracts = guaranteed_contracts
+            .resolved
+            .iter()
+            .filter(|(identity, contracts)| {
+                scope_identity.is_some_and(|artifact| identity.contains_artifact(artifact))
+                    || contracts
+                        .iter()
+                        .any(|contract| contract_references_scope(index, contract, scope))
             })
-            .cloned()
             .collect::<Vec<_>>();
         match matching_contracts.as_slice() {
-            [contract] => {
+            [(identity, contracts)] => {
                 if scope_identity.is_none() {
                     return (None, Some(ProofBoundaryIssue::UnresolvedScope));
                 }
+                let Some(contract) = contracts.first() else {
+                    return (None, Some(ProofBoundaryIssue::UnresolvedContractBoundary));
+                };
                 return (
                     Some(ProofBoundary::Contract {
                         contract: contract.clone(),
+                        identity: (*identity).clone(),
+                        contracts: (*contracts).clone(),
                     }),
                     None,
                 );
@@ -3534,43 +3608,120 @@ fn resolve_proof_boundary(
             [_, _, ..] => return (None, Some(ProofBoundaryIssue::AmbiguousContract)),
             [] => {}
         }
-
-        let implementation_targets = index
-            .all_criteria_to_implementation_targets
-            .get(criterion)
-            .or_else(|| index.criteria_to_implementation_targets.get(criterion));
-        if !implementation_targets.is_some_and(|targets| targets.contains(scope)) {
-            return (None, Some(ProofBoundaryIssue::ScopeOutsideCriterion));
-        }
-        if let Some(identity) = scope_identity {
-            return (
-                Some(ProofBoundary::Artifact {
-                    identity: identity.clone(),
-                }),
-                None,
-            );
-        }
-        if index.conditional_target_to_artifact.contains_key(scope) {
-            return (None, Some(ProofBoundaryIssue::UnknownScopeApplicability));
-        }
-        return (None, Some(ProofBoundaryIssue::UnresolvedScope));
+        return implementation_proof_boundary(index, criterion, scope, scope_identity);
     }
 
-    match guaranteed_contracts {
+    let Some(guaranteed_contracts) = guaranteed_contracts else {
+        return (
+            Some(ProofBoundary::Criterion {
+                criterion: criterion.clone(),
+            }),
+            None,
+        );
+    };
+    if !guaranteed_contracts.unresolved.is_empty() {
+        return (None, Some(ProofBoundaryIssue::UnresolvedContractBoundary));
+    }
+    match guaranteed_contracts
+        .resolved
+        .iter()
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         [] => (
             Some(ProofBoundary::Criterion {
                 criterion: criterion.clone(),
             }),
             None,
         ),
-        [contract] => (
-            Some(ProofBoundary::Contract {
-                contract: contract.clone(),
-            }),
-            None,
-        ),
+        [(identity, contracts)] => {
+            let Some(contract) = contracts.first() else {
+                return (None, Some(ProofBoundaryIssue::UnresolvedContractBoundary));
+            };
+            (
+                Some(ProofBoundary::Contract {
+                    contract: contract.clone(),
+                    identity: (*identity).clone(),
+                    contracts: (*contracts).clone(),
+                }),
+                None,
+            )
+        }
         _ => (None, Some(ProofBoundaryIssue::AmbiguousContract)),
     }
+}
+
+fn contract_contains_scope(
+    index: &SpecIndex,
+    contract_anchor: &SpecAnchor,
+    scope: &BoundTargetRef,
+    scope_identity: Option<&String>,
+) -> bool {
+    index
+        .contracts
+        .get(contract_anchor)
+        .is_some_and(|contract| {
+            std::iter::once(&contract.source)
+                .chain(
+                    contract
+                        .participants
+                        .iter()
+                        .map(|participant| &participant.target),
+                )
+                .any(|target| {
+                    target == scope
+                        || scope_identity.is_some_and(|identity| {
+                            index.target_to_artifact.get(target) == Some(identity)
+                        })
+                })
+        })
+}
+
+fn contract_references_scope(
+    index: &SpecIndex,
+    contract_anchor: &SpecAnchor,
+    scope: &BoundTargetRef,
+) -> bool {
+    index
+        .contracts
+        .get(contract_anchor)
+        .is_some_and(|contract| {
+            std::iter::once(&contract.source)
+                .chain(
+                    contract
+                        .participants
+                        .iter()
+                        .map(|participant| &participant.target),
+                )
+                .any(|target| target == scope)
+        })
+}
+
+fn implementation_proof_boundary(
+    index: &SpecIndex,
+    criterion: &SpecAnchor,
+    scope: &BoundTargetRef,
+    scope_identity: Option<&String>,
+) -> (Option<ProofBoundary>, Option<ProofBoundaryIssue>) {
+    let implementation_targets = index
+        .all_criteria_to_implementation_targets
+        .get(criterion)
+        .or_else(|| index.criteria_to_implementation_targets.get(criterion));
+    if !implementation_targets.is_some_and(|targets| targets.contains(scope)) {
+        return (None, Some(ProofBoundaryIssue::ScopeOutsideCriterion));
+    }
+    if let Some(identity) = scope_identity {
+        return (
+            Some(ProofBoundary::Artifact {
+                identity: identity.clone(),
+            }),
+            None,
+        );
+    }
+    if index.conditional_target_to_artifact.contains_key(scope) {
+        return (None, Some(ProofBoundaryIssue::UnknownScopeApplicability));
+    }
+    (None, Some(ProofBoundaryIssue::UnresolvedScope))
 }
 
 /// Assess one declared verification relationship without running the linked
@@ -4020,6 +4171,13 @@ fn validate_targets(
                             proof.proof.id
                         ),
                     ),
+                    ProofBoundaryIssue::UnresolvedContractBoundary => (
+                        "MITASE-PROOF-004",
+                        format!(
+                            "proof {} depends on a Contract boundary whose exact artifacts do not resolve",
+                            proof.proof.id
+                        ),
+                    ),
                     ProofBoundaryIssue::AmbiguousContract => (
                         "MITASE-PROOF-004",
                         format!(
@@ -4040,7 +4198,7 @@ fn validate_targets(
                     out,
                     "MITASE-PROOF-004",
                     format!(
-                        "proofs {} and {} resolve to the same canonical boundary",
+                        "proofs {} and {} do not resolve to independent canonical boundaries",
                         proof.proof.id, other.id
                     ),
                     &path,
@@ -5392,6 +5550,68 @@ fn proof() { assert!(true); }
     }
 
     #[test]
+    fn contract_boundary_equality_uses_artifacts_not_contract_anchors() {
+        let identity = ContractBoundaryIdentity {
+            source_identity: "rust:src/save.rs::lib::save".into(),
+            participant_identities: vec![
+                "rust:src/store.rs::lib::Store".into(),
+                "typescript:web/save.ts::module::save".into(),
+            ],
+        };
+        let first = ProofBoundary::Contract {
+            contract: "FEAT-SAVE-001#contract.local".parse().unwrap(),
+            identity: identity.clone(),
+            contracts: vec!["FEAT-SAVE-001#contract.local".parse().unwrap()],
+        };
+        let second = ProofBoundary::Contract {
+            contract: "FEAT-SAVE-001#contract.released".parse().unwrap(),
+            identity: identity.clone(),
+            contracts: [
+                "FEAT-SAVE-001#contract.released".parse().unwrap(),
+                "FEAT-SAVE-001#contract.alias".parse().unwrap(),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        assert_ne!(first, second, "provenance remains part of the projection");
+        assert_eq!(first.key(), second.key());
+        assert_eq!(BTreeSet::from([first.key(), second.key()]).len(), 1);
+
+        let participant_extension = ContractBoundaryIdentity {
+            source_identity: identity.source_identity.clone(),
+            participant_identities: vec![
+                "rust:src/store.rs::lib::Store".into(),
+                "typescript:web/save.ts::module::save".into(),
+                "typescript:web/save.test.ts::module::audit".into(),
+            ],
+        };
+        assert!(identity != participant_extension);
+        assert!(
+            !identity.is_independent_from(&participant_extension),
+            "adding one participant only extends the shared boundary"
+        );
+
+        let distinct_participants = ContractBoundaryIdentity {
+            source_identity: identity.source_identity.clone(),
+            participant_identities: vec![
+                "rust:src/store.rs::lib::Store".into(),
+                "typescript:web/save.test.ts::module::audit".into(),
+            ],
+        };
+        assert!(identity.is_independent_from(&distinct_participants));
+
+        let directional = ContractBoundaryIdentity {
+            source_identity: "rust:src/store.rs::lib::Store".into(),
+            participant_identities: vec![
+                "rust:src/save.rs::lib::save".into(),
+                "typescript:web/save.ts::module::save".into(),
+            ],
+        };
+        assert_ne!(identity, directional, "the source role remains directional");
+    }
+
+    #[test]
     fn different_observation_text_cannot_create_independent_boundaries() {
         let (_tempdir, _workspace, index, result) = split_verification_fixture(
             "          local:\n            observation: A local process reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n          released:\n            observation: The shipped command reopens the stored value.\n            verifies: tests/proof.rs#test=proof\n",
@@ -5446,7 +5666,9 @@ fn proof() { assert!(true); }
         assert!(!obligation.has_one_owner());
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-PROOF-004"
-                && diagnostic.message.contains("same canonical boundary")
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
         }));
     }
 
@@ -5506,7 +5728,9 @@ fn proof() { assert!(true); }
         assert!(!obligation.has_one_owner());
         assert!(result.diagnostics.iter().any(|diagnostic| {
             diagnostic.rule_id == "MITASE-PROOF-004"
-                && diagnostic.message.contains("same canonical boundary")
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
         }));
     }
 
@@ -6948,6 +7172,23 @@ fn proof() { assert!(true); }
                 "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
                 "    implements: spec:FEAT-Q-DUP#target.archive\n",
                 "    contract: spec:FEAT-Q-DUP#contract.boundary-d\n",
+                "  REQ-Q-026:\n",
+                "    statement: Two proof labels cannot create independent contracts for one guarantee.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-c\n",
+                "    proofs:\n",
+                "      primary:\n",
+                "        scope: spec:FEAT-Q-DUP#target.contract-a-participant\n",
+                "      alias:\n",
+                "        scope: spec:FEAT-Q-DUP#target.contract-a-participant-alias\n",
+                "  REQ-Q-027:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-e\n",
+                "  REQ-Q-028:\n",
+                "    statement: New identifiers cannot turn a copied contract into a distinct guarantee boundary.\n",
+                "    implements: spec:FEAT-Q-DUP#target.archive\n",
+                "    contract: spec:FEAT-Q-DUP#contract.boundary-f\n",
                 "  REQ-Q2-001:\n",
                 "    statement: Widget digests must bundle at most 4 entries per signed envelope for offline review.\n",
                 "    governed_by: [POL-Q2-001#rule.solo]\n",
@@ -6985,7 +7226,9 @@ fn proof() { assert!(true); }
             "      other-archive: src/lib.rs#symbol=duplicate_other\n",
             "      contract-a-source: src/lib.rs#symbol=contract_a_source\n",
             "      contract-a-participant: src/lib.rs#symbol=contract_a_participant\n",
+            "      contract-a-participant-alias: src/lib.rs#symbol=contract_a_participant\n",
             "      contract-a-second-participant: src/lib.rs#symbol=contract_a_second_participant\n",
+            "      contract-a-third-participant: src/lib.rs#symbol=contract_b_participant\n",
             "      contract-b-source: src/lib.rs#symbol=contract_b_source\n",
             "      contract-b-participant: src/lib.rs#symbol=contract_b_participant\n",
             "      contract-b-second-participant: src/lib.rs#symbol=contract_b_second_participant\n",
@@ -7000,8 +7243,15 @@ fn proof() { assert!(true); }
             "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
             "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant }\n",
             "      boundary-d:\n",
+            "        kind: http\n",
             "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
-            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant }\n",
+            "        participants: { client: spec:FEAT-Q-DUP#target.contract-a-participant-alias, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant, observer: spec:FEAT-Q-DUP#target.contract-a-participant }\n",
+            "      boundary-e:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-participant, repository: spec:FEAT-Q-DUP#target.contract-a-second-participant, extension: spec:FEAT-Q-DUP#target.contract-a-third-participant }\n",
+            "      boundary-f:\n",
+            "        source: spec:FEAT-Q-DUP#target.contract-a-source\n",
+            "        participants: { service: spec:FEAT-Q-DUP#target.contract-a-second-participant, extension: spec:FEAT-Q-DUP#target.contract-a-third-participant }\n",
             "  FEAT-Q2:\n    targets:\n      solo: src/lib.rs#symbol=q2_solo\n      guarded: src/lib.rs#symbol=q2_guarded\n      coin: src/lib.rs#symbol=q2_coin\n      multi: src/lib.rs#symbol=q2_multi\n",
         );
         fs::write(tempdir.path().join("spec/features.yaml"), features).expect("feature fixture");
@@ -7095,7 +7345,7 @@ fn proof() { assert!(true); }
             .collect();
         assert_eq!(
             duplicates.len(),
-            9,
+            12,
             "all pairs with exact text and the same current implementation fire: {:?}",
             duplicates
                 .iter()
@@ -7111,6 +7361,20 @@ fn proof() { assert!(true); }
                 ))
                 .collect::<Vec<_>>()
         );
+        let has_duplicate_pair = |first: &str, second: &str| {
+            duplicates.iter().any(|diagnostic| {
+                let subject = diagnostic
+                    .subject
+                    .as_ref()
+                    .map(|subject| subject.value.as_str());
+                let reference = diagnostic
+                    .reference
+                    .as_ref()
+                    .map(|reference| reference.value.as_str());
+                (subject == Some(first) && reference == Some(second))
+                    || (subject == Some(second) && reference == Some(first))
+            })
+        };
         let finding = duplicates
             .iter()
             .copied()
@@ -7287,6 +7551,31 @@ fn proof() { assert!(true); }
             "renaming an otherwise identical Contract does not create a new boundary"
         );
         assert!(
+            duplicates.iter().any(|diagnostic| {
+                diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-024#criterion.default")
+                    && diagnostic
+                        .reference
+                        .as_ref()
+                        .is_some_and(|reference| reference.value == "REQ-Q-025#criterion.default")
+            }),
+            "kind, role, alias, order, and repeated participant labels cannot create an independent Contract boundary"
+        );
+        assert!(has_duplicate_pair(
+            "REQ-Q-024#criterion.default",
+            "REQ-Q-027#criterion.default"
+        ));
+        assert!(has_duplicate_pair(
+            "REQ-Q-027#criterion.default",
+            "REQ-Q-028#criterion.default"
+        ));
+        assert!(
+            !has_duplicate_pair("REQ-Q-024#criterion.default", "REQ-Q-028#criterion.default"),
+            "same-source Contract boundaries with unique participants on both sides are independent"
+        );
+        assert!(
             duplicates.iter().all(|diagnostic| {
                 [diagnostic.subject.as_ref(), diagnostic.reference.as_ref()]
                     .into_iter()
@@ -7299,6 +7588,62 @@ fn proof() { assert!(true); }
                     })
             }),
             "separate Contract boundaries are not duplicate obligations"
+        );
+    }
+
+    #[test]
+    fn unresolved_contract_cannot_suppress_duplicate_obligation() {
+        let (_tempdir, workspace, mut index) = quality_graph_fixture();
+        let alias = index
+            .target_to_artifact
+            .keys()
+            .find(|target| {
+                target
+                    .to_string()
+                    .ends_with("target.contract-a-participant-alias")
+            })
+            .cloned()
+            .expect("contract participant alias");
+        index.target_to_artifact.remove(&alias);
+
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(quality_diagnostics(&result).iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-QUALITY-004"
+                && diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == "REQ-Q-024#criterion.default")
+                && diagnostic
+                    .reference
+                    .as_ref()
+                    .is_some_and(|reference| reference.value == "REQ-Q-025#criterion.default")
+        }));
+    }
+
+    #[test]
+    fn contract_alias_scopes_share_one_canonical_proof_boundary() {
+        let (_tempdir, _workspace, index) = quality_graph_fixture();
+        let criterion: SpecAnchor = "REQ-Q-026#criterion.default".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment.obligation(&criterion).expect("criterion proof");
+        assert_eq!(obligation.proofs.len(), 2);
+        let [primary, alias] = obligation.proofs.as_slice() else {
+            panic!("expected two explicitly split proofs");
+        };
+        assert_eq!(primary.boundary, alias.boundary);
+        assert_eq!(
+            primary.boundary.as_ref().unwrap().key(),
+            alias.boundary.as_ref().unwrap().key()
+        );
+        assert!(matches!(
+            primary.boundary,
+            Some(ProofBoundary::Contract { .. })
+        ));
+        assert_eq!(primary.duplicate_with, [alias.proof.clone()]);
+        assert_eq!(alias.duplicate_with, [primary.proof.clone()]);
+        assert!(
+            !obligation.has_one_owner(),
+            "aliases and proof labels must not turn one Contract into separate obligations"
         );
     }
 

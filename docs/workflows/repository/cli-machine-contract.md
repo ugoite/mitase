@@ -30,7 +30,7 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
 | `report graph` | The canonical exchange projection described below. |
 | `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, and per-Criterion profile Proof transitions. |
-| `report facets` | Facet projection contract `mitase/facet-projection-report/v4`; lists each Proof once at its canonical boundary. |
+| `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
 coverage tooling. Its data includes the snapshot ID, active inventory profile,
@@ -66,6 +66,16 @@ Proof assessment statuses distinguish eligible, invalid, catalog-only, and
 unknown conditional evidence; reasons describe static resolution and never
 mean a test ran or passed. Consumer tools join this projection with their own
 execution or coverage data and do not parse authoring YAML.
+
+Contract Proof boundaries expose one canonical identity made from the exact
+source artifact and sorted participant artifact identities. The representative
+`contract` anchor and `contracts` anchors are provenance; Contract IDs, kind
+labels, participant roles, aliases, repeated identities, and declaration
+ordering do not change the boundary.
+Two different participant sets on one source are independent guarantees only
+when each set has an exact participant absent from the other; adding a
+participant on one side alone describes an extension. Distinct identity data
+is therefore not by itself proof of an independent obligation.
 
 Proof ownership is part of `report graph`; there is no independent
 `report proofs` output with a second evaluation. `report pr` identifies

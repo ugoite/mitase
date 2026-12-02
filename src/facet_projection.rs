@@ -16,7 +16,7 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v4";
+pub const FACET_PROJECTION_CONTRACT_VERSION: &str = "mitase/facet-projection-report/v5";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -469,7 +469,7 @@ fn cell_value(row: &FacetRow) -> String {
 fn boundary_label(boundary: &ProofBoundary) -> String {
     match boundary {
         ProofBoundary::Criterion { criterion } => format!("criterion {criterion}"),
-        ProofBoundary::Contract { contract } => format!("contract {contract}"),
+        ProofBoundary::Contract { contract, .. } => format!("contract {contract}"),
         ProofBoundary::Artifact { identity } => format!("artifact {identity}"),
     }
 }
@@ -663,6 +663,30 @@ mod tests {
             entry.verification[0].boundary,
             Some(ProofBoundary::Contract { .. })
         ));
+        let Some(ProofBoundary::Contract {
+            identity,
+            contracts,
+            ..
+        }) = &entry.verification[0].boundary
+        else {
+            panic!("resolved Contract boundary");
+        };
+        assert_eq!(identity.participant_identities.len(), 4);
+        assert!(identity.source_identity.contains("api-contract.md"));
+        assert_eq!(contracts.len(), 1);
+        let serialized = serde_json::to_value(&entry.verification[0]).unwrap();
+        assert!(
+            serialized["boundary"]["identity"]["source_identity"]
+                .as_str()
+                .is_some_and(|identity| identity.contains("api-contract.md"))
+        );
+        assert_eq!(
+            serialized["boundary"]["identity"]["participant_identities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
         assert_eq!(entry.verification[0].owners.len(), 1);
         let recovery = report
             .criteria
