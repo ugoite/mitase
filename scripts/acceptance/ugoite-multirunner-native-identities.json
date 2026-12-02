@@ -1,0 +1,64 @@
+{
+  "frontend/src/save.test.ts": [
+    {
+      "path": "frontend/src/save.test.ts",
+      "name": "save-persists-once",
+      "suite": [],
+      "project": "frontend/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 3, "end_line": 3 },
+      "applicability": "active"
+    },
+    {
+      "path": "frontend/src/save.test.ts",
+      "name": "legacy-helper-remains-unclaimed",
+      "suite": [],
+      "project": "frontend/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 4, "end_line": 4 },
+      "applicability": "active"
+    },
+    {
+      "path": "frontend/src/save.test.ts",
+      "name": "disabled-notification-case",
+      "suite": [],
+      "project": "frontend/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 5, "end_line": 5 },
+      "applicability": "inactive"
+    }
+  ],
+  "docsite/src/site.test.ts": [
+    {
+      "path": "docsite/src/site.test.ts",
+      "name": "renders-navigation",
+      "suite": [],
+      "project": "docsite/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 3, "end_line": 3 },
+      "applicability": "active"
+    }
+  ],
+  "e2e/portable-space.test.ts": [
+    {
+      "path": "e2e/portable-space.test.ts",
+      "name": "reopens-space",
+      "suite": [],
+      "project": "e2e/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 3, "end_line": 3 },
+      "applicability": "active"
+    }
+  ],
+  "e2e/optional-recovery.test.ts": [
+    {
+      "path": "e2e/optional-recovery.test.ts",
+      "name": "retries-after-lost-response",
+      "suite": [],
+      "project": "e2e/deno.json",
+      "harness": "configured-runner",
+      "location": { "start_line": 3, "end_line": 3 },
+      "applicability": "active"
+    }
+  ]
+}

@@ -34,13 +34,11 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-validation/src/lib.rs::test::&#123;"provider":"rust","name":"tests::validate_reports_deleted_criterion_without_artifact_update","harness":"crates/mitase-validation/Cargo.toml::mitase_validation"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
             - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
             - **id**: default
-      - **current**: True
       - **id**: REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1
       - **lifecycle**: present
       - **path**: crates/mitase-validation/src/lib.rs
@@ -55,7 +53,6 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
   - **kind**: security
   - **statement**: Changed semantic artifacts are rejected when ownership, lifecycle, or semantic impact is incomplete.
-  - **verification**: declared
   - **verification_targets**:
     - REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1
 
@@ -69,28 +66,7 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CHANGE-VALIDATION-001#criterion.default
   - **targets**:
     - REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1
-- **relation**: implementation-targets
-  - **source**: REQ-CHANGE-VALIDATION-001#criterion.default
-  - **targets**:
-    - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
-- **relation**: verification-targets
-  - **source**: REQ-CHANGE-VALIDATION-001#criterion.default
-  - **targets**:
-    - REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1
 
 ## Status
 
 - implemented
-
-## Verification Claims
-
-- **assessment**:
-    - **proof**:
-      - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
-      - **id**: default
-    - **status**: valid
-    - **verification**: REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-CHANGE-VALIDATION-001#criterion.default
-    - **id**: default
-  - **verification**: REQ-CHANGE-VALIDATION-001#binding.proof-default-default/target.owner-1

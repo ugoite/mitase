@@ -7,7 +7,7 @@ use mitase_spec_model::{
 };
 use mitase_validation::{
     ProofAssessment, ProofReport, VerificationAssessment, VerificationAssessmentReason,
-    VerificationAssessmentStatus,
+    VerificationAssessmentStatus, WorkspaceProfileEvaluation,
 };
 use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
@@ -93,16 +93,93 @@ pub struct ShowResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphResult {
+    pub contract_version: String,
     pub snapshot_id: String,
-    pub inventory_profile: String,
-    pub assessment_status: String,
-    pub inventory_scopes: Vec<mitase_inventory::InventoryScopeAssessment>,
-    pub checker_evidence: Vec<mitase_inventory::ResolvedCheckerEvidence>,
+    pub active_profile: String,
+    pub items: Vec<GraphItem>,
+    pub profiles: Vec<GraphProfile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphItem {
+    pub id: SpecId,
+    pub kind: SpecKind,
+    pub title: String,
+    pub summary: String,
+    pub description: String,
+    pub status: Option<ItemStatus>,
+    pub source: String,
+    pub anchors: Vec<SpecAnchor>,
+    pub criteria: Vec<GraphCriterion>,
+    pub authored_relations: Vec<RelationView>,
+    pub derived_relations: Vec<RelationView>,
+    pub bindings: Vec<GraphBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphCriterion {
+    pub id: SpecAnchor,
+    pub kind: mitase_spec_model::CriterionKind,
+    pub statement: String,
+    pub implementation_targets: Vec<BoundTargetRef>,
+    pub verification_targets: Vec<BoundTargetRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphBinding {
+    pub id: SpecAnchor,
+    pub role: BindingRole,
+    pub facet: String,
+    pub responsibility: String,
+    pub owns: Vec<mitase_spec_model::OwnershipScope>,
+    pub targets: Vec<GraphTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphTarget {
+    pub id: BoundTargetRef,
+    pub adapter: String,
+    pub path: mitase_spec_model::RepoPath,
+    pub selector: mitase_spec_model::Selector,
+    pub lifecycle: ArtifactTargetLifecycle,
+    pub claims: Vec<ClaimView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphProfile {
+    pub profile: String,
+    pub inventory: mitase_validation::InventoryProfileAssessment,
+    /// `None` means profile resolution was unavailable; an empty list means
+    /// a resolved, legitimately empty inventory.
+    pub artifacts: Option<Vec<mitase_inventory::ArtifactUnit>>,
+    pub checker_evidence: Option<Vec<mitase_inventory::ResolvedCheckerEvidence>>,
+    pub target_assessments: Option<Vec<GraphTargetAssessment>>,
+    pub resolved_relations: Option<Vec<RelationView>>,
+    pub proofs: Option<ProofReport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GraphTargetStatus {
+    Current,
+    Conditional,
+    CatalogOnly,
+    Absent,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphTargetAssessment {
+    pub target: BoundTargetRef,
+    pub status: GraphTargetStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub inventory_error: Option<String>,
-    pub items: Vec<ShowResult>,
-    pub artifacts: Vec<mitase_inventory::ArtifactUnit>,
-    pub proofs: ProofReport,
+    pub artifact: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -260,34 +337,221 @@ pub fn show(workspace: &SpecWorkspace, index: &SpecIndex, id: &str) -> Result<Sh
     Ok(show_record(&proof_assessment, index, item))
 }
 
-/// Project every canonical specification item from one resolved workspace
-/// snapshot. Editor and machine clients consume this projection instead of
-/// parsing authoring documents or rebuilding relationships.
-pub fn graph(workspace: &SpecWorkspace, index: &SpecIndex, snapshot_id: &str) -> GraphResult {
-    let proof_assessment = ProofAssessment::evaluate(index);
+/// Project common specification facts once and attach the shared immutable
+/// evaluation for every configured inventory profile.
+pub fn graph(evaluation: &WorkspaceProfileEvaluation, snapshot_id: &str) -> GraphResult {
+    let common_profile = evaluation
+        .active()
+        .filter(|profile| profile.index.is_some())
+        .or_else(|| {
+            evaluation
+                .profiles
+                .iter()
+                .find(|profile| profile.index.is_some())
+        });
+    let items = common_profile
+        .and_then(|profile| profile.workspace.as_deref().zip(profile.index.as_deref()))
+        .map(|(common_workspace, index)| graph_items(common_workspace, index))
+        .unwrap_or_default();
+
+    let profiles = evaluation
+        .profiles
+        .iter()
+        .map(graph_profile)
+        .collect::<Vec<_>>();
+    GraphResult {
+        contract_version: "mitase/graph-report/v1".into(),
+        snapshot_id: snapshot_id.to_owned(),
+        active_profile: evaluation.active_profile.clone(),
+        items,
+        profiles,
+    }
+}
+
+fn graph_items(workspace: &SpecWorkspace, index: &SpecIndex) -> Vec<GraphItem> {
     let mut items = item_records(workspace, index)
         .iter()
-        .map(|item| show_record(&proof_assessment, index, item))
+        .map(|item| {
+            let anchors = index
+                .item_anchors
+                .get(&item.id)
+                .cloned()
+                .unwrap_or_default();
+            let criteria = anchors
+                .iter()
+                .filter_map(|anchor| {
+                    let Some(AnchorValue::Criterion(criterion)) = index.anchor(anchor) else {
+                        return None;
+                    };
+                    Some(GraphCriterion {
+                        id: anchor.clone(),
+                        kind: criterion.kind,
+                        statement: criterion.statement.clone(),
+                        implementation_targets: index
+                            .all_criteria_to_implementation_targets
+                            .get(anchor)
+                            .cloned()
+                            .unwrap_or_default(),
+                        verification_targets: index
+                            .all_criteria_to_verification_targets
+                            .get(anchor)
+                            .cloned()
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let mut authored_relations = Vec::new();
+            let mut derived_relations = Vec::new();
+            for anchor in &anchors {
+                add_authored_relations(index, anchor, &mut authored_relations);
+                add_derived_relations(index, anchor, &mut derived_relations);
+            }
+            derived_relations.retain(|relation| {
+                !matches!(
+                    relation.relation.as_str(),
+                    "implementation-targets" | "verification-targets"
+                )
+            });
+            authored_relations.sort();
+            authored_relations.dedup();
+            derived_relations.sort();
+            derived_relations.dedup();
+            let bindings = item
+                .bindings
+                .iter()
+                .map(|(anchor, binding)| graph_binding_view(anchor, binding))
+                .collect();
+            GraphItem {
+                id: item.id.clone(),
+                kind: item.kind,
+                title: item.title.clone(),
+                summary: item.summary.clone(),
+                description: item.description.clone(),
+                status: item.status,
+                source: item.source.clone(),
+                anchors,
+                criteria,
+                authored_relations,
+                derived_relations,
+                bindings,
+            }
+        })
         .collect::<Vec<_>>();
     items.sort_by(|left, right| left.id.cmp(&right.id));
-    GraphResult {
-        snapshot_id: snapshot_id.to_owned(),
-        inventory_profile: workspace.config.inventory.active_profile.clone(),
-        assessment_status: if index.assessment_is_partial() {
-            "partial".into()
-        } else {
-            "complete".into()
-        },
-        inventory_scopes: index.inventory_scopes.clone(),
-        checker_evidence: index.checker_evidence.clone(),
-        inventory_error: index.inventory_error.clone(),
-        items,
-        artifacts: index.artifact_units.clone(),
-        proofs: mitase_validation::build_proof_report_from_assessment(
+    items
+}
+
+fn graph_binding_view(anchor: &SpecAnchor, binding: &ArtifactBinding) -> GraphBinding {
+    let mut targets = binding
+        .targets
+        .iter()
+        .map(|target| {
+            let claims = target.claims.iter().map(claim_view).collect::<Vec<_>>();
+            let mut claims = claims;
+            claims.sort_by_key(|claim| serde_json::to_string(claim).unwrap_or_default());
+            GraphTarget {
+                id: BoundTargetRef {
+                    binding: anchor.clone(),
+                    target_id: target.id.clone(),
+                },
+                adapter: target.adapter.clone(),
+                path: target.path.clone(),
+                selector: target.selector.clone(),
+                lifecycle: target.lifecycle,
+                claims,
+            }
+        })
+        .collect::<Vec<_>>();
+    targets.sort_by(|left, right| left.id.cmp(&right.id));
+    GraphBinding {
+        id: anchor.clone(),
+        role: binding.role,
+        facet: binding.facet.clone(),
+        responsibility: binding.responsibility.clone(),
+        owns: binding.owns.clone(),
+        targets,
+    }
+}
+
+fn graph_profile(profile: &mitase_validation::ProfileEvaluation) -> GraphProfile {
+    let resolved = profile
+        .workspace
+        .as_deref()
+        .zip(profile.index.as_deref())
+        .zip(profile.proof_assessment.as_deref());
+    let Some(((workspace, index), proof_assessment)) = resolved else {
+        return GraphProfile {
+            profile: profile.profile.clone(),
+            inventory: profile.inventory.clone(),
+            artifacts: None,
+            checker_evidence: None,
+            target_assessments: None,
+            resolved_relations: None,
+            proofs: None,
+        };
+    };
+
+    let target_assessments = index
+        .bindings
+        .iter()
+        .flat_map(|(anchor, binding)| {
+            binding.targets.iter().map(move |target| {
+                let target_ref = BoundTargetRef {
+                    binding: anchor.clone(),
+                    target_id: target.id.clone(),
+                };
+                let current = index.target_to_artifact.get(&target_ref);
+                let conditional = index.conditional_target_to_artifact.get(&target_ref);
+                let catalog = index.all_target_to_artifact.get(&target_ref);
+                let (status, artifact) = if let Some(artifact) = current {
+                    (GraphTargetStatus::Current, Some(artifact.clone()))
+                } else if let Some(artifact) = conditional {
+                    (GraphTargetStatus::Conditional, Some(artifact.clone()))
+                } else if let Some(artifact) = catalog {
+                    (GraphTargetStatus::CatalogOnly, Some(artifact.clone()))
+                } else if target.lifecycle == ArtifactTargetLifecycle::Absent {
+                    (GraphTargetStatus::Absent, None)
+                } else {
+                    (GraphTargetStatus::Unresolved, None)
+                };
+                GraphTargetAssessment {
+                    target: target_ref,
+                    status,
+                    artifact,
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut target_assessments = target_assessments;
+    target_assessments.sort_by(|left, right| left.target.cmp(&right.target));
+
+    let mut resolved_relations = Vec::new();
+    for anchors in index.item_anchors.values() {
+        for anchor in anchors {
+            add_derived_relations(index, anchor, &mut resolved_relations);
+        }
+    }
+    resolved_relations.retain(|relation| {
+        matches!(
+            relation.relation.as_str(),
+            "implementation-targets" | "verification-targets"
+        )
+    });
+    resolved_relations.sort();
+    resolved_relations.dedup();
+
+    GraphProfile {
+        profile: profile.profile.clone(),
+        inventory: profile.inventory.clone(),
+        artifacts: Some(index.artifact_units.clone()),
+        checker_evidence: Some(index.checker_evidence.clone()),
+        target_assessments: Some(target_assessments),
+        resolved_relations: Some(resolved_relations),
+        proofs: Some(mitase_validation::build_proof_report_from_assessment(
             workspace,
             index,
-            &proof_assessment,
-        ),
+            proof_assessment,
+        )),
     }
 }
 
@@ -1276,23 +1540,24 @@ mod tests {
             "/fixtures/acceptance/valid-web-app-v3"
         ))
         .expect("acceptance workspace");
-        let mut index = workspace.index().expect("index");
-        index.inventory_scopes = vec![mitase_inventory::InventoryScopeAssessment {
-            provider: "vitest".into(),
-            scope: mitase_spec_model::RepoPath::new("frontend/vitest.config.ts").unwrap(),
-            root: Some(mitase_spec_model::RepoPath::new("frontend").unwrap()),
-            status: mitase_inventory::InventoryScopeStatus::Partial,
-        }];
+        let evaluation = WorkspaceProfileEvaluation::build(&workspace);
+        let result = graph(&evaluation, "snapshot");
 
-        let result = graph(&workspace, &index, "snapshot");
-
-        assert_eq!(result.assessment_status, "partial");
-        assert_eq!(result.inventory_scopes.len(), 1);
+        assert_eq!(result.contract_version, "mitase/graph-report/v1");
         assert_eq!(
-            result.inventory_scopes[0].status,
-            mitase_inventory::InventoryScopeStatus::Partial
+            result.active_profile,
+            workspace.config.inventory.active_profile
         );
-        assert_eq!(result.inventory_error, None);
+        assert!(!result.items.is_empty());
+        assert_eq!(
+            result.profiles.len(),
+            workspace.config.inventory.profiles.len()
+        );
+        assert!(result.profiles.iter().all(|profile| {
+            profile.inventory.profile == profile.profile
+                && profile.artifacts.is_some()
+                && profile.proofs.is_some()
+        }));
     }
 
     #[test]

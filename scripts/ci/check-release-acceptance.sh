@@ -91,30 +91,40 @@ if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "
     raise SystemExit("canonical graph projection is missing or has the wrong envelope")
 if graph.get("status") not in {"complete", "partial", "unavailable"}:
     raise SystemExit("canonical graph projection omitted assessment completeness")
-if not data.get("snapshot_id") or not data.get("items") or not data.get("artifacts"):
+if data.get("contract_version") != "mitase/graph-report/v1":
+    raise SystemExit("canonical graph projection omitted its graph contract version")
+if not data.get("snapshot_id") or not data.get("items") or not data.get("profiles"):
     raise SystemExit("canonical graph projection is missing or has the wrong contract")
-if not data.get("proofs", {}).get("obligations"):
-    raise SystemExit("proof projection is missing or has the wrong contract")
-for obligation in data["proofs"]["obligations"]:
-    assessment = obligation.get("assessment", {})
-    if (
-        not isinstance(assessment.get("criterion"), str)
-        or not isinstance(assessment.get("proofs"), list)
-    ):
-        raise SystemExit("proof projection omitted a criterion or its derived proof assessment")
-native_tests = data["proofs"].get("native_tests")
-if not isinstance(native_tests, list):
-    raise SystemExit("proof projection omitted the discovered native-test audit")
-for test in native_tests:
-    if (
-        not isinstance(test.get("identity"), str)
-        or test.get("status") not in {"owned", "unclaimed", "unknown", "inactive"}
-        or not isinstance(test.get("sources"), list)
-        or not test["sources"]
-    ):
-        raise SystemExit("native-test audit omitted identity, status, or source provenance")
-    if (test["status"] == "owned") != bool(test.get("proofs")):
-        raise SystemExit("native-test ownership status disagrees with its Proof references")
+if not data.get("active_profile"):
+    raise SystemExit("graph projection omitted the local active-profile selection")
+if not any(profile.get("profile") == data["active_profile"] for profile in data["profiles"]):
+    raise SystemExit("active profile is not present in the all-profile graph")
+for profile in data["profiles"]:
+    if profile.get("artifacts") is None or profile.get("proofs") is None:
+        if profile.get("inventory", {}).get("completeness") != "unavailable":
+            raise SystemExit("a resolved profile omitted its artifacts or Proof projection")
+        continue
+    proofs = profile["proofs"]
+    obligations = proofs.get("obligations")
+    if not isinstance(obligations, list):
+        raise SystemExit("profile Proof projection omitted obligations")
+    for obligation in obligations:
+        assessment = obligation.get("assessment", {})
+        if not isinstance(assessment.get("criterion"), str) or not isinstance(assessment.get("proofs"), list):
+            raise SystemExit("profile Proof projection omitted a criterion or assessment")
+    native_tests = proofs.get("native_tests")
+    if not isinstance(native_tests, list):
+        raise SystemExit("profile Proof projection omitted the discovered native-test audit")
+    for test in native_tests:
+        if (
+            not isinstance(test.get("identity"), str)
+            or test.get("status") not in {"owned", "unclaimed", "unknown", "inactive"}
+            or not isinstance(test.get("sources"), list)
+            or not test["sources"]
+        ):
+            raise SystemExit("native-test audit omitted identity, status, or source provenance")
+        if (test["status"] == "owned") != bool(test.get("proofs")):
+            raise SystemExit("native-test ownership status disagrees with its Proof references")
 PY
 }
 
@@ -161,18 +171,28 @@ graph = json.loads(Path(os.environ["GRAPH_PATH"]).read_text(encoding="utf-8"))
 if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "report graph":
     raise SystemExit("multi-runner graph emitted an unexpected machine contract")
 data = graph.get("data", {})
-if graph.get("status") != "complete" or data.get("inventory_profile") != "default":
-    raise SystemExit("graph did not report the complete active default profile")
+if graph.get("status") != "partial" or data.get("active_profile") != "default":
+    raise SystemExit("graph did not aggregate the configured profiles' collection states")
+if data.get("contract_version") != "mitase/graph-report/v1":
+    raise SystemExit("graph omitted the all-profile report contract version")
+profiles = {profile.get("profile"): profile for profile in data.get("profiles", [])}
+if set(profiles) != {"browser", "default"}:
+    raise SystemExit("graph did not include every configured inventory profile")
+if profiles["default"].get("inventory", {}).get("completeness") != "complete":
+    raise SystemExit("graph reported an incomplete default collection profile")
+if profiles["browser"].get("inventory", {}).get("completeness") != "partial":
+    raise SystemExit("graph failed to expose the browser profile's partial collection")
+default_profile = profiles["default"]
 checkers = [
     artifact
-    for artifact in data.get("artifacts", [])
+    for artifact in default_profile.get("artifacts", [])
     if artifact.get("kind") == "checker"
 ]
 if len(checkers) != 3 or len({checker.get("identity") for checker in checkers}) != 3:
     raise SystemExit("graph did not preserve three exact checker identities from one manifest")
 if any(checker.get("path") != "mise.toml" for checker in checkers):
     raise SystemExit("checker projection lost the common manifest identity")
-checker_evidence = data.get("checker_evidence", [])
+checker_evidence = default_profile.get("checker_evidence", [])
 if len(checker_evidence) != 3:
     raise SystemExit("graph did not preserve each checker task and entrypoint relation")
 if len({item.get("identity") for item in checker_evidence}) != 3:
@@ -184,7 +204,7 @@ if any(
     for item in checker_evidence
 ):
     raise SystemExit("checker projection lost the collector trust basis or exact entrypoint")
-tests = data.get("proofs", {}).get("native_tests", [])
+tests = default_profile.get("proofs", {}).get("native_tests", [])
 if len(tests) != 6:
     raise SystemExit("graph did not preserve the exact multi-runner test inventory")
 PY

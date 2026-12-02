@@ -28,28 +28,34 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `init` | Bounded initialization plan/result. |
 | `normalize` | Derived schema-less semantic graph and authoring provenance. |
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
-| `report graph` | The canonical exchange projection described below. |
-| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, and per-Criterion profile Proof transitions. |
+| `report graph` | The canonical all-profile exchange projection described below. |
+| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, canonical Proof/owner transitions, and effective scope changes. |
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
-coverage tooling. Its data includes the snapshot ID, active inventory profile,
-overall assessment status, configured external runner scopes and their
-derived coverage status, canonical specification items and relations, exact
-inventory identities with repository-relative paths and UTF-8 byte spans, and
-the proof obligations, canonical boundary identities, and exact owner assessments.
-`proofs.native_tests` reports each discovered native test identity once, its
-`owned`, `unclaimed`, `unknown`, or `inactive` status, exact source locations,
-and current Proof references when owned. `artifacts[].adapter` is the resolved
-provider identity. Inventory scopes use `complete`, `selected-only`, `partial`,
-`missing`, or `unknown`; absence of an external inventory for a configured
-runner is `missing`, never complete. Inventory can be complete while overall
-assessment is partial when an ownership scope exceeds its expansion limit.
-Scope state describes what the collector covered and does not claim that
-undiscovered tests are absent. Unknown test identities include a reason such
-as conditional reachability, missing native identity, or conflicting inventory
-records. Checkers remain separate artifacts and are not included in
-`proofs.native_tests`.
+coverage tooling. `data.contract_version` is `mitase/graph-report/v1`.
+`data.items` contains the shared specification, authored relations, and
+canonical target declarations. `data.profiles` contains one record for every
+configured inventory profile; `active_profile` only selects a local view and
+never removes another profile from the report. Profile records carry their
+own completeness, scopes, resolved target states, artifacts, checker evidence,
+and Proof assessment. `null` means a profile could not be evaluated; an empty
+array means it was evaluated and the result is empty. Consumers join target
+declarations and assessments by canonical target identity and join Proof
+owners to native runner identities within the same profile.
+
+`proofs.native_tests` reports each discovered native test identity once in a
+profile, its `owned`, `unclaimed`, `unknown`, or `inactive` status, exact source
+locations, and current Proof references when owned. `artifacts[].adapter` is
+the resolved provider identity. Inventory scopes use `complete`,
+`selected-only`, `partial`, `missing`, or `unknown`; absence of an external
+inventory for a configured runner is `missing`, never complete. Inventory can
+be complete while overall assessment is partial when an ownership scope
+exceeds its expansion limit. Scope state describes what the collector covered
+and does not claim that undiscovered tests are absent. Unknown test identities
+include a reason such as conditional reachability, missing native identity, or
+conflicting inventory records. Checkers remain separate artifacts and are not
+included in `proofs.native_tests`.
 
 Validation operations evaluate each configured inventory profile against the
 same authored specification graph. `data.profiles` reports each profile's
@@ -65,7 +71,9 @@ Criterion obligations are current within that profile; selecting one
 Proof assessment statuses distinguish eligible, invalid, catalog-only, and
 unknown conditional evidence; reasons describe static resolution and never
 mean a test ran or passed. Consumer tools join this projection with their own
-execution or coverage data and do not parse authoring YAML.
+execution or coverage data and do not parse authoring YAML. The single LCOV
+coverage summary selects `active_profile`, includes its inventory completeness,
+and never unions target status across profiles.
 
 Contract Proof boundaries expose one canonical identity made from the exact
 source artifact and sorted participant artifact identities. The representative
@@ -85,10 +93,13 @@ does not claim semantic additions, removals, or ownership transfers from that
 base. Unknown or malformed current schemas remain errors rather than being
 reclassified as legacy.
 The report compares base and head Proof state in every configured profile;
-an incomplete collection remains unknown evidence, not proof of absence. For
-the PR report, the JSON envelope `status` aggregates head-side inventory
-completeness across all configured profiles; a legacy base or any incomplete
-head profile makes it `partial`.
+canonical boundary and owner identity changes remain visible even when the
+Criterion stays owned. Effective inventory scope, profile, root, exclusion,
+and validation severity reductions appear in `scope_changes`. An incomplete
+collection remains unknown evidence, not proof of absence. For the PR report,
+the JSON envelope `status` aggregates head-side inventory completeness across
+all configured profiles; a legacy base or any incomplete head profile makes
+it `partial`.
 
 The read models use canonical specification identifiers and exact relation
 references. Arrays are deterministic for the same snapshot and arguments.

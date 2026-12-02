@@ -107,8 +107,31 @@ def main() -> int:
     if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
         raise SystemExit("coverage summary requires the canonical v2 graph envelope")
     graph = envelope.get("data", {})
+    if (
+        graph.get("contract_version") != "mitase/graph-report/v1"
+        or not isinstance(graph.get("profiles"), list)
+    ):
+        raise SystemExit("coverage summary requires the canonical all-profile graph projection")
 
     items = graph.get("items", [])
+    profiles = {
+        profile.get("profile"): profile
+        for profile in graph["profiles"]
+        if isinstance(profile, dict) and isinstance(profile.get("profile"), str)
+    }
+    active_profile = graph.get("active_profile")
+    active_evaluation = profiles.get(active_profile)
+    if active_evaluation is None:
+        raise SystemExit("coverage summary active profile is absent from the graph projection")
+    active_inventory = active_evaluation.get("inventory")
+    if not isinstance(active_inventory, dict) or not isinstance(
+        active_inventory.get("completeness"), str
+    ):
+        raise SystemExit("coverage summary active profile inventory status is unavailable")
+    active_target_assessments = active_evaluation.get("target_assessments")
+    if not isinstance(active_target_assessments, list):
+        raise SystemExit("coverage summary active profile target assessment is unavailable")
+
     requirements = {
         item["id"]: item for item in items if item.get("kind") == "requirement"
     }
@@ -120,12 +143,18 @@ def main() -> int:
         if target.get("id")
     }
 
+    current_targets = {
+        target.get("target")
+        for target in active_target_assessments
+        if target.get("status") == "current"
+    }
+
     feature_details: dict[str, dict[str, Any]] = {}
     for feature_id, item in sorted(features.items()):
         implementation_targets = [
             target
             for target in graph_targets(item)
-            if target.get("current") and target.get("lifecycle") == "present"
+            if target.get("id") in current_targets and target.get("lifecycle") == "present"
         ]
         target_ids = {target["id"] for target in implementation_targets}
         linked_requirements = sorted(
@@ -170,7 +199,7 @@ def main() -> int:
             for target_id in verification_refs
             if (target := targets_by_id.get(target_id))
             and target.get("adapter") == "rust"
-            and target.get("current")
+            and target_id in current_targets
             and target.get("lifecycle") == "present"
         ]
         test_covered, test_total, test_instrumented_paths = summarize_paths(
@@ -235,7 +264,8 @@ def main() -> int:
             "# Coverage by requirement and feature",
             "",
             "This report combines Rust line coverage from `cargo llvm-cov` with the current",
-            "`mitase report graph` projection. It does not parse or reinterpret authoring YAML.",
+            "`mitase report graph` projection. It uses the graph's active inventory profile",
+            f"(`{active_profile}`; completeness: `{active_inventory['completeness']}`) and does not parse or reinterpret authoring YAML.",
             "",
             "## Requirements",
             "",

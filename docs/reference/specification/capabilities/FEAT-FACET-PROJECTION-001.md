@@ -42,7 +42,6 @@ Project exact implementation claims by opaque Binding facet without creating a s
   - **role**: implementation
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:src/facet_projection.rs::facet_projection::build_facet_projection
       - **claims**:
         - **criterion**: REQ-FACET-PROJECTION-001#criterion.facet-projection
           - **kind**: satisfies
@@ -52,7 +51,6 @@ Project exact implementation claims by opaque Binding facet without creating a s
           - **kind**: satisfies
         - **criterion**: REQ-FACET-PROJECTION-001#criterion.facet-projection-opaque
           - **kind**: satisfies
-      - **current**: True
       - **id**: FEAT-FACET-PROJECTION-001#binding.facet-query/target.facet-projection
       - **lifecycle**: present
       - **path**: src/facet_projection.rs

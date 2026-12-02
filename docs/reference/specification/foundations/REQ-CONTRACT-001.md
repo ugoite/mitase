@@ -33,13 +33,11 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:crates/mitase-spec-model/src/lib.rs::test::&#123;"provider":"rust","name":"tests::binding_level_relations_and_non_target_contract_refs_are_rejected","harness":"crates/mitase-spec-model/Cargo.toml::mitase_spec_model"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
             - **criterion**: REQ-CONTRACT-001#criterion.default
             - **id**: default
-      - **current**: True
       - **id**: REQ-CONTRACT-001#binding.proof-default-default/target.owner-1
       - **lifecycle**: present
       - **path**: crates/mitase-spec-model/src/lib.rs
@@ -54,7 +52,6 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-CONTRACT-001#binding.facet-contract/target.contract-model
   - **kind**: behavior
   - **statement**: Contract sources, participants, and guarantees retain exact typed references.
-  - **verification**: declared
   - **verification_targets**:
     - REQ-CONTRACT-001#binding.proof-default-default/target.owner-1
 
@@ -68,28 +65,7 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CONTRACT-001#criterion.default
   - **targets**:
     - REQ-CONTRACT-001#binding.proof-default-default/target.owner-1
-- **relation**: implementation-targets
-  - **source**: REQ-CONTRACT-001#criterion.default
-  - **targets**:
-    - FEAT-CONTRACT-001#binding.facet-contract/target.contract-model
-- **relation**: verification-targets
-  - **source**: REQ-CONTRACT-001#criterion.default
-  - **targets**:
-    - REQ-CONTRACT-001#binding.proof-default-default/target.owner-1
 
 ## Status
 
 - implemented
-
-## Verification Claims
-
-- **assessment**:
-    - **proof**:
-      - **criterion**: REQ-CONTRACT-001#criterion.default
-      - **id**: default
-    - **status**: valid
-    - **verification**: REQ-CONTRACT-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-CONTRACT-001#criterion.default
-    - **id**: default
-  - **verification**: REQ-CONTRACT-001#binding.proof-default-default/target.owner-1

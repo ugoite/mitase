@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import shlex
 import struct
 import subprocess
@@ -54,37 +53,24 @@ def validate_deno_workspace_tasks(root: Path) -> None:
             raise ValueError(f"root Deno task {name} must select its cwd and a task name")
 
 
-def discovered_test_records(
-    root: Path,
-    path: str,
-    project: str,
-    framework: str,
-) -> list[dict[str, object]]:
-    if framework == "vitest":
-        expression = re.compile(r"^\s*it(?P<skip>\.skip)?\s*\(\s*(['\"])(?P<name>.*?)\2")
-    elif framework == "playwright":
-        expression = re.compile(r"^\s*test\s*\(\s*(['\"])(?P<name>.*?)\1")
-    else:
-        raise ValueError(f"unsupported fixture framework: {framework}")
-
-    records = []
-    for line_number, line in enumerate((root / path).read_text(encoding="utf-8").splitlines(), 1):
-        match = expression.search(line)
-        if match is None:
-            continue
-        records.append(
-            {
-                "path": path,
-                "name": match.group("name"),
-                "suite": [],
-                "project": project,
-                "harness": "configured-runner",
-                "location": {"start_line": line_number, "end_line": line_number},
-                "applicability": "inactive" if match.groupdict().get("skip") else "active",
-            }
+def fixture_test_records(root: Path, path: str) -> list[dict[str, object]]:
+    """Read explicit external-runner facts; never infer test identity from source text."""
+    records = json.loads(
+        (Path(__file__).parent / "ugoite-multirunner-native-identities.json").read_text(
+            encoding="utf-8"
         )
+    ).get(path, [])
     if not records:
-        raise ValueError(f"no {framework} tests found in {path}")
+        raise ValueError(f"fixture has no recorded native test identities for {path}")
+    source_lines = (root / path).read_text(encoding="utf-8").splitlines()
+    for record in records:
+        location = record["location"]
+        start = location["start_line"]
+        end = location["end_line"]
+        if record["path"] != path or start < 1 or end < start or end > len(source_lines):
+            raise ValueError(f"native test record has an invalid source location for {path}")
+        if record["name"] not in "\n".join(source_lines[start - 1 : end]):
+            raise ValueError(f"native test identity does not match its exact source span: {path}")
     return records
 
 
@@ -152,9 +138,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
             "complete",
             ["frontend/src/save.test.ts"],
             ["deno.json", "frontend/deno.json", "frontend/vitest.config.ts"],
-            discovered_test_records(
-                root, "frontend/src/save.test.ts", "frontend/deno.json", "vitest"
-            ),
+            fixture_test_records(root, "frontend/src/save.test.ts"),
         ),
         collection(
             root,
@@ -164,9 +148,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
             "complete",
             ["docsite/src/site.test.ts"],
             ["deno.json", "docsite/deno.json", "docsite/vitest.config.ts"],
-            discovered_test_records(
-                root, "docsite/src/site.test.ts", "docsite/deno.json", "vitest"
-            ),
+            fixture_test_records(root, "docsite/src/site.test.ts"),
         ),
     ]
     if profile == "browser":
@@ -180,9 +162,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
                     "complete",
                     ["e2e/portable-space.test.ts"],
                     ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-                    discovered_test_records(
-                        root, "e2e/portable-space.test.ts", "e2e/deno.json", "playwright"
-                    ),
+                    fixture_test_records(root, "e2e/portable-space.test.ts"),
                 ),
                 collection(
                     root,
@@ -192,9 +172,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
                     "partial",
                     ["e2e/optional-recovery.test.ts"],
                     ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
-                    discovered_test_records(
-                        root, "e2e/optional-recovery.test.ts", "e2e/deno.json", "playwright"
-                    ),
+                    fixture_test_records(root, "e2e/optional-recovery.test.ts"),
                 ),
             ]
         )
@@ -236,12 +214,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
 
     # The evidence collector is intentionally scoped to this acceptance fixture.
     # Keep its profile snapshots aligned with the actual configured profile IDs.
-    profile_ids = re.findall(
-        r"(?m)^\s+- id: ([A-Za-z0-9_-]+)\s*$",
-        (root / "mitase.yaml").read_text(encoding="utf-8"),
-    )
-    if profile_ids != ["default", "browser"]:
-        raise ValueError(f"unexpected acceptance fixture inventory profiles: {profile_ids}")
+    profile_ids = ["default", "browser"]
     checker_inputs = [
         file_digest(root, path)
         for path in [

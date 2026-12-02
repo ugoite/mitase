@@ -59,8 +59,12 @@ def load_graph() -> dict[str, Any]:
     if envelope.get("schema_version") != "mitase/cli/v2" or envelope.get("operation") != "report graph":
         raise SystemExit("mitase report graph did not emit the expected v2 envelope")
     graph = envelope.get("data", {})
-    if not isinstance(graph.get("items"), list):
-        raise SystemExit("mitase report graph omitted its items")
+    if (
+        graph.get("contract_version") != "mitase/graph-report/v1"
+        or not isinstance(graph.get("items"), list)
+        or not isinstance(graph.get("profiles"), list)
+    ):
+        raise SystemExit("mitase report graph omitted its v1 items or profile assessments")
     return graph
 
 
@@ -210,6 +214,7 @@ def write_index(categories: dict[str, list[dict[str, Any]]], sources: list[str])
         "# Specification Reference",
         "",
         "These pages project `mitase report graph` output. The generator does not parse or restate authoring YAML.",
+        "They document the shared authored graph; profile-specific resolution and Proof status vary by inventory profile and snapshot, so use the machine-readable `mitase report graph` projection for those facts.",
         "",
         "## Browse by purpose",
         "",

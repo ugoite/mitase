@@ -33,13 +33,11 @@ description: "Requirement from the canonical semantic graph."
   - **role**: verification
   - **targets**:
     - **adapter**: rust
-      - **artifact**: rust:tests/cli.rs::test::&#123;"provider":"rust","name":"generated_spec_reference_projects_every_canonical_graph_item","harness":"Cargo.toml::cli"&#125;
       - **claims**:
         - **kind**: verifies
           - **proof**:
             - **criterion**: REQ-DOCS-001#criterion.default
             - **id**: default
-      - **current**: True
       - **id**: REQ-DOCS-001#binding.proof-default-default/target.owner-1
       - **lifecycle**: present
       - **path**: tests/cli.rs
@@ -54,7 +52,6 @@ description: "Requirement from the canonical semantic graph."
     - FEAT-DOCS-001#binding.facet-documentation/target.generated-index
   - **kind**: documentation
   - **statement**: Every canonical specification source has a current generated reference page and index entry.
-  - **verification**: declared
   - **verification_targets**:
     - REQ-DOCS-001#binding.proof-default-default/target.owner-1
 
@@ -68,28 +65,7 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-DOCS-001#criterion.default
   - **targets**:
     - REQ-DOCS-001#binding.proof-default-default/target.owner-1
-- **relation**: implementation-targets
-  - **source**: REQ-DOCS-001#criterion.default
-  - **targets**:
-    - FEAT-DOCS-001#binding.facet-documentation/target.generated-index
-- **relation**: verification-targets
-  - **source**: REQ-DOCS-001#criterion.default
-  - **targets**:
-    - REQ-DOCS-001#binding.proof-default-default/target.owner-1
 
 ## Status
 
 - implemented
-
-## Verification Claims
-
-- **assessment**:
-    - **proof**:
-      - **criterion**: REQ-DOCS-001#criterion.default
-      - **id**: default
-    - **status**: valid
-    - **verification**: REQ-DOCS-001#binding.proof-default-default/target.owner-1
-  - **proof**:
-    - **criterion**: REQ-DOCS-001#criterion.default
-    - **id**: default
-  - **verification**: REQ-DOCS-001#binding.proof-default-default/target.owner-1
