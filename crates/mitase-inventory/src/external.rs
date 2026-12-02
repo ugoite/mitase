@@ -1,6 +1,6 @@
 use super::{
     ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind, NativeTestIdentity,
-    SourceSpan,
+    SourceSpan, disambiguate_duplicate_native_tests,
 };
 use anyhow::{Context, Result, bail};
 use mitase_spec_model::{ExactSelector, RepoPath};
@@ -283,14 +283,16 @@ impl ExternalTestInventory {
         let mut units = Vec::new();
         let mut checker_evidence = Vec::new();
         let mut scopes = Vec::new();
-        let mut identities = BTreeSet::new();
         for collection in &selected.collections {
             for record in &collection.tests {
-                let unit = record_to_unit(root, collection, record)?;
-                if !identities.insert(unit.identity.clone()) {
-                    bail!("external test inventory repeats identity {}", unit.identity);
-                }
-                units.push(unit);
+                units.push(record_to_unit(root, collection, record)?);
+            }
+        }
+        disambiguate_duplicate_native_tests(&mut units);
+        let mut identities = BTreeSet::new();
+        for unit in &units {
+            if !identities.insert(unit.identity.clone()) {
+                bail!("external test inventory repeats identity {}", unit.identity);
             }
         }
         for required in required_scopes {
@@ -494,6 +496,8 @@ fn validate_collection(collection: &ExternalTestCollection) -> Result<()> {
             test.suite.clone(),
             test.project.clone(),
             test.harness.clone(),
+            test.location.start_line,
+            test.location.end_line,
         );
         if !identities.insert(key) {
             bail!("external test collection contains duplicate native identities");
@@ -1034,6 +1038,95 @@ mod tests {
         assert_eq!(unit.reachability, ArtifactReachability::Active);
         assert_eq!(unit.span.line_start, 1);
         assert_eq!(unit.span.line_end, 3);
+    }
+
+    #[test]
+    fn repeated_native_labels_keep_stable_ordered_identities_and_exact_locations() {
+        let temp = tempdir().unwrap();
+        let source = concat!(
+            "describe('save', () => {\n",
+            "  it('returns the saved value', () => {});\n",
+            "  it('returns the saved value', () => {});\n",
+            "});\n",
+        );
+        fs::create_dir_all(temp.path().join("frontend")).unwrap();
+        fs::write(temp.path().join("frontend/save.test.ts"), source).unwrap();
+        fs::write(
+            temp.path().join("frontend/vitest.config.ts"),
+            b"export default {};\n",
+        )
+        .unwrap();
+        let mut external_inventory = inventory("frontend/save.test.ts", source);
+        let first = &mut external_inventory.snapshots[0].collections[0].tests[0];
+        first.location = InventoryTestLocation {
+            start_line: 2,
+            end_line: 2,
+        };
+        let mut second = first.clone();
+        second.location = InventoryTestLocation {
+            start_line: 3,
+            end_line: 3,
+        };
+        external_inventory.snapshots[0].collections[0]
+            .tests
+            .push(second);
+
+        let sources = BTreeSet::from([RepoPath::new("frontend/save.test.ts").unwrap()]);
+        let resolved = external_inventory
+            .resolve(temp.path(), "default", None, &sources, &[], |_| false)
+            .expect("different native declarations remain exact and distinct");
+        assert_eq!(resolved.units.len(), 2);
+        assert_ne!(resolved.units[0].identity, resolved.units[1].identity);
+        assert_eq!(resolved.units[0].native_test, resolved.units[1].native_test);
+        assert_ne!(
+            resolved.units[0].span.line_start,
+            resolved.units[1].span.line_start
+        );
+
+        let original_identities = resolved
+            .units
+            .iter()
+            .map(|unit| unit.identity.clone())
+            .collect::<BTreeSet<_>>();
+        let shifted_source = format!("// line shift\n{source}");
+        fs::write(temp.path().join("frontend/save.test.ts"), &shifted_source).unwrap();
+        let mut shifted_inventory = inventory("frontend/save.test.ts", &shifted_source);
+        let first = &mut shifted_inventory.snapshots[0].collections[0].tests[0];
+        first.location = InventoryTestLocation {
+            start_line: 3,
+            end_line: 3,
+        };
+        let mut second = first.clone();
+        second.location = InventoryTestLocation {
+            start_line: 4,
+            end_line: 4,
+        };
+        shifted_inventory.snapshots[0].collections[0]
+            .tests
+            .push(second);
+        let shifted = shifted_inventory
+            .resolve(temp.path(), "default", None, &sources, &[], |_| false)
+            .expect("line movement preserves the declarations' relative order");
+        let shifted_identities = shifted
+            .units
+            .iter()
+            .map(|unit| unit.identity.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(original_identities, shifted_identities);
+
+        external_inventory.snapshots[0].collections[0].tests[1].location =
+            external_inventory.snapshots[0].collections[0].tests[0].location;
+        assert!(external_inventory.validate().is_err());
+        external_inventory.snapshots[0].collections[0].tests[1].location = InventoryTestLocation {
+            start_line: 2,
+            end_line: 3,
+        };
+        assert!(external_inventory.validate().is_ok());
+        assert!(
+            external_inventory
+                .resolve(temp.path(), "default", None, &sources, &[], |_| false)
+                .is_err()
+        );
     }
 
     #[test]

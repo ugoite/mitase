@@ -348,6 +348,10 @@ pub struct TestQualifiers {
     /// more than one test provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
+    /// One-based declaration line, used only when the runner reports multiple
+    /// declarations with the same path, name, and other native qualifiers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 impl TestQualifiers {
@@ -356,6 +360,7 @@ impl TestQualifiers {
             && self.suite.is_empty()
             && self.project.is_none()
             && self.runner.is_none()
+            && self.line.is_none()
     }
 }
 

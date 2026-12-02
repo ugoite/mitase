@@ -49,6 +49,18 @@ declared test source file must sit under its collection root. Exact active
 identities from a selected collection can own a Proof, but the runner scope is
 reported as `selected-only`, never complete.
 
+When one runner reports the same native name and suite more than once in a
+source file, distinct one-based declaration start lines preserve each
+declaration. Mitase adds a
+deterministic declaration-order suffix to the internal identity only for those
+collisions, so moving the declarations without changing their order does not
+change their semantic identities. An authoring reference can use
+`&line=<start>` to select one exact declaration from the runner output. The
+line is a locator, not a way to infer collection completeness or test
+applicability. Two duplicate labels reported at the same start line cannot be
+distinguished by this selector and fail as ambiguous rather than receiving
+separate identities.
+
 The fingerprint is computed by sorting the snapshot's unique file records by
 repository path, then hashing each path length as an unsigned 64-bit
 big-endian integer, the UTF-8 path bytes, and the ASCII `sha256:` digest bytes.

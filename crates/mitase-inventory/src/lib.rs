@@ -228,6 +228,16 @@ fn resolve_test_from_tests_with_qualifiers(
         .filter(|test| test.identity == name)
         .collect::<Vec<_>>();
     let mut matches = name_matches;
+    if let Some(line) = qualifiers.line {
+        let before = matches.len();
+        matches.retain(|test| test.line_start == line);
+        if matches.is_empty() {
+            bail!("test {name} not found at line {line}");
+        }
+        if before == 1 && matches.len() == before {
+            bail!("line qualifier is unnecessary for test {name}");
+        }
+    }
     if !qualifiers.suite.is_empty() {
         let before = matches.len();
         matches.retain(|test| test.suite == qualifiers.suite);
@@ -2570,6 +2580,7 @@ pub fn union(
     for provider in providers {
         units.extend(provider.discover(context)?.units);
     }
+    disambiguate_duplicate_native_tests(&mut units);
     units.sort_by(|a, b| {
         (a.path.to_string_lossy(), a.identity.as_str())
             .cmp(&(b.path.to_string_lossy(), b.identity.as_str()))
@@ -2610,6 +2621,50 @@ pub fn union(
         }
     }
     Ok(units)
+}
+
+/// Keep repeated native labels distinct by declaration order after confirming
+/// that their declaration start lines differ. The internal identity remains
+/// stable when lines move; authoring uses the native source line only as an
+/// exact locator.
+pub(crate) fn disambiguate_duplicate_native_tests(units: &mut [ArtifactUnit]) {
+    let mut groups = BTreeMap::<String, Vec<usize>>::new();
+    for (index, unit) in units.iter().enumerate() {
+        let Some(native_test) = &unit.native_test else {
+            continue;
+        };
+        let key = serde_json::to_string(&(
+            unit.adapter.as_str(),
+            unit.path.to_string_lossy(),
+            native_test,
+        ))
+        .expect("native test identity is serializable");
+        groups.entry(key).or_default().push(index);
+    }
+
+    for indices in groups.values().filter(|indices| indices.len() > 1) {
+        let mut start_lines = BTreeSet::new();
+        let distinct_start_lines = indices
+            .iter()
+            .all(|index| start_lines.insert(units[*index].span.line_start));
+        if !distinct_start_lines {
+            continue;
+        }
+        let mut ordered = indices.clone();
+        ordered.sort_by_key(|index| {
+            let unit = &units[*index];
+            (
+                unit.span.line_start,
+                unit.span.line_end,
+                unit.identity.clone(),
+            )
+        });
+        for (ordinal, index) in ordered.into_iter().enumerate() {
+            units[index]
+                .identity
+                .push_str(&format!("[native-declaration:{}]", ordinal + 1));
+        }
+    }
 }
 
 /// The canonical inventory entry point. Every enabled provider in the active

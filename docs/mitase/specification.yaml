@@ -192,6 +192,23 @@ requirements:
         governed_by: [POL-RESOLUTION-001#rule.default]
         implements: spec:FEAT-INVENTORY-001#target.inventory-registry
         verifies: crates/mitase-inventory/src/lib.rs#test=tests::language_aware_profile_discovers_each_supported_semantic_boundary
+      duplicate-native-labels:
+        statement: Distinct runner declarations with the same native label remain distinct when their declaration start lines differ; same-start collisions remain ambiguous, and repeated evidence for one span is rejected.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements: spec:FEAT-INVENTORY-001#target.external-inventory
+        verifies: crates/mitase-inventory/src/external.rs#test=tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
+      line-qualifier-syntax:
+        statement: A test reference accepts a positive one-based line qualifier and rejects malformed or zero lines.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements:
+        - spec:FEAT-AUTHORING-001#target.exact-reference
+        - spec:FEAT-SPEC-MODEL-001#target.test-qualifiers
+        verifies: crates/mitase-authoring/src/lib.rs#test=tests::artifact_ref_qualifiers_are_typed_decoded_once_and_canonical
+      line-qualifier-resolution:
+        statement: A line qualifier selects one exact test declaration only when repeated native names make the unqualified reference ambiguous.
+        governed_by: [POL-RESOLUTION-001#rule.default]
+        implements: spec:FEAT-IDENTITY-001#target.target-resolver
+        verifies: crates/mitase-workspace/src/lib.rs#test=tests::test_selectors_resolve_native_javascript_tests_without_helper_symbols
       runner-scope-completeness:
         statement: Every configured dynamic runner scope is reported as complete or incomplete, and Standard versus Strict changes its severity without changing the assessed scope facts.
         governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
@@ -397,20 +414,24 @@ features:
   FEAT-AUTHORING-001:
     targets:
       authoring-normalize: crates/mitase-authoring/src/lib.rs#symbol=AuthoringDocument
+      exact-reference: crates/mitase-authoring/src/lib.rs#symbol=parse_artifact_ref
     facets:
       authoring:
       - authoring-normalize
+      - exact-reference
     description: Parse sparse authoring and derive the semantic graph without admitting empty normative statements.
   FEAT-SPEC-MODEL-001:
     targets:
       spec-document: crates/mitase-spec-model/src/lib.rs#symbol=SemanticDocument
       digest-format: crates/mitase-spec-model/src/lib.rs#symbol=format_sha256
       target-lifecycle: crates/mitase-spec-model/src/lib.rs#symbol=ArtifactTargetLifecycle
+      test-qualifiers: crates/mitase-spec-model/src/lib.rs#symbol=TestQualifiers
     facets:
       model:
       - spec-document
       - digest-format
       - target-lifecycle
+      - test-qualifiers
     owns:
     - crates/mitase-spec-model/src/lib.rs#module=lib::ArtifactTarget
     - crates/mitase-spec-model/src/lib.rs#module=lib::is_present_target_lifecycle
@@ -433,10 +454,12 @@ features:
     targets:
       inventory-registry: crates/mitase-inventory/src/lib.rs#symbol=InventoryRegistry
       semantic-diff: crates/mitase-inventory/src/lib.rs#symbol=semantic_diff
+      external-inventory: crates/mitase-inventory/src/external.rs
     facets:
       inventory:
       - inventory-registry
       - semantic-diff
+      - external-inventory
     owns:
     - crates/mitase-inventory/src/lib.rs
     - crates/mitase-inventory/Cargo.toml

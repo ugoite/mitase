@@ -241,6 +241,31 @@ not whole-repository Ugoite latency. Cold filesystem-cache runs and source
 parse counters were unavailable. Mitase does not add these measurements to
 routine CI or claim a Ugoite CI speedup.
 
+The official graph output size was also compared for the same authored
+multi-profile fixture and the same external inventory. The v0.3.2 release
+binary (`25c986fc2fce255ec8cbb445f4d4599ef4116929`) emitted only its active
+profile, while the all-profile candidate (`d94b8c2d45f1b43f5509bac6c5159fabfb4f0593`)
+included both `default` and `browser` assessment projections. Both outputs
+contain the same 12 graph items; the candidate reports the browser inventory
+as partial instead of presenting only the active default profile as complete.
+
+| Graph projection | Output bytes | Profiles | Inventory status |
+| --- | ---: | --- | --- |
+| v0.3.2 release | 76,915 | active profile only | complete |
+| all-profile candidate | 130,470 | `default`, `browser` | partial |
+
+The additional 53,555 bytes (69.6%) are the second profile's assessment and
+collection state, not duplicated authored graph items. This is an output-size
+observation, not a runtime regression measurement. The candidate comparison
+predates the native duplicate-label line qualifier added for the live Ugoite
+collection probe; that fixture has no duplicate native labels, so the
+qualifier does not change its graph projection. The captured outputs are
+generated JSON streams and are not checked in. Their SHA-256 digests were
+`7e837d77672cd150043ec0403a4b6a8976f17c1bf275f454671691488d5185e2` for the
+all-profile candidate and
+`9da173f07b0d109a971622fac90306870136db615947293380a22d964425380b` for the
+v0.3.2 release output.
+
 ## v0.3.3 live Ugoite runner collection probe
 
 On 2026-12-02, native collection was checked against clean Ugoite revision
@@ -253,14 +278,18 @@ tool tests were run and passed: 174 passed, 0 failed. These commands exercise
 the existing runner configuration and dynamic test names rather than a Mitase
 source parser.
 
-The captured runner outputs had these SHA-256 digests:
+Each retained gzip capture has a SHA-256 digest in the manifest; the
+normalizer checks the digest of the compressed bytes before parsing it. The
+original runner output streams are not retained, so these are not hashes of
+the original raw output bytes.
 
-| Collection | Output digest |
+| Retained capture | Compressed capture SHA-256 |
 | --- | --- |
-| Frontend Vitest JSON list | `b0024b53e0fee25c962db84b2aa86b9196a6488c8f77ab4d89a0d8747332d598` |
-| Docsite Vitest JSON list | `5c90277d2940c4491fd943f3d205249ab492d301acc2d53f3727363794118b36` |
-| Playwright JSON list | `8f051e569f9b63ca7fc435b5c90390be9b1cfd84331f0f75fec286d660f06bb9` |
-| Nextest JSON list (`ugoite-core`) | `6095fa4ba8a4d27de8519202a4d2482bf7b88e16582410e4b4b1903311731afb` |
+| Frontend Vitest JSON list | `63316f27f33d0c41ca60d3a902736e9cbbccdfd030da378ae128c9f2257d5d4f` |
+| Docsite Vitest JSON list | `03e67c9286ddeb2244bd302d8df230aaf58470f6c244008e945b79886c11c6ff` |
+| Playwright JSON list | `18b1e9b695517ded2400a670fa574c45de3cbe1318514274e4da2f709c0b8f27` |
+| Nextest JSON list (`ugoite-core`) | `998ccea97146a3c58afab2280cc4a57e5334b989823f9314ef6eb9ef5ae4a828` |
+| Deno tools JUnit report | `d502cf03990110a28d35641344ea0fefded4a8a85824a2e18e8229c913d03473` |
 
 This is a runner collection probe, not a full Ugoite migration or strict
 workspace acceptance: that revision still uses the pre-v3 authoring config.
@@ -271,6 +300,74 @@ explicit identity records and validates their source spans; it does not infer
 test names from source text and does not claim native collection by itself.
 Production Ugoite adoption must pass its own complete profile inventory and
 CI execution-result checks after its authoring migration. This probe did not
-compile/list the full Rust workspace or execute the Vitest, Playwright, or
-Nextest test bodies; the native listing and `ugoite-core` package sample are
-not a substitute for those adoption checks.
+list every Rust package or execute the Vitest, Playwright, or Nextest test
+bodies; the native listing and `ugoite-core` package sample are not a
+substitute for those adoption checks.
+
+For v0.3.3 acceptance, parsed runner outputs are retained as compressed,
+repository-relative captures with a manifest pinning the Ugoite revision,
+runner versions, collection scopes, and source/configuration digests. The
+release acceptance script normalizes the
+captures and runs negative controls that remove a declaration, replace one
+identity without changing the count, and introduce an unrepresented Playwright
+project. On the clean pinned checkout, a focused Mitase Inventory adapter
+recollected the Rust source identities with Cargo metadata and resolved the
+normalized external inventory against all listed source/configuration bytes:
+1,407 frontend Vitest, 8 Docsite Vitest, 173 Playwright, and 174 Deno test
+declarations resolved through four external runner scopes. The 55 Nextest
+identities were matched one-to-one to Mitase's native Rust Inventory and are
+not duplicated as external Rust records. Deno reports 174 passing tool tests;
+this required running those test bodies because the selected Deno task does not
+provide a collection-only listing. Vitest, Playwright, and Nextest listings do
+not execute their test bodies. This establishes native identity and source
+resolution for the pinned runner scopes, not a complete Ugoite specification
+migration, runtime test success for every suite, or a production CI speedup.
+
+The normalizer and focused Inventory adapter can be rerun from the repository
+root with a clean checkout at the pinned revision. Set `UGOITE_CHECKOUT` to
+that checkout, `RUST_INDEX` and `NORMALIZED_INVENTORY` to temporary output
+paths, then run:
+
+```sh
+cargo run --quiet \
+  --manifest-path scripts/acceptance/ugoite-native-inventory/Cargo.toml \
+  -- --workspace "$UGOITE_CHECKOUT" \
+  --output "$RUST_INDEX"
+python3 scripts/acceptance/normalize-ugoite-native-inventory.py \
+  --workspace "$UGOITE_CHECKOUT" \
+  --rust-index "$RUST_INDEX" \
+  --negative-controls \
+  --output "$NORMALIZED_INVENTORY"
+cargo run --quiet \
+  --manifest-path scripts/acceptance/ugoite-native-inventory/Cargo.toml \
+  -- --workspace "$UGOITE_CHECKOUT" \
+  --inventory "$NORMALIZED_INVENTORY"
+```
+
+The helper resolves four external JS/TS runner scopes. Frontend Vitest,
+Docsite Vitest, and Playwright are full collections. The Deno `tools` scope is
+`SelectedOnly` because its existing task provides no collection-only mode and
+the 174 test bodies were run to obtain JUnit identities. The helper accepts
+exactly this one selected-only Deno scope and rejects missing, partial,
+unknown, or any unexpected selected-only scope. The 55 Nextest declarations
+are cross-checked against native Rust Inventory and are not added as external
+Rust records. This bounded probe establishes exact identities only for these
+declared scopes; it does not claim complete discovery across all Ugoite tests
+or profiles.
+
+The focused inventory-resolution adapter was then run in ten fresh processes
+against that same clean checkout and normalized inventory on Linux x86_64 with
+warm filesystem cache. Each process reran `cargo metadata --no-deps`, native
+Rust inventory discovery for the selected `ugoite-core` package, and external
+snapshot validation/resolution over 1,762 JS/TS/Deno declarations and 55 Rust
+declarations. Wall time was measured around the process; RSS is the maximum
+child high-water mark across the ten samples.
+
+| Workload | Runs | Wall p50 | Wall p95 (nearest rank) | Maximum RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Native inventory discovery and exact external resolution | 10 | 0.575 s | 0.690 s | 28,780 KiB |
+
+This measures inventory resolution only. It does not include a migrated
+Ugoite semantic graph, a full Mitase `check`, cold cache, test-body execution,
+or a before/after baseline, so it is not evidence of end-to-end latency or a
+CI speedup. The complete Ugoite adoption check remains a Ugoite-side gate.

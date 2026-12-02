@@ -1576,6 +1576,8 @@ fn artifact_unit_matches_selector(unit: &ArtifactUnit, selector: &Selector) -> b
                             || native.harness.as_deref() == qualifiers.harness.as_deref())
                         && (qualifiers.runner.is_none()
                             || native.provider == qualifiers.runner.as_deref().unwrap_or_default())
+                        && (qualifiers.line.is_none()
+                            || unit.span.line_start == qualifiers.line.unwrap_or_default())
                 })
         }
         Selector::Check { name } => {
@@ -2373,7 +2375,8 @@ fn matching_inventory_unit<'a>(
         && (!qualifiers.suite.is_empty()
             || qualifiers.project.is_some()
             || qualifiers.harness.is_some()
-            || qualifiers.runner.is_some())
+            || qualifiers.runner.is_some()
+            || qualifiers.line.is_some())
     {
         let unqualified = Selector::Test {
             name: name.clone(),
@@ -3724,6 +3727,66 @@ mod tests {
             &index.artifact_units,
         );
         assert!(matches!(ambiguous, ArtifactResolution::Ambiguous(_)));
+
+        fs::write(
+            tempdir.path().join("src/search.test.tsx"),
+            "import { describe, it } from 'vitest';\ndescribe('same', () => {\n  it(\"duplicate\", () => {});\n  it(\"duplicate\", () => {});\n  it(\"keyword-first\", () => {});\n});\n",
+        )
+        .expect("same-suite duplicate test source");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("same-suite workspace");
+        let index = workspace.index().expect("same-suite index");
+        let selector = |name: &str, line| Selector::Test {
+            name: name.into(),
+            qualifiers: mitase_spec_model::TestQualifiers {
+                line,
+                ..Default::default()
+            },
+        };
+        let exact_resolution = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "typescript",
+                "src/search.test.tsx",
+                selector("duplicate", Some(3)),
+            ),
+            &index.artifact_units,
+        );
+        let exact = exact_resolution
+            .resolved()
+            .expect("line qualifier selects one exact declaration");
+        assert_eq!(exact.line_start, 3);
+
+        let ambiguous = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "typescript",
+                "src/search.test.tsx",
+                selector("duplicate", None),
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(ambiguous, ArtifactResolution::Ambiguous(_)));
+        let missing_line = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "typescript",
+                "src/search.test.tsx",
+                selector("duplicate", Some(5)),
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(missing_line, ArtifactResolution::Unresolved(_)));
+
+        let unnecessary = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "typescript",
+                "src/search.test.tsx",
+                selector("keyword-first", Some(5)),
+            ),
+            &index.artifact_units,
+        );
+        assert!(matches!(unnecessary, ArtifactResolution::Unresolved(_)));
     }
 
     #[test]

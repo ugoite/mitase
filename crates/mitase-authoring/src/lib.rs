@@ -1246,7 +1246,10 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                 .ok_or_else(|| NormalizationError::Invalid {
                     message: format!("invalid artifact qualifier in {value}"),
                 })?;
-        if !matches!(key, "provider" | "harness" | "suite" | "project" | "runner") {
+        if !matches!(
+            key,
+            "provider" | "harness" | "suite" | "project" | "runner" | "line"
+        ) {
             return Err(NormalizationError::Invalid {
                 message: format!("unknown artifact qualifier {key} in {value}"),
             });
@@ -1361,11 +1364,31 @@ fn parse_artifact_ref(value: &str) -> Result<ArtifactRef, NormalizationError> {
                     message: "runner qualifier must not be empty".into(),
                 });
             }
+            let line = qualifiers
+                .get("line")
+                .map(|raw| {
+                    let decoded = percent_decode(raw)?;
+                    let line =
+                        decoded
+                            .parse::<usize>()
+                            .map_err(|_| NormalizationError::Invalid {
+                                message: "line qualifier must be a positive one-based integer"
+                                    .into(),
+                            })?;
+                    if line == 0 {
+                        return Err(NormalizationError::Invalid {
+                            message: "line qualifier must be a positive one-based integer".into(),
+                        });
+                    }
+                    Ok(line)
+                })
+                .transpose()?;
             TestQualifiers {
                 harness,
                 suite,
                 project,
                 runner,
+                line,
             }
         } else {
             TestQualifiers::default()
@@ -1496,6 +1519,10 @@ fn selector_key(selector: &ExactSelector) -> String {
             if let Some(runner) = &qualifiers.runner {
                 key.push_str("&runner=");
                 key.push_str(&percent_encode(runner));
+            }
+            if let Some(line) = qualifiers.line {
+                key.push_str("&line=");
+                key.push_str(&line.to_string());
             }
             key
         }
@@ -1997,6 +2024,20 @@ mod tests {
             parsed.canonical,
             "tests/save.test.ts#test=restores&runner=vitest"
         );
+
+        let parsed =
+            parse_artifact_ref("tests/save.test.ts#test=restores&suite=save&line=37&runner=Vitest")
+                .unwrap();
+        let ExactSelector::Test { qualifiers, .. } = &parsed.selector else {
+            panic!("native test selector")
+        };
+        assert_eq!(qualifiers.line, Some(37));
+        assert_eq!(
+            parsed.canonical,
+            "tests/save.test.ts#test=restores&suite=save&runner=vitest&line=37"
+        );
+        assert!(parse_artifact_ref("tests/save.test.ts#test=restores&line=0").is_err());
+        assert!(parse_artifact_ref("tests/save.test.ts#test=restores&line=next").is_err());
 
         let parsed = parse_artifact_ref("mise.toml#check=check:wasm:composition-parity").unwrap();
         assert_eq!(

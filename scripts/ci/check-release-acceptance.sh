@@ -217,6 +217,9 @@ case "$version" in
   0.3.*)
     echo "checking 0.3.x semantic acceptance for $version"
     python3 scripts/ci/check-v3-cutover-debt.py
+    python3 scripts/acceptance/normalize-ugoite-native-inventory.py \
+      --negative-controls \
+      --output "$tmp_dir/ugoite-native-inventory.json"
     run_mitase check .
     run_mitase check fixtures/acceptance/ugoite-current-ops-v3
     multirunner_fixture="fixtures/acceptance/ugoite-multirunner-v3"
