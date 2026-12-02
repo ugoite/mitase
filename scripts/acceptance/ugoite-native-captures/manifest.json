@@ -19,7 +19,6 @@
         "frontend/deno.json",
         "frontend/vitest.config.ts"
       ],
-      "native_output_sha256": "sha256:b0024b53e0fee25c962db84b2aa86b9196a6488c8f77ab4d89a0d8747332d598",
       "provider": "vitest",
       "provider_version": "5.1.1",
       "root": "frontend",
@@ -377,7 +376,6 @@
         "docsite/deno.json",
         "docsite/vitest.config.ts"
       ],
-      "native_output_sha256": "sha256:5c90277d2940c4491fd943f3d205249ab492d301acc2d53f3727363794118b36",
       "provider": "vitest",
       "provider_version": "5.1.1",
       "root": "docsite",
@@ -409,7 +407,6 @@
         "e2e/playwright.config.ts"
       ],
       "native_collection_duration_ms": 2275.986,
-      "native_output_sha256": "sha256:8f051e569f9b63ca7fc435b5c90390be9b1cfd84331f0f75fec286d660f06bb9",
       "provider": "playwright",
       "provider_version": "1.60.0",
       "root": "e2e",
@@ -533,7 +530,6 @@
         "crates/ugoite-core/Cargo.toml",
         "mise.toml"
       ],
-      "native_output_sha256": "sha256:6095fa4ba8a4d27de8519202a4d2482bf7b88e16582410e4b4b1903311731afb",
       "provider": "nextest",
       "provider_version": "0.9.143",
       "root": "crates/ugoite-core",
@@ -575,7 +571,6 @@
         "deno.json",
         "mise.toml"
       ],
-      "native_output_sha256": "sha256:b71cdeaecd7c2bc3373f1bd5319b027b229b24e695d9b600328002ee4d6aaaee",
       "provider": "deno",
       "provider_version": "2.9.8",
       "root": "tools",

@@ -245,12 +245,40 @@ fn verify_inventory(root: &Path, inventory_path: &Path, rust_units: &[ArtifactUn
     }
 
     if resolved.scopes.iter().any(|scope| {
-        scope.status == InventoryScopeStatus::Missing || scope.status == InventoryScopeStatus::Partial
+        matches!(
+            scope.status,
+            InventoryScopeStatus::Missing
+                | InventoryScopeStatus::Partial
+                | InventoryScopeStatus::Unknown
+        )
     }) {
-        bail!("a native collection scope resolved as missing or partial");
+        bail!("a native collection scope resolved as missing, partial, or unknown");
+    }
+    let selected_only = resolved
+        .scopes
+        .iter()
+        .filter(|scope| scope.status == InventoryScopeStatus::SelectedOnly)
+        .collect::<Vec<_>>();
+    if selected_only.len() != 1
+        || selected_only[0].provider != "deno"
+        || selected_only[0].scope.to_string_lossy() != "deno.json"
+        || selected_only[0]
+            .root
+            .as_ref()
+            .map(RepoPath::to_string_lossy)
+            .as_deref()
+            != Some("tools")
+        || resolved
+            .scopes
+            .iter()
+            .filter(|scope| scope.status == InventoryScopeStatus::Complete)
+            .count()
+            != 3
+    {
+        bail!("only the selected Deno tools collection may be SelectedOnly");
     }
     println!(
-        "resolved {} external declarations across {} JavaScript runner scopes; {} Rust declarations remain owned by Mitase's native Rust Inventory at {}",
+        "resolved {} external declarations across {} runner scopes (three Complete, Deno tools SelectedOnly); {} Rust declarations remain owned by Mitase's native Rust Inventory at {}",
         resolved.units.len(),
         resolved.scopes.len(),
         rust_units.len(),

@@ -193,7 +193,7 @@ requirements:
         implements: spec:FEAT-INVENTORY-001#target.inventory-registry
         verifies: crates/mitase-inventory/src/lib.rs#test=tests::language_aware_profile_discovers_each_supported_semantic_boundary
       duplicate-native-labels:
-        statement: Distinct runner declarations with the same native label remain distinct when their exact source spans differ, while repeated evidence for one span is rejected.
+        statement: Distinct runner declarations with the same native label remain distinct when their declaration start lines differ; same-start collisions remain ambiguous, and repeated evidence for one span is rejected.
         governed_by: [POL-RESOLUTION-001#rule.default]
         implements: spec:FEAT-INVENTORY-001#target.external-inventory
         verifies: crates/mitase-inventory/src/external.rs#test=tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations

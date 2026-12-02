@@ -234,7 +234,7 @@ fn resolve_test_from_tests_with_qualifiers(
         if matches.is_empty() {
             bail!("test {name} not found at line {line}");
         }
-        if matches.len() == before {
+        if before == 1 && matches.len() == before {
             bail!("line qualifier is unnecessary for test {name}");
         }
     }
@@ -2624,8 +2624,9 @@ pub fn union(
 }
 
 /// Keep repeated native labels distinct by declaration order after confirming
-/// that their source spans differ. The internal identity remains stable when
-/// lines move; authoring uses the native source line only as an exact locator.
+/// that their declaration start lines differ. The internal identity remains
+/// stable when lines move; authoring uses the native source line only as an
+/// exact locator.
 pub(crate) fn disambiguate_duplicate_native_tests(units: &mut [ArtifactUnit]) {
     let mut groups = BTreeMap::<String, Vec<usize>>::new();
     for (index, unit) in units.iter().enumerate() {
@@ -2642,12 +2643,11 @@ pub(crate) fn disambiguate_duplicate_native_tests(units: &mut [ArtifactUnit]) {
     }
 
     for indices in groups.values().filter(|indices| indices.len() > 1) {
-        let mut spans = BTreeSet::new();
-        let distinct_spans = indices.iter().all(|index| {
-            let unit = &units[*index];
-            spans.insert((unit.span.line_start, unit.span.line_end))
-        });
-        if !distinct_spans {
+        let mut start_lines = BTreeSet::new();
+        let distinct_start_lines = indices
+            .iter()
+            .all(|index| start_lines.insert(units[*index].span.line_start));
+        if !distinct_start_lines {
             continue;
         }
         let mut ordered = indices.clone();

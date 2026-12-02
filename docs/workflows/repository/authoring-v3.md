@@ -49,7 +49,7 @@ requirements:
 
 A target can be a path or an exact selector (`symbol`, `test`, `heading`, `operation`, `pointer`, or `marker`). Reserved characters in selector values use percent encoding. Paths are workspace-relative and cannot escape the repository. Extensions and selectors select the inventory adapter; duplicate or ambiguous identities fail closed.
 
-Native test selectors normally need only the runner-reported name. Add `&line=<one-based-line>` only when a runner assigns the same native name to multiple declarations in the same file and suite. The line comes from the runner's collected source location and resolves one declaration; it does not prove that the test applies or ran.
+Native test selectors normally need only the runner-reported name. Add `&line=<one-based-line>` only when a runner assigns the same native name to multiple declarations in the same file and suite. The line comes from the runner's collected source location and resolves one declaration only when each duplicate has a distinct start line; duplicates at the same start line remain ambiguous. A line locator does not prove that the test applies or ran.
 
 `implements` and `verifies` accept one exact reference or a non-empty list. Omitting either means that relationship is undeclared; names, directories, and test bodies are not used to guess it. `status: planned` is explicit and does not satisfy a current obligation. A target can use a detail mapping when it needs `lifecycle: absent` or an exact `generated_from` relation.
 

@@ -318,9 +318,6 @@ def normalize(manifest: dict[str, Any], rust_index: list[dict[str, Any]]) -> dic
         safe_repo_path(collection["scope"])
         if collection["completeness"] != "complete":
             raise AcceptanceError(f"{collection['id']} capture is not complete for its declared scope")
-        native_digest = collection.get("native_output_sha256")
-        if not isinstance(native_digest, str) or not native_digest.startswith("sha256:") or len(native_digest) != 71:
-            raise AcceptanceError(f"{collection['id']} lacks the recorded native-output digest")
         expected_selection = "full" if collection["provider"] in {"vitest", "playwright"} else "selected"
         if collection["selection"] != expected_selection:
             raise AcceptanceError(f"{collection['id']} does not have the declared native scope selection")

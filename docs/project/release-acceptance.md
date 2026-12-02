@@ -278,14 +278,18 @@ tool tests were run and passed: 174 passed, 0 failed. These commands exercise
 the existing runner configuration and dynamic test names rather than a Mitase
 source parser.
 
-The captured runner outputs had these SHA-256 digests:
+Each retained gzip capture has a SHA-256 digest in the manifest; the
+normalizer checks the digest of the compressed bytes before parsing it. The
+original runner output streams are not retained, so these are not hashes of
+the original raw output bytes.
 
-| Collection | Output digest |
+| Retained capture | Compressed capture SHA-256 |
 | --- | --- |
-| Frontend Vitest JSON list | `b0024b53e0fee25c962db84b2aa86b9196a6488c8f77ab4d89a0d8747332d598` |
-| Docsite Vitest JSON list | `5c90277d2940c4491fd943f3d205249ab492d301acc2d53f3727363794118b36` |
-| Playwright JSON list | `8f051e569f9b63ca7fc435b5c90390be9b1cfd84331f0f75fec286d660f06bb9` |
-| Nextest JSON list (`ugoite-core`) | `6095fa4ba8a4d27de8519202a4d2482bf7b88e16582410e4b4b1903311731afb` |
+| Frontend Vitest JSON list | `63316f27f33d0c41ca60d3a902736e9cbbccdfd030da378ae128c9f2257d5d4f` |
+| Docsite Vitest JSON list | `03e67c9286ddeb2244bd302d8df230aaf58470f6c244008e945b79886c11c6ff` |
+| Playwright JSON list | `18b1e9b695517ded2400a670fa574c45de3cbe1318514274e4da2f709c0b8f27` |
+| Nextest JSON list (`ugoite-core`) | `998ccea97146a3c58afab2280cc4a57e5334b989823f9314ef6eb9ef5ae4a828` |
+| Deno tools JUnit report | `d502cf03990110a28d35641344ea0fefded4a8a85824a2e18e8229c913d03473` |
 
 This is a runner collection probe, not a full Ugoite migration or strict
 workspace acceptance: that revision still uses the pre-v3 authoring config.
@@ -300,10 +304,10 @@ list every Rust package or execute the Vitest, Playwright, or Nextest test
 bodies; the native listing and `ugoite-core` package sample are not a
 substitute for those adoption checks.
 
-For v0.3.3 acceptance, the runner outputs are retained as compressed,
+For v0.3.3 acceptance, parsed runner outputs are retained as compressed,
 repository-relative captures with a manifest pinning the Ugoite revision,
-runner versions, collection scopes, source/configuration digests, and the
-original native-output digests. The release acceptance script normalizes the
+runner versions, collection scopes, and source/configuration digests. The
+release acceptance script normalizes the
 captures and runs negative controls that remove a declaration, replace one
 identity without changing the count, and introduce an unrepresented Playwright
 project. On the clean pinned checkout, a focused Mitase Inventory adapter
@@ -318,6 +322,32 @@ provide a collection-only listing. Vitest, Playwright, and Nextest listings do
 not execute their test bodies. This establishes native identity and source
 resolution for the pinned runner scopes, not a complete Ugoite specification
 migration, runtime test success for every suite, or a production CI speedup.
+
+The normalizer and focused Inventory adapter can be rerun from the repository
+root with a clean checkout at the pinned revision. Set `UGOITE_CHECKOUT` to
+that checkout and `NORMALIZED_INVENTORY` to a temporary output path, then run:
+
+```sh
+python3 scripts/acceptance/normalize-ugoite-native-inventory.py \
+  --workspace "$UGOITE_CHECKOUT" \
+  --negative-controls \
+  --output "$NORMALIZED_INVENTORY"
+cargo run --quiet \
+  --manifest-path scripts/acceptance/ugoite-native-inventory/Cargo.toml \
+  -- --workspace "$UGOITE_CHECKOUT" \
+  --inventory "$NORMALIZED_INVENTORY"
+```
+
+The helper resolves four external JS/TS runner scopes. Frontend Vitest,
+Docsite Vitest, and Playwright are full collections. The Deno `tools` scope is
+`SelectedOnly` because its existing task provides no collection-only mode and
+the 174 test bodies were run to obtain JUnit identities. The helper accepts
+exactly this one selected-only Deno scope and rejects missing, partial,
+unknown, or any unexpected selected-only scope. The 55 Nextest declarations
+are cross-checked against native Rust Inventory and are not added as external
+Rust records. This bounded probe establishes exact identities only for these
+declared scopes; it does not claim complete discovery across all Ugoite tests
+or profiles.
 
 The focused inventory-resolution adapter was then run in ten fresh processes
 against that same clean checkout and normalized inventory on Linux x86_64 with

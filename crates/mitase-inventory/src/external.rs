@@ -1117,6 +1117,16 @@ mod tests {
         external_inventory.snapshots[0].collections[0].tests[1].location =
             external_inventory.snapshots[0].collections[0].tests[0].location;
         assert!(external_inventory.validate().is_err());
+        external_inventory.snapshots[0].collections[0].tests[1].location = InventoryTestLocation {
+            start_line: 2,
+            end_line: 3,
+        };
+        assert!(external_inventory.validate().is_ok());
+        assert!(
+            external_inventory
+                .resolve(temp.path(), "default", None, &sources, &[], |_| false)
+                .is_err()
+        );
     }
 
     #[test]
