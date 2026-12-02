@@ -1,0 +1,717 @@
+[
+  {
+    "end_line": 1139,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::query_semantic_fingerprint_includes_scalar_or_table_return_shape",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1096
+  },
+  {
+    "end_line": 1197,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::resolves_text_template_into_ordered_rust_segments_and_dependencies",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1141
+  },
+  {
+    "end_line": 2864,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::batch_deduplicates_requested_ids_and_can_select_only_invalidated_queries",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2806
+  },
+  {
+    "end_line": 2700,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::batch_order_is_dependency_deterministic_and_independent_of_input_order",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2629
+  },
+  {
+    "end_line": 2900,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::batch_rejects_unknown_and_non_query_ids_without_partial_results",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2866
+  },
+  {
+    "end_line": 2988,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::batch_request_failures_are_atomic_and_preserve_scalar_table_bounds",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2902
+  },
+  {
+    "end_line": 1707,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::compiled_requests_keep_selected_form_identity_guards",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1649
+  },
+  {
+    "end_line": 2261,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::compiles_inline_sql_with_explicit_names_and_typed_values",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2188
+  },
+  {
+    "end_line": 2517,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::composition_sql_lint_diagnostic_reaches_core_with_variable_and_source_range",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2489
+  },
+  {
+    "end_line": 2804,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::deferred_query_handoff_uses_fresh_value_and_preserves_snapshot_identity",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2702
+  },
+  {
+    "end_line": 2556,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::enforces_query_and_parameter_byte_bounds",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2519
+  },
+  {
+    "end_line": 1860,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::inline_sql_templates_normalize_for_execution_and_result_source_validation",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1824
+  },
+  {
+    "end_line": 2296,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::missing_values_and_type_mismatches_are_stable",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2263
+  },
+  {
+    "end_line": 2347,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::nullable_and_unsupported_parameter_types_fail_or_bind_explicitly",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2298
+  },
+  {
+    "end_line": 1897,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::planned_nullable_column_cannot_satisfy_a_required_scalar_descriptor",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1862
+  },
+  {
+    "end_line": 2487,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::rejects_invalid_query_definition_identity_and_argument_duplicates",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2443
+  },
+  {
+    "end_line": 2441,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::rejects_invalid_values_without_coercion",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2410
+  },
+  {
+    "end_line": 2575,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::rejects_non_query_graph_nodes",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2558
+  },
+  {
+    "end_line": 2094,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::scalar_probe_rejects_continuations_and_stale_execution_pages",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2039
+  },
+  {
+    "end_line": 2037,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::scalar_results_never_choose_a_first_row_or_column",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1969
+  },
+  {
+    "end_line": 2408,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::sql_parameter_type_mapping_is_shared_and_explicit",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2394
+  },
+  {
+    "end_line": 2392,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::sql_result_columns_keep_portable_rules_and_engine_limits",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2349
+  },
+  {
+    "end_line": 1967,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::validates_inline_planner_schema_before_exposing_scalar_values",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1899
+  },
+  {
+    "end_line": 2186,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::validates_table_result_columns_and_types_from_planner_schema",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2096
+  },
+  {
+    "end_line": 2627,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::validates_the_graph_and_query_identity_at_the_public_boundary",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/composition_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 2577
+  },
+  {
+    "end_line": 701,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::all_forms_projection_rejects_property_fields",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 685
+  },
+  {
+    "end_line": 727,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::field_capability_comes_from_entry_query_field_kind",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 703
+  },
+  {
+    "end_line": 759,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::field_capability_preserves_typed_operator_boundaries",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 729
+  },
+  {
+    "end_line": 683,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::projection_does_not_change_query_fingerprint",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 671
+  },
+  {
+    "end_line": 669,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::property_fields_require_form_scope",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 658
+  },
+  {
+    "end_line": 812,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::signed_cursor_rejects_tampering_and_detects_auth_changes",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 778
+  },
+  {
+    "end_line": 776,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::text_search_field_contract_excludes_only_non_scalar_columns",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/entry_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 761
+  },
+  {
+    "end_line": 302,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::asset_context_required_is_an_additive_forbidden_code",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/error.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 291
+  },
+  {
+    "end_line": 263,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::empty_and_whitespace_queries_are_rejected_before_search",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 256
+  },
+  {
+    "end_line": 254,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::explicit_aggregate_policies_keep_name_matching_separate_from_user_sql_registry",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 248
+  },
+  {
+    "end_line": 276,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::normal_query_is_accepted",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 272
+  },
+  {
+    "end_line": 270,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::oversized_query_is_rejected_at_admission",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 265
+  },
+  {
+    "end_line": 246,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::read_only_aggregate_policy_filters_function_classes",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 227
+  },
+  {
+    "end_line": 902,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::continuation_round_trips_and_rejects_tampering",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 840
+  },
+  {
+    "end_line": 1062,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::exact_integer_values_are_opt_in_and_omitted_by_default",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1041
+  },
+  {
+    "end_line": 735,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::form_binding_guards_are_rejected_for_exact_saved_sql_and_fingerprint_pages",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 686
+  },
+  {
+    "end_line": 1039,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::internal_execution_coordinates_do_not_change_the_public_page_shape",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 1017
+  },
+  {
+    "end_line": 1015,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::result_schema_is_backward_compatible_and_round_trips",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 904
+  },
+  {
+    "end_line": 684,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::sql_query_plan_requires_a_query_or_exact_saved_revision",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 658
+  },
+  {
+    "end_line": 838,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::ugoite_core",
+      "name": "tests::typed_count_fingerprint_normalizes_float_transport_but_preserves_page_coordinates",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/src/sql_query.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 737
+  },
+  {
+    "end_line": 454,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "evaluation_accepts_only_the_compiled_table_continuation_request",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 420
+  },
+  {
+    "end_line": 418,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "evaluation_rejects_requests_with_unbound_parameters_or_stale_snapshot_ids",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 337
+  },
+  {
+    "end_line": 257,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "omitted_nullable_sql_cells_are_restored_as_null_for_graph_results",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 213
+  },
+  {
+    "end_line": 211,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "only_descriptor_validated_query_values_reach_the_complete_preview",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 111
+  },
+  {
+    "end_line": 335,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "requested_queries_expand_dependencies_and_reject_unselected_or_unknown_nodes",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 259
+  },
+  {
+    "end_line": 752,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "selected_query_inputs_apply_complete_domain_value_constraints",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 671
+  },
+  {
+    "end_line": 669,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "selected_query_inputs_do_not_require_unrelated_inputs_but_keep_request_validation",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 570
+  },
+  {
+    "end_line": 791,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "selected_query_inputs_preserve_full_i64_values",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 754
+  },
+  {
+    "end_line": 568,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "table_pages_are_validated_and_keep_bounded_continuation_metadata",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 456
+  },
+  {
+    "end_line": 828,
+    "identity": {
+      "harness": "crates/ugoite-core/Cargo.toml::composition_query_evaluation",
+      "name": "unrelated_explicit_unset_does_not_restore_a_declared_default",
+      "provider": "rust"
+    },
+    "path": "crates/ugoite-core/tests/composition_query_evaluation.rs",
+    "reachability": {
+      "kind": "active"
+    },
+    "start_line": 793
+  }
+]

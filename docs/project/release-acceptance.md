@@ -241,6 +241,28 @@ not whole-repository Ugoite latency. Cold filesystem-cache runs and source
 parse counters were unavailable. Mitase does not add these measurements to
 routine CI or claim a Ugoite CI speedup.
 
+The official graph output size was also compared for the same authored
+multi-profile fixture and the same external inventory. The v0.3.2 release
+binary (`25c986fc2fce255ec8cbb445f4d4599ef4116929`) emitted only its active
+profile, while the all-profile candidate (`d94b8c2d45f1b43f5509bac6c5159fabfb4f0593`)
+included both `default` and `browser` assessment projections. Both outputs
+contain the same 12 graph items; the candidate reports the browser inventory
+as partial instead of presenting only the active default profile as complete.
+
+| Graph projection | Output bytes | Profiles | Inventory status |
+| --- | ---: | --- | --- |
+| v0.3.2 release | 76,915 | active profile only | complete |
+| all-profile candidate | 130,470 | `default`, `browser` | partial |
+
+The additional 53,555 bytes (69.6%) are the second profile's assessment and
+collection state, not duplicated authored graph items. This is an output-size
+observation, not a runtime regression measurement. The candidate comparison
+predates the native duplicate-label line qualifier added for the live Ugoite
+collection probe; that fixture has no duplicate native labels, so the
+qualifier does not change its graph projection. The captured outputs are
+available from the acceptance run; they are not checked in as generated
+artifacts.
+
 ## v0.3.3 live Ugoite runner collection probe
 
 On 2026-12-02, native collection was checked against clean Ugoite revision
@@ -271,6 +293,42 @@ explicit identity records and validates their source spans; it does not infer
 test names from source text and does not claim native collection by itself.
 Production Ugoite adoption must pass its own complete profile inventory and
 CI execution-result checks after its authoring migration. This probe did not
-compile/list the full Rust workspace or execute the Vitest, Playwright, or
-Nextest test bodies; the native listing and `ugoite-core` package sample are
-not a substitute for those adoption checks.
+list every Rust package or execute the Vitest, Playwright, or Nextest test
+bodies; the native listing and `ugoite-core` package sample are not a
+substitute for those adoption checks.
+
+For v0.3.3 acceptance, the runner outputs are retained as compressed,
+repository-relative captures with a manifest pinning the Ugoite revision,
+runner versions, collection scopes, source/configuration digests, and the
+original native-output digests. The release acceptance script normalizes the
+captures and runs negative controls that remove a declaration, replace one
+identity without changing the count, and introduce an unrepresented Playwright
+project. On the clean pinned checkout, a focused Mitase Inventory adapter
+recollected the Rust source identities with Cargo metadata and resolved the
+normalized external inventory against all listed source/configuration bytes:
+1,407 frontend Vitest, 8 Docsite Vitest, 173 Playwright, and 174 Deno test
+declarations resolved through four external runner scopes. The 55 Nextest
+identities were matched one-to-one to Mitase's native Rust Inventory and are
+not duplicated as external Rust records. Deno reports 174 passing tool tests;
+this required running those test bodies because the selected Deno task does not
+provide a collection-only listing. Vitest, Playwright, and Nextest listings do
+not execute their test bodies. This establishes native identity and source
+resolution for the pinned runner scopes, not a complete Ugoite specification
+migration, runtime test success for every suite, or a production CI speedup.
+
+The focused inventory-resolution adapter was then run in ten fresh processes
+against that same clean checkout and normalized inventory on Linux x86_64 with
+warm filesystem cache. Each process reran `cargo metadata --no-deps`, native
+Rust inventory discovery for the selected `ugoite-core` package, and external
+snapshot validation/resolution over 1,762 JS/TS/Deno declarations and 55 Rust
+declarations. Wall time was measured around the process; RSS is the maximum
+child high-water mark across the ten samples.
+
+| Workload | Runs | Wall p50 | Wall p95 (nearest rank) | Maximum RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Native inventory discovery and exact external resolution | 10 | 0.575 s | 0.690 s | 28,780 KiB |
+
+This measures inventory resolution only. It does not include a migrated
+Ugoite semantic graph, a full Mitase `check`, cold cache, test-body execution,
+or a before/after baseline, so it is not evidence of end-to-end latency or a
+CI speedup. The complete Ugoite adoption check remains a Ugoite-side gate.

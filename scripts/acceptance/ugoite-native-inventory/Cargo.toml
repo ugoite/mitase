@@ -1,0 +1,15 @@
+[package]
+name = "mitase-ugoite-native-inventory"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1.0.100"
+mitase-inventory = { path = "../../../crates/mitase-inventory" }
+mitase-project-model = { path = "../../../crates/mitase-project-model" }
+mitase-spec-model = { path = "../../../crates/mitase-spec-model" }
+serde_json = "1.0.150"
+serde_yaml = "0.9.34"
