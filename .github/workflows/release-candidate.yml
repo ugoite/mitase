@@ -359,10 +359,10 @@ jobs:
           candidate_id="$(python3 -c 'import json; print(json.load(open("target/candidate-manifest.json"))["candidate_id"])')"
           echo "candidate_id=$candidate_id" >>"$GITHUB_OUTPUT"
           {
-            echo "### Mitase release candidate"
-            echo "- version: `$VERSION`"
-            echo "- source SHA: `$SOURCE_SHA`"
-            echo "- candidate ID: `$candidate_id`"
+            printf '%s\n' '### Mitase release candidate'
+            printf '%s\n' "- version: \`$VERSION\`"
+            printf '%s\n' "- source SHA: \`$SOURCE_SHA\`"
+            printf '%s\n' "- candidate ID: \`$candidate_id\`"
           } >>"$GITHUB_STEP_SUMMARY"
 
       - name: Assemble candidate bundle

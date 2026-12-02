@@ -16,6 +16,10 @@ Discover active artifact units through profile-selected providers.
 ## Authored Relations
 
 - **relation**: satisfies
+  - **source**: FEAT-INVENTORY-001#binding.facet-inventory/target.external-inventory
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.duplicate-native-labels
+- **relation**: satisfies
   - **source**: FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
   - **targets**:
     - REQ-INVENTORY-001#criterion.inventory-discovery
@@ -54,6 +58,15 @@ Discover active artifact units through profile-selected providers.
   - **responsibility**: (empty)
   - **role**: implementation
   - **targets**:
+    - **adapter**: declared
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+          - **kind**: satisfies
+      - **id**: FEAT-INVENTORY-001#binding.facet-inventory/target.external-inventory
+      - **lifecycle**: present
+      - **path**: crates/mitase-inventory/src/external.rs
+      - **selector**:
+        - **kind**: file
     - **adapter**: rust
       - **claims**:
         - **criterion**: REQ-INVENTORY-001#criterion.inventory-discovery

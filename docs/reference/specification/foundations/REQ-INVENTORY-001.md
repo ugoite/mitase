@@ -10,15 +10,21 @@ description: "Requirement from the canonical semantic graph."
 ## Anchors
 
 - REQ-INVENTORY-001#criterion.checker-evidence-projection
+- REQ-INVENTORY-001#criterion.duplicate-native-labels
 - REQ-INVENTORY-001#criterion.inventory-discovery
 - REQ-INVENTORY-001#criterion.language-aware-inventory
+- REQ-INVENTORY-001#criterion.line-qualifier-resolution
+- REQ-INVENTORY-001#criterion.line-qualifier-syntax
 - REQ-INVENTORY-001#criterion.profile-projection
 - REQ-INVENTORY-001#criterion.runner-scope-completeness
 - REQ-INVENTORY-001#criterion.semantic-diff
 - REQ-INVENTORY-001#criterion.stable-identity
 - REQ-INVENTORY-001#binding.proof-checker-evidence-projection-default
+- REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default
 - REQ-INVENTORY-001#binding.proof-inventory-discovery-default
 - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default
+- REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default
+- REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default
 - REQ-INVENTORY-001#binding.proof-profile-projection-default
 - REQ-INVENTORY-001#binding.proof-runner-scope-completeness-default
 - REQ-INVENTORY-001#binding.proof-semantic-diff-default
@@ -32,11 +38,23 @@ description: "Requirement from the canonical semantic graph."
     - POL-EVIDENCE-001#rule.default
     - POL-RELATION-001#rule.default
 - **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+  - **targets**:
+    - POL-RESOLUTION-001#rule.default
+- **relation**: governed-by
   - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
   - **targets**:
     - POL-RESOLUTION-001#rule.default
 - **relation**: governed-by
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
+  - **targets**:
+    - POL-RESOLUTION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+  - **targets**:
+    - POL-RESOLUTION-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
   - **targets**:
     - POL-RESOLUTION-001#rule.default
 - **relation**: governed-by
@@ -62,6 +80,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-INVENTORY-001#criterion.checker-evidence-projection/proof.default
 - **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.duplicate-native-labels/proof.default
+- **relation**: verifies
   - **source**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
   - **targets**:
     - REQ-INVENTORY-001#criterion.inventory-discovery/proof.default
@@ -69,6 +91,14 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
   - **targets**:
     - REQ-INVENTORY-001#criterion.language-aware-inventory/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.line-qualifier-resolution/proof.default
+- **relation**: verifies
+  - **source**: REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default/target.owner-1
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.line-qualifier-syntax/proof.default
 - **relation**: verifies
   - **source**: REQ-INVENTORY-001#binding.proof-profile-projection-default/target.owner-1
   - **targets**:
@@ -108,6 +138,25 @@ description: "Requirement from the canonical semantic graph."
         - **kind**: test
         - **name**: ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
 - **facet**: (empty)
+  - **id**: REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+            - **id**: default
+      - **id**: REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-inventory/src/external.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
+- **facet**: (empty)
   - **id**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default
   - **owns**:
     - (empty list)
@@ -145,6 +194,44 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: tests::language_aware_profile_discovers_each_supported_semantic_boundary
+- **facet**: (empty)
+  - **id**: REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+            - **id**: default
+      - **id**: REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-workspace/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::test_selectors_resolve_native_javascript_tests_without_helper_symbols
+- **facet**: (empty)
+  - **id**: REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+            - **id**: default
+      - **id**: REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: crates/mitase-authoring/src/lib.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: tests::artifact_ref_qualifiers_are_typed_decoded_once_and_canonical
 - **facet**: (empty)
   - **id**: REQ-INVENTORY-001#binding.proof-profile-projection-default
   - **owns**:
@@ -231,6 +318,13 @@ description: "Requirement from the canonical semantic graph."
   - **statement**: The graph preserves each registered checker task with its exact source entrypoint and distinguishes a directly corroborated script path from a collector-supplied relation.
   - **verification_targets**:
     - REQ-INVENTORY-001#binding.proof-checker-evidence-projection-default/target.owner-1
+- **id**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+  - **implementation_targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.external-inventory
+  - **kind**: behavior
+  - **statement**: Distinct runner declarations with the same native label remain distinct when their declaration start lines differ; same-start collisions remain ambiguous, and repeated evidence for one span is rejected.
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default/target.owner-1
 - **id**: REQ-INVENTORY-001#criterion.inventory-discovery
   - **implementation_targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
@@ -245,6 +339,21 @@ description: "Requirement from the canonical semantic graph."
   - **statement**: Rust, JavaScript, TypeScript, OpenAPI, Markdown, JSON, YAML, and JSON Schema providers expose language-aware semantic identities from the active inventory profile.
   - **verification_targets**:
     - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **id**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+  - **implementation_targets**:
+    - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+  - **kind**: behavior
+  - **statement**: A line qualifier selects one exact test declaration only when repeated native names make the unqualified reference ambiguous.
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default/target.owner-1
+- **id**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+  - **implementation_targets**:
+    - FEAT-AUTHORING-001#binding.facet-authoring/target.exact-reference
+    - FEAT-SPEC-MODEL-001#binding.facet-model/target.test-qualifiers
+  - **kind**: behavior
+  - **statement**: A test reference accepts a positive one-based line qualifier and rejects malformed or zero lines.
+  - **verification_targets**:
+    - REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default/target.owner-1
 - **id**: REQ-INVENTORY-001#criterion.profile-projection
   - **implementation_targets**:
     - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.change-validate
@@ -282,6 +391,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - FEAT-CLI-001#binding.facet-cli/target.graph-assessment
 - **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+  - **targets**:
+    - FEAT-INVENTORY-001#binding.facet-inventory/target.external-inventory
+- **relation**: catalog-implementation-targets
   - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
@@ -289,6 +402,15 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
   - **targets**:
     - FEAT-INVENTORY-001#binding.facet-inventory/target.inventory-registry
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+  - **targets**:
+    - FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+  - **targets**:
+    - FEAT-AUTHORING-001#binding.facet-authoring/target.exact-reference
+    - FEAT-SPEC-MODEL-001#binding.facet-model/target.test-qualifiers
 - **relation**: catalog-implementation-targets
   - **source**: REQ-INVENTORY-001#criterion.profile-projection
   - **targets**:
@@ -311,6 +433,10 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - REQ-INVENTORY-001#binding.proof-checker-evidence-projection-default/target.owner-1
 - **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.duplicate-native-labels
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-duplicate-native-labels-default/target.owner-1
+- **relation**: catalog-verification-targets
   - **source**: REQ-INVENTORY-001#criterion.inventory-discovery
   - **targets**:
     - REQ-INVENTORY-001#binding.proof-inventory-discovery-default/target.owner-1
@@ -318,6 +444,14 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-INVENTORY-001#criterion.language-aware-inventory
   - **targets**:
     - REQ-INVENTORY-001#binding.proof-language-aware-inventory-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-line-qualifier-resolution-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+  - **targets**:
+    - REQ-INVENTORY-001#binding.proof-line-qualifier-syntax-default/target.owner-1
 - **relation**: catalog-verification-targets
   - **source**: REQ-INVENTORY-001#criterion.profile-projection
   - **targets**:

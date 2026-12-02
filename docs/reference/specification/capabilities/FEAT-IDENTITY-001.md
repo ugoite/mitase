@@ -22,6 +22,10 @@ Resolve one exact editable or observable artifact target per identity.
 - **relation**: satisfies
   - **source**: FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
   - **targets**:
+    - REQ-INVENTORY-001#criterion.line-qualifier-resolution
+- **relation**: satisfies
+  - **source**: FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver
+  - **targets**:
     - REQ-RESOLUTION-001#criterion.exact-identity
 
 ## Bindings
@@ -132,6 +136,8 @@ Resolve one exact editable or observable artifact target per identity.
         - **name**: SpecWorkspace
     - **adapter**: rust
       - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.line-qualifier-resolution
+          - **kind**: satisfies
         - **criterion**: REQ-RESOLUTION-001#criterion.exact-identity
           - **kind**: satisfies
       - **id**: FEAT-IDENTITY-001#binding.facet-identity/target.target-resolver

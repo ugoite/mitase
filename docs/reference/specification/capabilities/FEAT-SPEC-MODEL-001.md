@@ -27,6 +27,10 @@ Provide the typed semantic specification model, including explicit present and a
   - **source**: FEAT-SPEC-MODEL-001#binding.facet-model/target.target-lifecycle
   - **targets**:
     - REQ-SPEC-MODEL-001#criterion.target-lifecycle
+- **relation**: satisfies
+  - **source**: FEAT-SPEC-MODEL-001#binding.facet-model/target.test-qualifiers
+  - **targets**:
+    - REQ-INVENTORY-001#criterion.line-qualifier-syntax
 
 ## Bindings
 
@@ -90,6 +94,16 @@ Provide the typed semantic specification model, including explicit present and a
       - **selector**:
         - **kind**: symbol
         - **name**: ArtifactTargetLifecycle
+    - **adapter**: rust
+      - **claims**:
+        - **criterion**: REQ-INVENTORY-001#criterion.line-qualifier-syntax
+          - **kind**: satisfies
+      - **id**: FEAT-SPEC-MODEL-001#binding.facet-model/target.test-qualifiers
+      - **lifecycle**: present
+      - **path**: crates/mitase-spec-model/src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: TestQualifiers
 
 ## Status
 
