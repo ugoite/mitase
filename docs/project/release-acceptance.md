@@ -325,11 +325,17 @@ migration, runtime test success for every suite, or a production CI speedup.
 
 The normalizer and focused Inventory adapter can be rerun from the repository
 root with a clean checkout at the pinned revision. Set `UGOITE_CHECKOUT` to
-that checkout and `NORMALIZED_INVENTORY` to a temporary output path, then run:
+that checkout, `RUST_INDEX` and `NORMALIZED_INVENTORY` to temporary output
+paths, then run:
 
 ```sh
+cargo run --quiet \
+  --manifest-path scripts/acceptance/ugoite-native-inventory/Cargo.toml \
+  -- --workspace "$UGOITE_CHECKOUT" \
+  --output "$RUST_INDEX"
 python3 scripts/acceptance/normalize-ugoite-native-inventory.py \
   --workspace "$UGOITE_CHECKOUT" \
+  --rust-index "$RUST_INDEX" \
   --negative-controls \
   --output "$NORMALIZED_INVENTORY"
 cargo run --quiet \
