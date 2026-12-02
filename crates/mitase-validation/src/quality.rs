@@ -13,12 +13,11 @@
 //! fix. Findings are Warning (Q001) or Info (Q005) prompts for the author, not
 //! proof that the specified meaning is wrong.
 
+use super::{ContractBoundaryIdentity, ProofAssessment};
 use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, Location, ReadOnlyHint, RelatedLocation, RelationRef,
 };
-use mitase_spec_model::{
-    Contract, ContractKind, ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor,
-};
+use mitase_spec_model::{ItemStatus, LocalAnchorKind, SemanticDocument, SpecAnchor};
 use mitase_workspace::{SpecIndex, SpecWorkspace};
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
@@ -99,12 +98,13 @@ fn anchor_subject(anchor: &SpecAnchor) -> DiagnosticSubject {
 pub(crate) fn validate_quality(
     workspace: &SpecWorkspace,
     index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     out: &mut Vec<Diagnostic>,
 ) {
     validate_layer_echo(index, out);
     validate_redundant_rule_description(workspace, out);
     validate_fragmented_requirement(workspace, index, out);
-    validate_duplicate_obligation(index, out);
+    validate_duplicate_obligation(index, proof_assessment, out);
     validate_one_off_policy(index, out);
 }
 
@@ -748,7 +748,11 @@ fn validate_one_off_policy(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
 /// share one exact current implementation identity.
 /// A common Policy is useful context when present, but sparse authoring makes
 /// it optional and it does not decide whether the duplication is structural.
-fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
+fn validate_duplicate_obligation(
+    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut groups: BTreeMap<String, Vec<SpecAnchor>> = BTreeMap::new();
     for (anchor, value) in &index.anchors {
         let mitase_workspace::AnchorValue::Criterion(criterion) = value else {
@@ -811,7 +815,7 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
                 let Some(shared_target) = shared_target else {
                     continue;
                 };
-                if has_distinct_guaranteed_contracts(index, first, second) {
+                if has_distinct_guaranteed_contracts(proof_assessment, first, second) {
                     continue;
                 }
                 let mut diagnostic = Diagnostic::warning(
@@ -874,62 +878,30 @@ fn validate_duplicate_obligation(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Distinct, unique Contracts are independent guarantee boundaries only when
-/// their resolved structure differs. Contract IDs alone cannot excuse a
-/// duplicate: aliases are compared by canonical artifact identity, and a
-/// copied Contract with a new ID still has the same boundary.
+/// Distinct canonical boundaries can explain equal Criteria only when each
+/// has exactly one fully resolved guaranteed boundary. Contract IDs and
+/// declaration aliases do not affect that identity.
 fn has_distinct_guaranteed_contracts(
-    index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
     first: &SpecAnchor,
     second: &SpecAnchor,
 ) -> bool {
-    type ContractBoundary = (ContractKind, String, Vec<(String, String)>);
-
-    fn unique_current_contract<'a>(
-        index: &'a SpecIndex,
+    fn unique_boundary<'a>(
+        proof_assessment: &'a ProofAssessment,
         criterion: &SpecAnchor,
-    ) -> Option<(&'a SpecAnchor, &'a Contract)> {
-        let mut contracts = index.contracts.iter().filter_map(|(anchor, contract)| {
-            (index.item_status.get(&anchor.item) == Some(&ItemStatus::Implemented)
-                && contract.guarantees.contains(criterion))
-            .then_some((anchor, contract))
-        });
-        let contract = contracts.next()?;
-        contracts.next().is_none().then_some(contract)
-    }
-
-    fn resolved_boundary(index: &SpecIndex, contract: &Contract) -> Option<ContractBoundary> {
-        let source = index.target_to_artifact.get(&contract.source)?.clone();
-        let mut participants = contract
-            .participants
-            .iter()
-            .map(|participant| {
-                Some((
-                    participant.role.clone(),
-                    index.target_to_artifact.get(&participant.target)?.clone(),
-                ))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        participants.sort();
-        Some((contract.kind, source, participants))
+    ) -> Option<&'a ContractBoundaryIdentity> {
+        let boundaries = proof_assessment.contract_boundaries.get(criterion)?;
+        if !boundaries.unresolved.is_empty() || boundaries.resolved.len() != 1 {
+            return None;
+        }
+        boundaries.resolved.keys().next()
     }
 
     match (
-        unique_current_contract(index, first),
-        unique_current_contract(index, second),
+        unique_boundary(proof_assessment, first),
+        unique_boundary(proof_assessment, second),
     ) {
-        (Some((first_anchor, first_contract)), Some((second_anchor, second_contract)))
-            if first_anchor != second_anchor =>
-        {
-            matches!(
-                (
-                    resolved_boundary(index, first_contract),
-                    resolved_boundary(index, second_contract)
-                ),
-                (Some(first_boundary), Some(second_boundary))
-                    if first_boundary != second_boundary
-            )
-        }
+        (Some(first_boundary), Some(second_boundary)) => first_boundary != second_boundary,
         _ => false,
     }
 }
@@ -1170,7 +1142,8 @@ mod tests {
             members.push(anchor);
         }
         let mut out = Vec::new();
-        validate_duplicate_obligation(&index, &mut out);
+        let proof_assessment = ProofAssessment::evaluate(&index);
+        validate_duplicate_obligation(&index, &proof_assessment, &mut out);
         assert_eq!(out.len(), MEMBERS * (MEMBERS - 1) / 2);
         assert!(
             out.iter()
