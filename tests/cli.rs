@@ -504,10 +504,9 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .env("MITASE_TEST_INVENTORY", &inventory_path)
         .output()
         .unwrap();
-    assert_eq!(
-        check.status.code(),
-        Some(1),
-        "strict must fail the configured partial Playwright scope: {}",
+    assert!(
+        check.status.success(),
+        "complete native collections should pass strict through the normal CLI: {}",
         String::from_utf8_lossy(&check.stdout)
     );
     let check: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
@@ -517,15 +516,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .iter()
         .filter(|diagnostic| diagnostic["code"] == "MITASE-INVENTORY-002")
         .collect::<Vec<_>>();
-    assert_eq!(incomplete_scopes.len(), 1, "{check:#}");
-    assert_eq!(incomplete_scopes[0]["severity"], "error");
-    assert!(
-        incomplete_scopes[0]["evidence"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["kind"] == "inventory-profile" && entry["value"] == "browser")
-    );
+    assert!(incomplete_scopes.is_empty(), "{check:#}");
     let unclaimed = check["diagnostics"]
         .as_array()
         .unwrap()
@@ -534,10 +525,10 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .collect::<Vec<_>>();
     assert_eq!(
         unclaimed.len(),
-        2,
+        3,
         "shared unclaimed identities are deduplicated across profiles"
     );
-    for profile in ["browser", "default"] {
+    for (profile, expected_count) in [("browser", 3), ("default", 2)] {
         assert_eq!(
             unclaimed
                 .iter()
@@ -549,7 +540,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
                     })
                 })
                 .count(),
-            2,
+            expected_count,
             "unclaimed native-test findings identify the profile they describe"
         );
     }
@@ -557,23 +548,34 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     assert_eq!(profiles.len(), 2, "every configured profile is evaluated");
     assert_eq!(profiles[0]["profile"], "browser");
     assert_eq!(profiles[1]["profile"], "default");
-    assert_eq!(profiles[0]["completeness"], "partial");
-    assert_eq!(profiles[0]["scopes"].as_array().unwrap().len(), 3);
+    assert_eq!(profiles[0]["completeness"], "complete");
+    assert_eq!(profiles[0]["scopes"].as_array().unwrap().len(), 4);
     assert!(
         profiles[0]["scopes"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|scope| { scope["provider"] == "playwright" && scope["status"] == "partial" })
+            .all(|scope| scope["status"] == "complete")
     );
     assert_eq!(profiles[1]["completeness"], "complete");
-    assert_eq!(profiles[1]["scopes"].as_array().unwrap().len(), 2);
+    assert_eq!(profiles[1]["scopes"].as_array().unwrap().len(), 3);
     assert!(
         profiles[1]["scopes"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|scope| { scope["provider"] == "vitest" && scope["status"] == "complete" })
+            .all(|scope| scope["status"] == "complete")
+    );
+    assert!(
+        profiles[1]["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| {
+                scope["provider"] == "deno"
+                    && scope["scope"] == "deno.json"
+                    && scope["root"] == "tools"
+            })
     );
 
     let graph = Command::cargo_bin("mitase")
@@ -589,21 +591,28 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         String::from_utf8_lossy(&graph.stderr)
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
-    assert_eq!(graph["status"], "partial");
+    assert_eq!(graph["status"], "complete");
     assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v1");
     assert_eq!(graph["data"]["active_profile"], "default");
     let profiles = graph["data"]["profiles"].as_array().unwrap();
     assert_eq!(profiles.len(), 2, "graph includes every configured profile");
     assert_eq!(profiles[0]["profile"], "browser");
     assert_eq!(profiles[1]["profile"], "default");
-    assert_eq!(profiles[0]["inventory"]["completeness"], "partial");
+    assert_eq!(profiles[0]["inventory"]["completeness"], "complete");
     assert_eq!(profiles[1]["inventory"]["completeness"], "complete");
     assert!(
         profiles[1]["inventory"]["scopes"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|scope| scope["provider"] == "vitest" && scope["status"] == "complete")
+            .all(|scope| scope["status"] == "complete")
+    );
+    assert!(
+        profiles[1]["inventory"]["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| scope["provider"] == "deno" && scope["status"] == "complete")
     );
     let default_profile = profiles
         .iter()
@@ -740,7 +749,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     );
     let browser_active_graph: serde_json::Value =
         serde_json::from_slice(&browser_active_graph.stdout).unwrap();
-    assert_eq!(browser_active_graph["status"], "partial");
+    assert_eq!(browser_active_graph["status"], "complete");
     assert_eq!(browser_active_graph["data"]["active_profile"], "browser");
     assert_eq!(
         browser_active_graph["data"]["profiles"], graph["data"]["profiles"],
@@ -754,7 +763,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .env("MITASE_TEST_INVENTORY", &inventory_path)
         .output()
         .unwrap();
-    assert_eq!(browser_active_check.status.code(), Some(1));
+    assert!(browser_active_check.status.success());
     let browser_active_check: serde_json::Value =
         serde_json::from_slice(&browser_active_check.stdout).unwrap();
     assert_eq!(

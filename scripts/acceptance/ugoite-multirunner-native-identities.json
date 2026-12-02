@@ -39,6 +39,17 @@
       "applicability": "active"
     }
   ],
+  "tools/state_test.ts": [
+    {
+      "path": "tools/state_test.ts",
+      "name": "stable-state",
+      "suite": [],
+      "project": "deno.json",
+      "harness": null,
+      "location": { "start_line": 3, "end_line": 7 },
+      "applicability": "active"
+    }
+  ],
   "e2e/portable-space.test.ts": [
     {
       "path": "e2e/portable-space.test.ts",

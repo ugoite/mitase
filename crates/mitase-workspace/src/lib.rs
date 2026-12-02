@@ -528,7 +528,7 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
         overlays: BTreeMap::new(),
     };
     let mut units = InventoryRegistry::discover(&context, profile)?;
-    let required_scopes = required_external_inventory_scopes(&units);
+    let required_scopes = required_external_inventory_scopes(&context, profile, &units)?;
     let mut scopes = required_scopes
         .iter()
         .map(|required| InventoryScopeAssessment {
@@ -538,6 +538,7 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
             status: InventoryScopeStatus::Missing,
         })
         .collect::<Vec<_>>();
+    let mut checker_evidence = Vec::new();
     if let Some(external) = &workspace.external_test_inventory {
         let source_files = units
             .iter()
@@ -558,12 +559,7 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
         scopes = resolved.scopes;
         units = merge_inventory_units(units, resolved.units)?;
         validate_checker_evidence(&units, &resolved.checker_evidence)?;
-        let checker_evidence = resolved.checker_evidence;
-        return Ok(WorkspaceInventory {
-            units,
-            scopes,
-            checker_evidence,
-        });
+        checker_evidence = resolved.checker_evidence;
     }
     let active_files = units
         .iter()
@@ -596,7 +592,7 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
     Ok(WorkspaceInventory {
         units,
         scopes,
-        checker_evidence: Vec::new(),
+        checker_evidence,
     })
 }
 
@@ -4406,6 +4402,89 @@ mod tests {
             resolution.resolved().map(|target| target.identity.as_str()),
             Some(identity)
         );
+    }
+
+    #[test]
+    fn external_test_inventory_does_not_skip_explicit_marker_discovery() {
+        let tempdir = tempdir().expect("tempdir");
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).expect("spec dir");
+        fs::create_dir_all(tempdir.path().join("src")).expect("source dir");
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        typescript: { roots: [src] }\n",
+            ),
+        )
+        .expect("config");
+        let source = "export const api = 1;\n";
+        fs::write(tempdir.path().join("src/lib.ts"), source).expect("source");
+        fs::write(
+            tempdir.path().join("docs/mitase/specification.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-MARKER-001:\n",
+                "    statement: The fallback source remains exactly anchored.\n",
+                "    implements: spec:FEAT-MARKER-001#target.api\n",
+                "features:\n",
+                "  FEAT-MARKER-001:\n",
+                "    targets:\n",
+                "      api: src/lib.ts#marker=export%20const%20api%20%3D%201%3B\n",
+            ),
+        )
+        .expect("authoring document");
+
+        let without_external = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let without_index = without_external.index().expect("index");
+        let marker_identity = without_index
+            .artifact_units
+            .iter()
+            .find(|unit| unit.kind == ArtifactUnitKind::Marker)
+            .expect("explicit marker inventory")
+            .identity
+            .clone();
+
+        let revision = "0123456789012345678901234567890123456789";
+        let inventory = ExternalTestInventory {
+            schema: mitase_inventory::INVENTORY_SNAPSHOT_SCHEMA.into(),
+            snapshots: vec![mitase_inventory::InventorySnapshot {
+                revision: revision.into(),
+                profile: "default".into(),
+                fingerprint: mitase_inventory::inventory_snapshot_fingerprint(&[])
+                    .expect("empty snapshot fingerprint"),
+                collections: Vec::new(),
+                checkers: Vec::new(),
+            }],
+        };
+        let with_external = SpecWorkspace::load_with_test_inventory(
+            tempdir.path(),
+            Some(inventory),
+            Some(revision.into()),
+        )
+        .expect("workspace with empty external collection");
+        let with_index = with_external.index().expect("index");
+        assert!(
+            with_index
+                .artifact_units
+                .iter()
+                .any(|unit| unit.identity == marker_identity)
+        );
+
+        let ordinary_without = without_index
+            .artifact_units
+            .iter()
+            .filter(|unit| unit.kind != ArtifactUnitKind::Marker)
+            .map(|unit| unit.identity.clone())
+            .collect::<BTreeSet<_>>();
+        let ordinary_with = with_index
+            .artifact_units
+            .iter()
+            .filter(|unit| unit.kind != ArtifactUnitKind::Marker)
+            .map(|unit| unit.identity.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(ordinary_with, ordinary_without);
     }
 
     #[test]

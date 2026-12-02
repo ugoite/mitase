@@ -13,7 +13,9 @@
 //! fix. Findings are Warning (Q001) or Info (Q005) prompts for the author, not
 //! proof that the specified meaning is wrong.
 
-use super::{ContractBoundaryIdentity, ProofAssessment};
+use super::{
+    ContractBoundaryIdentity, ProofAssessment, contract_boundary::artifact_boundaries_overlap,
+};
 use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, Location, ReadOnlyHint, RelatedLocation, RelationRef,
 };
@@ -745,7 +747,7 @@ fn validate_one_off_policy(index: &SpecIndex, out: &mut Vec<Diagnostic>) {
 }
 
 /// Q004 Duplicate Obligation: Criteria state the same normative text and
-/// share one exact current implementation identity.
+/// overlap on one current implementation boundary.
 /// A common Policy is useful context when present, but sparse authoring makes
 /// it optional and it does not decide whether the duplication is structural.
 fn validate_duplicate_obligation(
@@ -808,21 +810,18 @@ fn validate_duplicate_obligation(
                     .next()
                     .cloned()
                     .cloned();
-                let shared_target = current_implementation_identities(index, first)
-                    .intersection(&current_implementation_identities(index, second))
-                    .next()
-                    .cloned();
-                let Some(shared_target) = shared_target else {
+                let Some(shared_target) = shared_implementation_boundary(index, first, second)
+                else {
                     continue;
                 };
-                if has_distinct_guaranteed_contracts(proof_assessment, first, second) {
+                if has_distinct_guaranteed_contracts(index, proof_assessment, first, second) {
                     continue;
                 }
                 let mut diagnostic = Diagnostic::warning(
                     "MITASE-QUALITY-004",
                     format!(
-                        "Criteria {first} and {second} express the same normative text with the \
-                         same current implementation identity"
+                        "Criteria {first} and {second} express the same normative text on the \
+                         same or nested current implementation boundary"
                     ),
                     item_path(index, first),
                 );
@@ -852,7 +851,7 @@ fn validate_duplicate_obligation(
                         value: "true".into(),
                     },
                     Evidence {
-                        kind: "common_implementation_target".into(),
+                        kind: "shared_implementation_boundary".into(),
                         value: shared_target,
                     },
                 ];
@@ -882,6 +881,7 @@ fn validate_duplicate_obligation(
 /// has exactly one fully resolved guaranteed boundary. Contract IDs and
 /// declaration aliases do not affect that identity.
 fn has_distinct_guaranteed_contracts(
+    index: &SpecIndex,
     proof_assessment: &ProofAssessment,
     first: &SpecAnchor,
     second: &SpecAnchor,
@@ -902,10 +902,33 @@ fn has_distinct_guaranteed_contracts(
         unique_boundary(proof_assessment, second),
     ) {
         (Some(first_boundary), Some(second_boundary)) => {
-            first_boundary.is_independent_from(second_boundary)
+            first_boundary.is_independent_from_in(second_boundary, index)
         }
         _ => false,
     }
+}
+
+fn shared_implementation_boundary(
+    index: &SpecIndex,
+    first: &SpecAnchor,
+    second: &SpecAnchor,
+) -> Option<String> {
+    let first_identities = current_implementation_identities(index, first);
+    let second_identities = current_implementation_identities(index, second);
+    first_identities.iter().find_map(|first_identity| {
+        second_identities
+            .iter()
+            .find(|second_identity| {
+                artifact_boundaries_overlap(index, first_identity, second_identity)
+            })
+            .map(|second_identity| {
+                if first_identity == second_identity {
+                    first_identity.clone()
+                } else {
+                    format!("{first_identity} contains or is contained by {second_identity}")
+                }
+            })
+    })
 }
 
 #[cfg(test)]

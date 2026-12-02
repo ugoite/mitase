@@ -40,7 +40,8 @@ entrypoint whose static identity and current contents Mitase can verify.
    source entrypoints to current repository bytes. Stale, excluded, escaping,
    malformed, or ambiguous evidence is rejected. Configured Vitest and
    Playwright scopes are derived from discovered runner configuration files;
-   an absent collection is reported as `missing`, not complete. Partial or
+   direct Deno test scopes are derived from `deno.json` and `deno.jsonc` tasks
+   and their statically bounded arguments. An absent collection is reported as `missing`, not complete. Partial or
    unknown test evidence cannot become an active Proof owner. A selected
    collection may resolve an exact active owner, but its scope remains
    `selected-only`.
@@ -60,7 +61,13 @@ entrypoint whose static identity and current contents Mitase can verify.
 5. Dynamic runner configuration remains outside Mitase. The snapshot contract
    does not require a particular runner, CI platform, collector implementation,
    or repository-specific adapter. Unresolved discovery must be reported as
-   partial or unknown rather than treated as complete.
+   partial or unknown rather than treated as complete. Required scopes are
+   derived from repository manifests; exact collections and identities are
+   reported by the native collector. Input digests bind declared inputs but
+   cannot prove that no applicable test was omitted. `complete` remains a
+   trusted collector assertion, and CI is responsible for validating the
+   collection command and result. Inventory completeness does not assert that
+   tests were executed or passed.
 6. Every configured runner scope is assessed from the resolved snapshot. A
    `complete` scope is accepted; `missing`, `selected-only`, `partial`, and
    `unknown` each produce `MITASE-INVENTORY-002` (Warning in Standard, Error

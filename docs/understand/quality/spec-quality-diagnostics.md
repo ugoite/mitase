@@ -28,7 +28,7 @@ and LSP output. Mitase offers no automatic fix.
 | `MITASE-QUALITY-001` | Layer Echo | A Criterion's direct `governed_by` Policy rule `statement` and the Criterion `statement` are equal after conservative normalization, with sufficient length. | Warning |
 | `MITASE-QUALITY-002` | One-off Policy | A Policy shows at least 3 of 4 signs, including mandatory single downstream Criterion: (a) exactly one downstream Criterion, (b) shared concrete number, API, or file token, (c) high statement similarity, (d) strongly overlapping evidence and implementation targets. | Warning |
 | `MITASE-QUALITY-003` | Fragmented Requirement | A Requirement's Criterion–Feature bipartite graph has 5+ Criteria, 3+ connected components, the largest component holds 40% or fewer of the Criteria, and implementation relations are sufficiently resolved. | Warning |
-| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria have equal normalized normative text and share a current exact implementation identity, including sibling Criteria in one Requirement. A common Policy is optional context. Distinct, uniquely guaranteed current Contracts with structurally different resolved boundaries are not reported as duplicates; IDs and aliases alone do not distinguish them. | Standard: Warning; Strict: Error |
+| `MITASE-QUALITY-004` | Duplicate Obligation | Criteria have equal normalized normative text and share a current implementation boundary, including exact aliases and same-file nested scopes, including sibling Criteria in one Requirement. A common Policy is optional context. Distinct, uniquely guaranteed current Contracts with structurally different resolved boundaries are not reported as duplicates; IDs, roles, and aliases alone do not distinguish them. | Standard: Warning; Strict: Error |
 | `MITASE-QUALITY-005` | Redundant Rule Description | A non-empty Policy `description` equals one of its `rule.statement` values after normalization. | Info |
 
 ## Comparison rules
@@ -46,8 +46,9 @@ and LSP output. Mitase offers no automatic fix.
   `exposes` is never treated as `satisfies`. Planned, absent, or unresolved
   relations are never counted as independence; when relations are too sparse,
   the existing coverage diagnostics own the finding and Q003 stays silent.
-- Q004 requires exact normalized text and a shared current implementation
-  identity. It does not require a Policy layer that sparse authoring can
+- Q004 requires exact normalized text and a shared or nested current
+  implementation boundary derived from exact inventory identities and source
+  ranges. It does not infer cross-file delegation. It does not require a Policy layer that sparse authoring can
   legitimately omit. Separate, uniquely guaranteed current Contracts with
   different resolved kinds, sources, or participant identities establish
   independent guarantee boundaries. Contract IDs and target aliases alone
@@ -60,7 +61,7 @@ and LSP output. Mitase offers no automatic fix.
 
 Each diagnostic carries stable string key/value evidence (for example
 `normalized_statement_equal=true`, `governed_by=direct`, matched signs,
-reference counts, shared tokens or targets, component sizes and ratios,
+reference counts, shared tokens or implementation boundaries, component sizes and ratios,
 scores and thresholds where applicable). The primary location is the
 Criterion (Q001–Q004) or Policy (Q005) line and column; the related span is
 the counterpart anchor. File plus anchor identity is always preserved when an

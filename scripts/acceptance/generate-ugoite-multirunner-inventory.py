@@ -150,6 +150,16 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
             ["deno.json", "docsite/deno.json", "docsite/vitest.config.ts"],
             fixture_test_records(root, "docsite/src/site.test.ts"),
         ),
+        collection(
+            root,
+            "deno",
+            "2.9.8",
+            "tools",
+            "complete",
+            ["tools/state_test.ts"],
+            ["deno.json"],
+            fixture_test_records(root, "tools/state_test.ts"),
+        ),
     ]
     if profile == "browser":
         collections.extend(
@@ -169,7 +179,7 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
                     "playwright",
                     playwright_version,
                     "e2e",
-                    "partial",
+                    "complete",
                     ["e2e/optional-recovery.test.ts"],
                     ["deno.json", "e2e/deno.json", "e2e/playwright.config.ts"],
                     fixture_test_records(root, "e2e/optional-recovery.test.ts"),

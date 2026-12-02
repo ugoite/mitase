@@ -35,7 +35,10 @@ display text as additional obligations.
    implementation identity when the scope is a Criterion implementation.
    Target aliases for the same artifact and different references into the same
    Contract therefore resolve to the same boundary and cannot create extra
-   obligations.
+   obligations. During independence checks, exact implementation artifacts
+   from the same source file whose source ranges are equal or nested are one
+   structural boundary; sibling ranges remain distinct. Cross-file delegation
+   is not inferred without an explicit inventory relation.
 3. Observation text is explanatory only. Different text, proof IDs, owner
    identities, facets, or implementation counts cannot establish a distinct
    boundary. Two explicit Proofs resolving to one boundary are a fixed
@@ -49,11 +52,12 @@ display text as additional obligations.
    The facet report contract is `mitase/facet-projection-report/v5`, as amended
    by ADR 0010.
 6. `MITASE-QUALITY-004` is deterministic when normalized normative text is
-   equal and current implementation identities overlap. A common Policy is
-   optional diagnostic context, not a prerequisite. Contract independence is
-   determined by the canonical resolved source and participant artifact
-   identities, as amended by ADR 0010; labels and declaration structure do not
-   add boundaries. The same pairs are evaluated in Standard and Strict;
+   equal and current implementation boundaries are the same or nested within
+   one source range. A common Policy is optional diagnostic context, not a
+   prerequisite. Contract independence is determined by the canonical resolved
+   source and participant artifact identities, with same-file containment
+   handled as one boundary; labels and declaration structure do not add
+   boundaries. The same pairs are evaluated in Standard and Strict;
    Standard reports a warning and Strict an error. Heuristic quality findings
    remain advisory.
 7. No authoring field, runner command, execution result, `covers` relation, or
