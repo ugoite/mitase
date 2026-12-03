@@ -249,6 +249,9 @@ enum ReportCommand {
         workspace: PathBuf,
         #[arg(long, value_enum, default_value = "json")]
         format: ReportFormat,
+        /// Fail on proven validation-scope regressions or incomplete comparison evidence.
+        #[arg(long)]
+        gate: bool,
     },
     Facets {
         /// A feature ID (FEAT-*) or requirement criterion anchor (REQ-*#criterion.*).
@@ -340,7 +343,8 @@ fn run_report(args: ReportArgs) -> Result<i32> {
             head,
             workspace,
             format,
-        } => run_report_pr(&base, &head, &workspace, format),
+            gate,
+        } => run_report_pr(&base, &head, &workspace, format, gate),
         ReportCommand::Facets {
             source,
             workspace,
@@ -393,7 +397,13 @@ fn run_report_facets(source: &str, workspace: &Path, format: ReportFormat) -> Re
     Ok(0)
 }
 
-fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat) -> Result<i32> {
+fn run_report_pr(
+    base: &str,
+    head: &str,
+    workspace: &Path,
+    format: ReportFormat,
+    gate: bool,
+) -> Result<i32> {
     let repo = git_output(workspace, &["rev-parse", "--show-toplevel"])?;
     let repo = PathBuf::from(String::from_utf8(repo)?.trim());
     let base_sha = resolve_commit(&repo, base)?;
@@ -427,7 +437,7 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
     let semantic_changes = base_index.as_ref().map_or_else(Vec::new, |base_index| {
         mitase_inventory::semantic_diff(&base_index.artifact_units, &head_index.artifact_units)
     });
-    let report = mitase_validation::pr_context::build_pr_context_report(
+    let mut report = mitase_validation::pr_context::build_pr_context_report(
         base_workspace
             .as_ref()
             .zip(base_index.as_ref())
@@ -450,10 +460,13 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
             "base uses a pre-v1 Mitase config; semantic changes from that snapshot are unavailable",
         ),
     );
+    if gate {
+        report.gate = Some(mitase_validation::pr_context::assess_pr_gate(&report));
+    }
     match format {
         ReportFormat::Json => print_json(
             "report pr",
-            if base_legacy || report.head_inventory_is_partial() {
+            if base_legacy || report.inventory_comparison_is_partial() {
                 AssessmentStatus::Partial
             } else {
                 AssessmentStatus::Complete
@@ -462,7 +475,17 @@ fn run_report_pr(base: &str, head: &str, workspace: &Path, format: ReportFormat)
         )?,
         ReportFormat::Markdown => print!("{}", pr_context::render_markdown(&report)),
     }
-    Ok(0)
+    Ok(
+        if report
+            .gate
+            .as_ref()
+            .is_some_and(|gate| gate.outcome != mitase_validation::pr_context::PrGateOutcome::Pass)
+        {
+            1
+        } else {
+            0
+        },
+    )
 }
 
 fn resolve_commit(repo: &Path, revision: &str) -> Result<String> {

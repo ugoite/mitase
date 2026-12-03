@@ -29,7 +29,7 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `normalize` | Derived schema-less semantic graph and authoring provenance. |
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
 | `report graph` | The canonical all-profile exchange projection described below. |
-| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, canonical Proof/owner transitions, and effective scope changes. |
+| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, canonical Proof/owner transitions, effective scope changes, and optional gate assessment. |
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
@@ -102,9 +102,13 @@ canonical boundary and owner identity changes remain visible even when the
 Criterion stays owned. Effective inventory scope, profile, root, exclusion,
 and validation severity reductions appear in `scope_changes`. An incomplete
 collection remains unknown evidence, not proof of absence. For the PR report,
-the JSON envelope `status` aggregates head-side inventory completeness across
-all configured profiles; a legacy base or any incomplete head profile makes
-it `partial`.
+the JSON envelope `status` aggregates required base/head inventory completeness
+across all configured profiles; a legacy base or an incomplete
+required base/head profile makes it `partial`. With `--gate`, `data.gate`
+contains `pass`, `fail`, or `incomplete`, with deterministic regressions,
+review-required changes, and evidence gaps in separate arrays. The process
+exits 1 for either `fail` or `incomplete`; without `--gate`, the report remains
+informational and exits 0 when generation succeeds.
 
 The read models use canonical specification identifiers and exact relation
 references. Arrays are deterministic for the same snapshot and arguments.

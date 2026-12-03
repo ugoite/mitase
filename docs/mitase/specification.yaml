@@ -317,10 +317,16 @@ requirements:
     implements: spec:FEAT-CHANGE-VALIDATION-001#target.change-validate
     verifies: crates/mitase-validation/src/lib.rs#test=tests::validate_reports_deleted_criterion_without_artifact_update
   REQ-PROFILE-REPORT-001:
-    statement: PR context reports configured-profile inventory completeness and identifies when a previously owned current Criterion loses its Proof state.
     governed_by: [POL-EVIDENCE-001#rule.default, POL-RELATION-001#rule.default]
-    implements: spec:FEAT-CHANGE-VALIDATION-001#target.profile-proof-report
-    verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
+    criteria:
+      profile-proof-state:
+        statement: PR context reports configured-profile inventory completeness and identifies when a previously owned current Criterion loses its Proof state.
+        implements: spec:FEAT-CHANGE-VALIDATION-001#target.profile-proof-report
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
+      regression-gate-assessment:
+        statement: The opt-in PR gate fails on proven current-Proof or validation-scope reductions and refuses to pass when a required base/head comparison is incomplete.
+        implements: spec:FEAT-CHANGE-VALIDATION-001#target.pr-regression-gate
+        verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
   REQ-QUALITY-001:
     criteria:
       duplicate-obligation-identity:
@@ -359,6 +365,10 @@ requirements:
         statement: The CLI reports proof gaps from every configured inventory profile and exposes profile completeness in JSON.
         implements: spec:FEAT-CLI-001#target.configured-profile-check
         verifies: tests/cli.rs#test=check_json_includes_validation_from_non_active_profiles
+      pr-regression-gate-cli:
+        statement: The opt-in PR gate presents the same gate result in JSON and Markdown and exits nonzero for a proven regression.
+        implements: spec:FEAT-CLI-001#target.pr-regression-gate
+        verifies: tests/cli.rs#test=pr_context_report_uses_explicit_commits_and_emits_json_and_markdown
   REQ-LSP-001:
     governed_by: [POL-GRAPH-001#rule.default]
     criteria:
@@ -513,10 +523,12 @@ features:
     targets:
       change-validate: crates/mitase-validation/src/lib.rs#symbol=validate
       profile-proof-report: crates/mitase-validation/src/pr_context.rs#symbol=compare_profile_proofs
+      pr-regression-gate: crates/mitase-validation/src/pr_context.rs#symbol=assess_pr_gate
     facets:
       validation:
       - change-validate
       - profile-proof-report
+      - pr-regression-gate
     owns:
     - crates/mitase-validation/src/lib.rs
     description: Validate changed artifacts against the canonical workspace and ownership.
@@ -533,12 +545,14 @@ features:
       graph-assessment: src/query.rs#symbol=GraphResult
       assessment-status: src/lib.rs#symbol=assessment_status
       configured-profile-check: src/lib.rs#symbol=run_check
+      pr-regression-gate: src/lib.rs#symbol=run_report_pr
     facets:
       cli:
       - cli-run
       - graph-assessment
       - assessment-status
       - configured-profile-check
+      - pr-regression-gate
     owns:
     - src/lib.rs#module=lib::Cli
     - src/lib.rs#module=lib::ValidationInputs

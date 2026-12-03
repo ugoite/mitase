@@ -1498,6 +1498,100 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
     assert!(markdown.contains("## Direct Impact"));
     assert!(markdown.contains("## Evidence Gaps"));
     assert!(markdown.contains(changed_path));
+
+    let gated_json = Command::cargo_bin("mitase")
+        .unwrap()
+        .args([
+            "report", "pr", "--base", &base, "--head", &head, "--gate", "--format", "json",
+        ])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(gated_json.status.code(), Some(1));
+    let gated_report: serde_json::Value = serde_json::from_slice(&gated_json.stdout).unwrap();
+    assert_eq!(
+        gated_report["data"]["contract_version"],
+        "mitase/pr-context-report/v6"
+    );
+    assert_eq!(gated_report["data"]["gate"]["outcome"], "fail");
+    assert!(
+        !gated_report["data"]["gate"]["regressions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let gated_markdown = Command::cargo_bin("mitase")
+        .unwrap()
+        .args([
+            "report", "pr", "--base", &base, "--head", &head, "--gate", "--format", "markdown",
+        ])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(gated_markdown.status.code(), Some(1));
+    let gated_markdown = String::from_utf8_lossy(&gated_markdown.stdout);
+    assert!(gated_markdown.contains("## PR Gate"));
+    assert!(gated_markdown.contains("Outcome: **fail**"));
+    let first_regression = &gated_report["data"]["gate"]["regressions"][0];
+    assert!(gated_markdown.contains(first_regression["code"].as_str().unwrap()));
+    assert!(gated_markdown.contains(first_regression["subject"].as_str().unwrap()));
+
+    let legacy_temp = tempdir().unwrap();
+    let legacy_fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/rejected/obsolete-pre-release-v1");
+    let current_fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/first-run-short");
+    copy_fixture_tree(&legacy_fixture, legacy_temp.path());
+    initialize_fixture_git(legacy_temp.path());
+    let legacy_git = |args: &[&str]| {
+        let output = ProcessCommand::new("git")
+            .args(args)
+            .current_dir(legacy_temp.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let legacy_base = legacy_git(&["rev-parse", "HEAD"]);
+    copy_fixture_tree(&current_fixture, legacy_temp.path());
+    legacy_git(&["add", "."]);
+    legacy_git(&["commit", "-qm", "upgrade to current fixture schema"]);
+    let legacy_head = legacy_git(&["rev-parse", "HEAD"]);
+    let legacy_gate = Command::cargo_bin("mitase")
+        .unwrap()
+        .args([
+            "report",
+            "pr",
+            "--base",
+            &legacy_base,
+            "--head",
+            &legacy_head,
+            "--gate",
+            "--format",
+            "json",
+        ])
+        .current_dir(legacy_temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(legacy_gate.status.code(), Some(1));
+    let legacy_report: serde_json::Value = serde_json::from_slice(&legacy_gate.stdout).unwrap();
+    assert_eq!(legacy_report["status"], "partial");
+    assert_eq!(
+        legacy_report["data"]["semantic_base"]["status"],
+        "unavailable"
+    );
+    assert_eq!(legacy_report["data"]["gate"]["outcome"], "incomplete");
+    assert!(
+        legacy_report["data"]["gate"]["incomplete"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "base-unavailable")
+    );
     assert_eq!(fs::read(source_path).unwrap(), before);
     assert_eq!(fs::read(requirement_path).unwrap(), before_requirement);
     assert_eq!(fs::read(config_path).unwrap(), before_config);
