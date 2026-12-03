@@ -13,7 +13,8 @@ use mitase_diagnostics::{
 };
 use mitase_inventory::{
     ArtifactExposure, ArtifactReachability, ArtifactUnit, ArtifactUnitKind,
-    InventoryScopeAssessment, InventoryScopeStatus, NativeTestIdentity, SourceSpan,
+    InventoryScopeAssessment, InventoryScopeStatus, InventoryTestApplicability, NativeTestIdentity,
+    SourceSpan,
 };
 use mitase_project_model::{
     EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
@@ -241,6 +242,11 @@ pub struct NativeTestAssessment {
     pub identity: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_test: Option<NativeTestIdentity>,
+    /// Applicability is independent of collection completeness and ownership.
+    pub applicability: InventoryTestApplicability,
+    /// An exact authored link exists, even if it did not resolve as an owner.
+    #[serde(skip)]
+    pub has_declared_owner: bool,
     pub status: NativeTestOwnershipStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<NativeTestOwnershipReason>,
@@ -313,11 +319,16 @@ fn artifact_test_records_agree(first: &ArtifactUnit, other: &ArtifactUnit) -> bo
         && first.digest == other.digest
         && first.structural_digest == other.structural_digest
         && first.native_test == other.native_test
+        && first.native_test_applicability == other.native_test_applicability
 }
 
 fn derive_native_test_assessments(
     index: &SpecIndex,
     obligations: &BTreeMap<SpecAnchor, CriterionProofAssessment>,
+    claims: &BTreeMap<
+        mitase_spec_model::ProofRef,
+        BTreeMap<BoundTargetRef, VerificationAssessment>,
+    >,
 ) -> Vec<NativeTestAssessment> {
     let mut units_by_identity = BTreeMap::<String, Vec<(usize, &ArtifactUnit)>>::new();
     for (position, unit) in index.artifact_units.iter().enumerate() {
@@ -382,6 +393,29 @@ fn derive_native_test_assessments(
         }
     }
 
+    let current_proofs = obligations
+        .values()
+        .flat_map(|obligation| obligation.proofs.iter().map(|proof| proof.proof.clone()))
+        .collect::<BTreeSet<_>>();
+    let mut declared_proofs_by_identity = proofs_by_identity.clone();
+    for (proof, targets) in claims {
+        if !current_proofs.contains(proof) {
+            continue;
+        }
+        for target in targets.keys() {
+            if let Some(identity) = index
+                .target_to_artifact
+                .get(target)
+                .or_else(|| index.conditional_target_to_artifact.get(target))
+            {
+                declared_proofs_by_identity
+                    .entry(identity.clone())
+                    .or_default()
+                    .insert(proof.clone());
+            }
+        }
+    }
+
     units_by_identity
         .into_iter()
         .filter_map(|(identity, indexed_units)| {
@@ -431,6 +465,25 @@ fn derive_native_test_assessments(
             let native_test = native_identity_agrees
                 .then(|| first_native_test.clone())
                 .flatten();
+            let first_applicability = units[0].native_test_applicability;
+            let applicability_agrees = units
+                .iter()
+                .all(|unit| unit.native_test_applicability == first_applicability);
+            let applicability = if !applicability_agrees {
+                InventoryTestApplicability::Unknown
+            } else if let Some(applicability) = first_applicability {
+                applicability
+            } else if native_test.is_some() {
+                match first_reachability {
+                    ArtifactReachability::Active => InventoryTestApplicability::Active,
+                    ArtifactReachability::Inactive => InventoryTestApplicability::Inactive,
+                    ArtifactReachability::Conditional { .. } => InventoryTestApplicability::Unknown,
+                }
+            } else {
+                // A source-level test candidate without a canonical runner
+                // identity cannot establish native applicability.
+                InventoryTestApplicability::Unknown
+            };
 
             let (status, reason) = if !records_agree || !native_identity_agrees {
                 (
@@ -471,10 +524,15 @@ fn derive_native_test_assessments(
             } else {
                 Vec::new()
             };
+            let has_declared_owner = declared_proofs_by_identity
+                .get(&identity)
+                .is_some_and(|proofs| !proofs.is_empty());
 
             Some(NativeTestAssessment {
                 identity,
                 native_test,
+                applicability,
+                has_declared_owner,
                 status,
                 reason,
                 sources,
@@ -698,7 +756,7 @@ impl ProofAssessment {
             })
             .collect();
 
-        let native_tests = derive_native_test_assessments(index, &obligations);
+        let native_tests = derive_native_test_assessments(index, &obligations, &claims);
         Self {
             obligations,
             native_tests,
@@ -883,6 +941,7 @@ pub static RULES: &[RuleMetadata] = &[
     fixed_metadata!("MITASE-PROOF-004"),
     graduated_metadata!("MITASE-PROOF-005"),
     strict_warning_metadata!("MITASE-TEST-001"),
+    graduated_metadata!("MITASE-TEST-002"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -1295,7 +1354,8 @@ impl WorkspaceProfileEvaluation {
                         profile_workspace.index()
                     }?;
                     let proof_assessment = ProofAssessment::evaluate(&index);
-                    let inventory = inventory_profile_assessment(&profile, &index);
+                    let inventory =
+                        inventory_profile_assessment(&profile, &index, &proof_assessment);
                     Ok((profile_workspace, index, proof_assessment, inventory))
                 }) {
                     Ok((profile_workspace, index, proof_assessment, inventory)) => {
@@ -1473,10 +1533,14 @@ pub fn validate_with_profiles(
 pub(crate) fn inventory_profile_assessment(
     profile: &str,
     index: &SpecIndex,
+    proof_assessment: &ProofAssessment,
 ) -> InventoryProfileAssessment {
+    let has_unknown_applicability = proof_assessment.native_tests.iter().any(|test| {
+        test.native_test.is_some() && test.applicability == InventoryTestApplicability::Unknown
+    });
     let completeness = if index.inventory_error.is_some() {
         InventoryCompleteness::Unavailable
-    } else if index.assessment_is_partial() {
+    } else if index.assessment_is_partial() || has_unknown_applicability {
         InventoryCompleteness::Partial
     } else {
         InventoryCompleteness::Complete
@@ -1544,6 +1608,9 @@ fn validate_profile(
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
     validate_unclaimed_native_tests(proof_assessment, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
+    let start = diagnostics.len();
+    validate_unknown_native_test_applicability(proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
     validate_changes(ctx, &mut diagnostics);
@@ -1627,6 +1694,52 @@ fn validate_unclaimed_native_tests(assessment: &ProofAssessment, out: &mut Vec<D
         .with_label("unclaimed native test")
         .with_help(
             "review whether this test should own an existing independent Proof or is redundant; this finding does not require a Requirement per test",
+        );
+        diagnostic.primary.line = u32::try_from(source.span.line_start).ok();
+        diagnostic.primary.end_line = u32::try_from(source.span.line_end).ok();
+        diagnostic.subject = Some(DiagnosticSubject {
+            kind: "native-test-identity".into(),
+            value: test.identity.clone(),
+        });
+        diagnostic.evidence.push(Evidence {
+            kind: "native-test-identity".into(),
+            value: test.identity.clone(),
+        });
+        if let Some(native_test) = &test.native_test {
+            diagnostic.evidence.push(Evidence {
+                kind: "native-test-provider".into(),
+                value: native_test.provider.clone(),
+            });
+        }
+        out.push(diagnostic);
+    }
+}
+
+fn validate_unknown_native_test_applicability(
+    assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
+    for test in assessment.native_tests.iter().filter(|test| {
+        test.native_test.is_some()
+            && !test.has_declared_owner
+            && test.applicability == InventoryTestApplicability::Unknown
+    }) {
+        let Some(source) = test.sources.first() else {
+            continue;
+        };
+        let name = test
+            .native_test
+            .as_ref()
+            .map(|identity| identity.name.as_str())
+            .unwrap_or("<unknown>");
+        let mut diagnostic = Diagnostic::warning(
+            "MITASE-TEST-002",
+            format!("native test {name:?} has unresolved applicability"),
+            source.path.to_string_lossy(),
+        )
+        .with_label("test applicability unknown")
+        .with_help(
+            "use the native runner's collection result to establish whether this exact test is active or inactive; collection completeness is assessed separately",
         );
         diagnostic.primary.line = u32::try_from(source.span.line_start).ok();
         diagnostic.primary.end_line = u32::try_from(source.span.line_end).ok();
@@ -2062,6 +2175,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                     digest: "deleted".into(),
                     structural_digest: "deleted".into(),
                     native_test: None,
+                    native_test_applicability: None,
                 },
                 // A deleted file may not be present in a reconstructed
                 // baseline inventory when another provider fails. It still
@@ -5682,6 +5796,30 @@ edition = "2021"
                 Some(NativeTestOwnershipReason::ConditionalReachability)
             )
         );
+        let applicability_for = |name: &str| {
+            standard
+                .native_tests
+                .iter()
+                .find(|test| {
+                    test.native_test
+                        .as_ref()
+                        .is_some_and(|identity| identity.name == name)
+                })
+                .map(|test| test.applicability)
+                .expect("native test has an applicability assessment")
+        };
+        assert_eq!(
+            applicability_for("proof"),
+            InventoryTestApplicability::Active
+        );
+        assert_eq!(
+            applicability_for("conditional"),
+            InventoryTestApplicability::Unknown
+        );
+        assert_eq!(
+            applicability_for("inactive"),
+            InventoryTestApplicability::Inactive
+        );
         assert_eq!(
             status_for("inactive"),
             (NativeTestOwnershipStatus::Inactive, None)
@@ -5748,7 +5886,48 @@ edition = "2021"
             assert_eq!(diagnostics[0].primary.path, "tests/proof.rs");
             assert_eq!(diagnostics[0].primary.line, Some(3));
             assert!(diagnostics[0].message.contains("unclaimed"));
+            let applicability_diagnostics = result
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.rule_id == "MITASE-TEST-002")
+                .collect::<Vec<_>>();
+            assert_eq!(applicability_diagnostics.len(), 1);
+            assert_eq!(
+                applicability_diagnostics[0].severity,
+                match preset {
+                    ValidationPreset::Standard => Severity::Warning,
+                    ValidationPreset::Strict => Severity::Error,
+                }
+            );
+            assert_eq!(applicability_diagnostics[0].primary.path, "tests/proof.rs");
+            assert_eq!(applicability_diagnostics[0].primary.line, Some(5));
         }
+
+        let mut config = workspace.config.clone();
+        config.validation.preset = ValidationPreset::Strict;
+        config
+            .validation
+            .rules
+            .insert("MITASE-TEST-002".into(), ValidationSeverity::Warning);
+        let result = validate(&ValidationContext {
+            config: &config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-002")
+                .expect("configurable applicability finding")
+                .severity,
+            Severity::Warning
+        );
 
         let mut config = workspace.config.clone();
         config
@@ -5801,6 +5980,94 @@ edition = "2021"
     }
 
     #[test]
+    fn planned_proof_links_do_not_exempt_unknown_native_tests() {
+        let source = "#[test]\nfn unclaimed() { assert!(true); }\n";
+        let (tempdir, _, _, _) = verification_fixture("current", &[], &[], source);
+        let spec_path = tempdir.path().join("spec/specification.yaml");
+        let spec = fs::read_to_string(&spec_path).expect("read fixture spec");
+        let spec = spec.replace(
+            "features:\n",
+            concat!(
+                "      planned:\n",
+                "        status: planned\n",
+                "        statement: A future test relationship.\n",
+                "        verifies: tests/proof.rs#test=unclaimed\n",
+                "features:\n",
+            ),
+        );
+        fs::write(&spec_path, spec).expect("write planned proof relation");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let mut index = workspace.index().expect("index");
+        let native_identity = index
+            .artifact_units
+            .iter_mut()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|identity| identity.name == "unclaimed")
+            })
+            .expect("exact native test inventory record");
+        let identity = native_identity.identity.clone();
+        native_identity.reachability = ArtifactReachability::Conditional {
+            profile: "runner-applicability".into(),
+        };
+        native_identity.native_test_applicability = Some(InventoryTestApplicability::Unknown);
+        let planned_criterion: SpecAnchor = "REQ-TEST-001#criterion.planned"
+            .parse()
+            .expect("planned criterion anchor");
+        assert!(!index.criterion_is_current(&planned_criterion));
+        let (planned_proof, planned_target) = index
+            .all_proofs_to_verification_targets
+            .iter()
+            .find_map(|(proof, targets)| {
+                (proof.criterion == planned_criterion)
+                    .then(|| {
+                        targets
+                            .first()
+                            .map(|target| (proof.clone(), target.clone()))
+                    })
+                    .flatten()
+            })
+            .expect("planned Criterion retains its authored verification link");
+        assert!(
+            ProofAssessment::evaluate(&index)
+                .obligations
+                .values()
+                .flat_map(|obligation| obligation.proofs.iter())
+                .all(|proof| proof.proof != planned_proof)
+        );
+        assert_eq!(
+            index.target_to_artifact.get(&planned_target),
+            Some(&identity),
+            "the planned Criterion's target still resolves to the exact native test"
+        );
+        index.target_to_artifact.remove(&planned_target);
+        index
+            .conditional_target_to_artifact
+            .insert(planned_target, identity.clone());
+
+        let mut config = workspace.config.clone();
+        config.validation.preset = ValidationPreset::Strict;
+        let result = validate(&ValidationContext {
+            config: &config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-002")
+            .expect("catalog-only planned links do not establish current ownership");
+        assert_eq!(diagnostic.severity, Severity::Error);
+    }
+
+    #[test]
     fn aliases_to_one_native_test_are_reported_once_and_share_the_owner() {
         let (_tempdir, _workspace, index, _) = verification_fixture(
             "current",
@@ -5843,6 +6110,7 @@ edition = "2021"
         assert_eq!(test.identity, exact.identity);
         assert_eq!(test.native_test, exact.native_test);
         assert_eq!(test.status, NativeTestOwnershipStatus::Owned);
+        assert_eq!(test.applicability, InventoryTestApplicability::Active);
         assert_ne!(test.identity, source_identity);
         assert_eq!(test.sources.len(), 1);
         assert_eq!(test.sources[0].path, exact.path);
@@ -5868,6 +6136,10 @@ edition = "2021"
             .expect("ambiguous source symbol remains visible");
         assert_eq!(source_test.native_test, None);
         assert_eq!(source_test.status, NativeTestOwnershipStatus::Unknown);
+        assert_eq!(
+            source_test.applicability,
+            InventoryTestApplicability::Unknown
+        );
         assert_eq!(
             source_test.reason,
             Some(NativeTestOwnershipReason::MissingNativeIdentity)
@@ -5902,6 +6174,10 @@ edition = "2021"
             .expect("same-file helper is still inventoried");
         assert_eq!(unrelated_test.native_test, None);
         assert_eq!(unrelated_test.status, NativeTestOwnershipStatus::Unknown);
+        assert_eq!(
+            unrelated_test.applicability,
+            InventoryTestApplicability::Unknown
+        );
         assert_eq!(
             unrelated_test.reason,
             Some(NativeTestOwnershipReason::MissingNativeIdentity)

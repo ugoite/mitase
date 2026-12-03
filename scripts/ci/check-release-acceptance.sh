@@ -91,7 +91,7 @@ if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "
     raise SystemExit("canonical graph projection is missing or has the wrong envelope")
 if graph.get("status") not in {"complete", "partial", "unavailable"}:
     raise SystemExit("canonical graph projection omitted assessment completeness")
-if data.get("contract_version") != "mitase/graph-report/v1":
+if data.get("contract_version") != "mitase/graph-report/v2":
     raise SystemExit("canonical graph projection omitted its graph contract version")
 if not data.get("snapshot_id") or not data.get("items") or not data.get("profiles"):
     raise SystemExit("canonical graph projection is missing or has the wrong contract")
@@ -166,7 +166,7 @@ if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "
 data = graph.get("data", {})
 if graph.get("status") != "complete" or data.get("active_profile") != "default":
     raise SystemExit("graph did not aggregate complete configured profile evidence")
-if data.get("contract_version") != "mitase/graph-report/v1":
+if data.get("contract_version") != "mitase/graph-report/v2":
     raise SystemExit("graph omitted the all-profile report contract version")
 profiles = {profile.get("profile"): profile for profile in data.get("profiles", [])}
 if set(profiles) != {"browser", "default"}:
@@ -203,8 +203,22 @@ if any(
 ):
     raise SystemExit("checker projection lost the collector trust basis or exact entrypoint")
 tests = default_profile.get("proofs", {}).get("native_tests", [])
-if len(tests) != 6:
+if len(tests) != 13:
     raise SystemExit("graph did not preserve the exact multi-runner test inventory")
+ugoite_vitest_owner = next(
+    (
+        test
+        for test in tests
+        if test.get("native_test", {}).get("provider") == "vitest"
+        and test.get("native_test", {}).get("name")
+        == "documentation single source of truth > GitHub Markdown links become Starlight routes at build time"
+    ),
+    None,
+)
+if ugoite_vitest_owner is None or ugoite_vitest_owner.get("status") != "owned":
+    raise SystemExit("normal CLI graph omitted the exact Ugoite Vitest Proof owner")
+if ugoite_vitest_owner.get("applicability") != "active":
+    raise SystemExit("Ugoite Vitest Proof owner did not retain native applicability")
 PY
 }
 

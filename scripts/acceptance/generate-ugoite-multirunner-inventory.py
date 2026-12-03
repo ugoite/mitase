@@ -54,7 +54,7 @@ def validate_deno_workspace_tasks(root: Path) -> None:
 
 
 def fixture_test_records(root: Path, path: str) -> list[dict[str, object]]:
-    """Read explicit external-runner facts; never infer test identity from source text."""
+    """Read explicit native-runner facts and check their source locations."""
     records = json.loads(
         (Path(__file__).parent / "ugoite-multirunner-native-identities.json").read_text(
             encoding="utf-8"
@@ -69,7 +69,8 @@ def fixture_test_records(root: Path, path: str) -> list[dict[str, object]]:
         end = location["end_line"]
         if record["path"] != path or start < 1 or end < start or end > len(source_lines):
             raise ValueError(f"native test record has an invalid source location for {path}")
-        if record["name"] not in "\n".join(source_lines[start - 1 : end]):
+        source_name = record.pop("source_name", record["name"])
+        if source_name not in "\n".join(source_lines[start - 1 : end]):
             raise ValueError(f"native test identity does not match its exact source span: {path}")
     return records
 
@@ -146,9 +147,9 @@ def snapshot(root: Path, revision: str, profile: str) -> dict[str, object]:
             docsite_vitest_version,
             "docsite",
             "complete",
-            ["docsite/src/site.test.ts"],
+            ["docsite/src/ssot.test.ts"],
             ["deno.json", "docsite/deno.json", "docsite/vitest.config.ts"],
-            fixture_test_records(root, "docsite/src/site.test.ts"),
+            fixture_test_records(root, "docsite/src/ssot.test.ts"),
         ),
         collection(
             root,

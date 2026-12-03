@@ -71,6 +71,10 @@ pub struct ArtifactUnit {
     /// Structured native-test ownership identity when this unit is a test.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_test: Option<NativeTestIdentity>,
+    /// Applicability declared by the native runner's collection result.
+    /// Collection completeness is assessed separately at the runner scope.
+    #[serde(default, skip_serializing)]
+    pub native_test_applicability: Option<InventoryTestApplicability>,
 }
 
 /// Find configured dynamic runners whose test discovery requires an external
@@ -2474,6 +2478,7 @@ fn openapi_operations(context: &InventoryContext, path: PathBuf) -> Result<Vec<A
                     // path so GET /old -> GET /new remains an endpoint rename.
                     structural_digest: openapi_structural_digest(method, &serialized),
                     native_test: None,
+                    native_test_applicability: None,
                 });
             }
         }
@@ -2545,6 +2550,7 @@ fn collect_schema_nodes(
             digest: digest(&serialized),
             structural_digest: digest(&serialized),
             native_test: None,
+            native_test_applicability: None,
         });
     }
     match value {
@@ -2643,6 +2649,7 @@ fn markdown_headings(context: &InventoryContext, path: PathBuf) -> Result<Vec<Ar
                     .as_bytes(),
             ),
             native_test: None,
+            native_test_applicability: None,
         });
     }
     Ok(units)
@@ -2705,6 +2712,7 @@ fn unit(context: &InventoryContext, adapter: &str, path: PathBuf) -> Result<Arti
         digest: digest(&bytes),
         structural_digest: digest(&bytes),
         native_test: None,
+        native_test_applicability: None,
     })
 }
 
@@ -2776,6 +2784,7 @@ pub fn explicit_marker_units(
                 digest: digest(marker.as_bytes()),
                 structural_digest: digest(marker.as_bytes()),
                 native_test: None,
+                native_test_applicability: None,
             });
         }
     }
@@ -3144,6 +3153,7 @@ fn html_marker_units(context: &InventoryContext, path: PathBuf) -> Result<Vec<Ar
             digest: digest(marker.as_bytes()),
             structural_digest: digest(marker.as_bytes()),
             native_test: None,
+            native_test_applicability: None,
         });
     }
     Ok(units)
@@ -3243,6 +3253,7 @@ fn source_symbol_units(
                 digest: digest(&source.as_bytes()[start..end.max(start + 1)]),
                 structural_digest: structural_digest(&source[start..end.max(start + 1)], name),
                 native_test: None,
+                native_test_applicability: None,
             });
         };
         // Discover declarations before export clauses. This makes `export { foo
@@ -3359,6 +3370,7 @@ fn source_symbol_units(
                     digest: digest(&source.as_bytes()[start..end]),
                     structural_digest: digest(&source.as_bytes()[start..end]),
                     native_test: None,
+                    native_test_applicability: None,
                 });
             }
         }
@@ -3502,6 +3514,7 @@ fn source_text_symbol_units(
                 identity.rsplit("::").next().unwrap_or(&identity),
             ),
             native_test: None,
+            native_test_applicability: None,
         });
     }
     Ok(units)
@@ -3551,6 +3564,7 @@ fn test_unit(
         digest: digest(excerpt.as_bytes()),
         structural_digest: structural_digest(excerpt, &native_test.name),
         native_test: Some(native_test),
+        native_test_applicability: None,
     }
 }
 
@@ -3779,6 +3793,7 @@ fn support_unit(context: &InventoryContext, path: PathBuf) -> Result<ArtifactUni
         digest: digest(&bytes),
         structural_digest: digest(&bytes),
         native_test: None,
+        native_test_applicability: None,
     })
 }
 
@@ -4123,6 +4138,7 @@ impl RustVisitor<'_> {
             digest: digest(excerpt.as_bytes()),
             structural_digest: structural_digest(excerpt, name),
             native_test: None,
+            native_test_applicability: None,
         });
     }
 
@@ -5335,6 +5351,7 @@ mod tests {
             digest: "same".into(),
             structural_digest: "same".into(),
             native_test: None,
+            native_test_applicability: None,
         };
         let classify = |before, after| semantic_diff(&[before], &[after])[0].kind;
         assert_eq!(
@@ -6199,6 +6216,7 @@ mod tests {
             digest: "before".into(),
             structural_digest: "shape".into(),
             native_test: None,
+            native_test_applicability: None,
         }];
         let after = vec![ArtifactUnit {
             adapter: "typescript".into(),
@@ -6216,6 +6234,7 @@ mod tests {
             digest: "after".into(),
             structural_digest: "shape".into(),
             native_test: None,
+            native_test_applicability: None,
         }];
         let changes = semantic_diff(&before, &after);
         assert_eq!(changes.len(), 2);

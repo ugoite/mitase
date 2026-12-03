@@ -139,6 +139,11 @@ Key fields:
   `warning` severity in Standard, `warning` by default in Strict, or `error`
   for exact active native tests without a current Proof owner. Setting it to
   `info` suppresses the Strict warning without changing ownership facts.
+- `validation.rules.MITASE-TEST-002`: optional `warning` in Standard and
+  `error` in Strict by default for exact native tests with unresolved
+  applicability. Use the native runner's collection facts to establish active
+  or inactive status; do not treat an incomplete collection as evidence of
+  applicability.
 - Each current Criterion derives one Proof obligation. Its exact test or
   trusted checker owner is a relationship; Mitase does not record execution
   commands or results. Explicit `proofs` split obligations only through

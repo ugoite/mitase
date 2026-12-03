@@ -12,6 +12,10 @@ requirements:
     statement: The frontend preserves one save result for one input.
     implements: frontend/src/save.ts#symbol=saveOnce
     verifies: frontend/src/save.test.ts#test=save-persists-once
+  REQ-MULTIRUNNER-DOCSITE-001:
+    statement: GitHub Markdown links in the documentation become stable Starlight routes.
+    implements: docsite/src/satteri-doc-links.mjs
+    verifies: docsite/src/ssot.test.ts#test=documentation single source of truth > GitHub Markdown links become Starlight routes at build time
   REQ-MULTIRUNNER-E2E-001:
     statement: A saved space can be reopened through the browser application.
     when: [browser]

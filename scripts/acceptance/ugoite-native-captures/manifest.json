@@ -2,7 +2,7 @@
   "captured_on": "2026-12-02",
   "collections": [
     {
-      "applicability_note": "Vitest list JSON exposes declarations and locations but no skip/ignore state; records are marked unknown.",
+      "applicability_note": "Vitest list JSON is the native collection result and excludes tasks whose collected state is skipped; captured records are collection-active, not execution results.",
       "capture": "frontend-vitest.json.gz",
       "capture_sha256": "sha256:63316f27f33d0c41ca60d3a902736e9cbbccdfd030da378ae128c9f2257d5d4f",
       "collection_wall_observed": true,
@@ -359,7 +359,7 @@
       "test_bodies_executed": false
     },
     {
-      "applicability_note": "Vitest list JSON exposes declarations and locations but no skip/ignore state; records are marked unknown.",
+      "applicability_note": "Vitest list JSON is the native collection result and excludes tasks whose collected state is skipped; captured records are collection-active, not execution results.",
       "capture": "docsite-vitest.json.gz",
       "capture_sha256": "sha256:03e67c9286ddeb2244bd302d8df230aaf58470f6c244008e945b79886c11c6ff",
       "collection_wall_observed": true,

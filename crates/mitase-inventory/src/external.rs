@@ -776,6 +776,7 @@ fn record_to_unit(
         digest: sha256(excerpt.as_bytes()),
         structural_digest: sha256(record.name.as_bytes()),
         native_test: Some(native_test),
+        native_test_applicability: Some(record.applicability),
     })
 }
 
@@ -822,6 +823,7 @@ fn checker_to_unit(
         digest: sha256(excerpt.as_bytes()),
         structural_digest: sha256(checker.name.as_bytes()),
         native_test: None,
+        native_test_applicability: None,
     })
 }
 
