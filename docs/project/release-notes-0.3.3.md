@@ -1,7 +1,7 @@
 ---
 title: "Mitase 0.3.3 release notes"
 description: "Complete inventory assessment, canonical Proof boundaries, and all-profile reports for the pre-v1 0.3 line."
-sidebar_position: 14
+sidebar_position: 15
 ---
 
 # Mitase 0.3.3 release notes

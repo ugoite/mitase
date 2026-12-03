@@ -10,14 +10,15 @@ The v0.3.1 release followed the breaking v0.3.0 release built from sparse
 authoring v3 and the single derived ProofAssessment. Earlier release tags remain
 immutable historical artifacts. The v0.3.2 acceptance below records the
 transition to complete configured inventory profiles and multiple exact
-checkers. The v0.3.3 candidate gates at the end of this document add native
-Ugoite collection acceptance and all-profile scope reporting.
+checkers. The v0.3.3 release added native Ugoite collection acceptance and
+all-profile scope reporting. The v0.3.4 candidate gates below add strict
+native-test applicability assessment and the opt-in PR regression gate.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
-after `mise run ci`. The current unreleased v0.3.3 candidate also closes the
-Deno inventory, external-merge, and completeness-trust gaps identified in the
-Ugoite adoption review. This is repository release tooling. It does not add
+after `mise run ci`. The v0.3.3 release closed the Deno inventory,
+external-merge, and completeness-trust gaps identified in the Ugoite adoption
+review. This is repository release tooling. It does not add
 release, planning, execution, test-running, or mutation responsibilities to
 the Mitase executable.
 
@@ -407,3 +408,38 @@ Unix archives from the exact merged SHA, verify native package smoke and the
 candidate manifest, then publish those same bytes using the recorded run ID
 and candidate ID. Never rebuild from the release tag or overwrite a published
 tag or archive.
+
+## v0.3.4 candidate gates
+
+The v0.3.4 release keeps sparse authoring v3, the existing Proof model, and
+the shared profile evaluation. It adds no authoring fields, migration reader,
+test execution path, or parallel evaluator. Candidate acceptance includes the
+v0.3.3 collection and scope controls plus these end-to-end CLI checks:
+
+- A complete two-profile Ugoite-shaped snapshot passes through the public
+  `mitase check` command. Its Docsite Vitest owner is based on the exact
+  eight-test collection captured from Ugoite commit
+  `478eb991be5c191aa343829943896a292a14f835`; the fixture's Docsite source,
+  test, and runner inputs are byte-for-byte pinned. The CLI projection must
+  show that exact identity as `active` and `owned`.
+- An otherwise unowned Vitest identity whose applicability is changed to
+  `unknown` makes Strict fail with `MITASE-TEST-002`. It is not mislabeled as a
+  proven unclaimed test. This check uses the normal CLI and the same inventory
+  snapshot format used by the positive fixture.
+- A complete base/head comparison that removes a current Proof owner fails
+  `mitase report pr --gate` with a proven regression. Making one required base
+  Playwright scope partial changes the gate result to `incomplete`; it cannot
+  pass by treating an unobserved identity as absent.
+- The installed CLI contract, release notes, installer default, mock package
+  registry, and package smoke fixtures all identify v0.3.4. The candidate
+  runs the v0.3 cutover-debt audit before packaging and verifies every archive
+  on its native runner.
+
+The runner capture proves exact collection identity and declared
+applicability for its pinned input scope. It does not prove that any test body
+ran or passed. The PR gate compares declared relationships and evidence
+completeness; it is not a test result or release policy by itself. A consuming
+CI workflow must choose to invoke the opt-in gate. Ugoite remains responsible
+for matching its CI execution results to the graph and for the full migration.
+The recorded native collection timings remain inventory-resolution
+measurements, not a claim of end-to-end Ugoite or CI speedup.

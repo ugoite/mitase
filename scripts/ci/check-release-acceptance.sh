@@ -22,7 +22,8 @@ PY
 )"
 
 run_mitase() {
-  cargo run --locked --quiet -- "$@"
+  CARGO_TARGET_DIR="$repo_root/target/rust" \
+    cargo run --manifest-path "$repo_root/Cargo.toml" --locked --quiet -- "$@"
 }
 
 assert_authoring_v2_rejected() {
@@ -273,6 +274,142 @@ if not any(diagnostic.get("primary", {}).get("path") == "deno.json" for diagnost
 PY
 }
 
+assert_unknown_applicability_failure() {
+  local inventory_path="$1"
+  local output_path="$2"
+  local workspace_path="$3"
+
+  if MITASE_TEST_INVENTORY="$inventory_path" \
+    run_mitase check "$workspace_path" --format json >"$output_path"; then
+    echo "strict check accepted an unowned native test with unknown applicability" >&2
+    return 1
+  else
+    local check_status=$?
+    if [[ "$check_status" -ne 1 ]]; then
+      echo "unknown-applicability control failed unexpectedly with exit $check_status" >&2
+      return "$check_status"
+    fi
+  fi
+
+  OUTPUT_PATH="$output_path" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+payload = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
+if payload.get("status") != "partial":
+    raise SystemExit("unknown test applicability did not make the assessment partial")
+matching = [
+    item
+    for item in payload.get("diagnostics", [])
+    if item.get("code") == "MITASE-TEST-002"
+    and item.get("severity") == "error"
+    and "legacy-helper-remains-unclaimed" in item.get("reason", "")
+]
+if len(matching) != 1:
+    raise SystemExit("Strict did not diagnose the exact unowned unknown Vitest identity")
+if any(
+    item.get("code") == "MITASE-TEST-001"
+    and "legacy-helper-remains-unclaimed" in item.get("reason", "")
+    for item in payload.get("diagnostics", [])
+):
+    raise SystemExit("unknown applicability was incorrectly reported as a proven unclaimed test")
+PY
+}
+
+assert_pr_gate_regression() {
+  local fixture="$1"
+  local output_path="$2"
+  local base_sha head_sha
+
+  git -C "$fixture" init --quiet
+  git -C "$fixture" config user.name "tohboeh5"
+  git -C "$fixture" config user.email "47549972+tohboeh5@users.noreply.github.com"
+  git -C "$fixture" add .
+  git -C "$fixture" commit --quiet -m "complete Proof baseline"
+  base_sha="$(git -C "$fixture" rev-parse HEAD)"
+
+  SPEC_PATH="$fixture/docs/mitase/requirement.yaml" python3 - <<'PY'
+import os
+from pathlib import Path
+
+path = Path(os.environ["SPEC_PATH"])
+contents = path.read_text(encoding="utf-8")
+owner = "    verifies: tests/example.rs#test=example_is_available\n"
+if contents.count(owner) != 1:
+    raise SystemExit("PR gate fixture no longer has exactly one current Proof owner")
+path.write_text(contents.replace(owner, ""), encoding="utf-8")
+PY
+  git -C "$fixture" add docs/mitase/requirement.yaml
+  git -C "$fixture" commit --quiet -m "remove a declared native Proof owner"
+  head_sha="$(git -C "$fixture" rev-parse HEAD)"
+
+  if (
+    cd "$fixture"
+    run_mitase report pr --base "$base_sha" --head "$head_sha" --gate --format json >"$output_path"
+  ); then
+    echo "PR gate accepted removal of a current native Proof owner" >&2
+    return 1
+  else
+    local gate_status=$?
+    if [[ "$gate_status" -ne 1 ]]; then
+      echo "complete PR gate control failed unexpectedly with exit $gate_status" >&2
+      return "$gate_status"
+    fi
+  fi
+
+  OUTPUT_PATH="$output_path" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+report = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
+gate = report.get("data", {}).get("gate", {})
+if report.get("status") != "complete" or gate.get("outcome") != "fail":
+    raise SystemExit("complete PR gate evidence did not fail on the lost Proof owner")
+if not any(item.get("code") == "proof-regressed" for item in gate.get("regressions", [])):
+    raise SystemExit("complete PR gate omitted the proven Proof regression")
+if gate.get("incomplete"):
+    raise SystemExit("complete PR gate evidence was incorrectly marked incomplete")
+PY
+}
+
+assert_incomplete_pr_gate() {
+  local fixture="$1"
+  local inventory_path="$2"
+  local output_path="$3"
+  local revision
+
+  revision="$(git -C "$fixture" rev-parse HEAD)"
+  if (
+    cd "$fixture"
+    MITASE_TEST_INVENTORY="$inventory_path" \
+      run_mitase report pr --base "$revision" --head "$revision" --gate --format json >"$output_path"
+  ); then
+    echo "PR gate accepted a comparison with an incomplete inventory" >&2
+    return 1
+  else
+    local gate_status=$?
+    if [[ "$gate_status" -ne 1 ]]; then
+      echo "incomplete PR gate control failed unexpectedly with exit $gate_status" >&2
+      return "$gate_status"
+    fi
+  fi
+
+  OUTPUT_PATH="$output_path" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+report = json.loads(Path(os.environ["OUTPUT_PATH"]).read_text(encoding="utf-8"))
+gate = report.get("data", {}).get("gate", {})
+if report.get("status") != "partial" or gate.get("outcome") != "incomplete":
+    raise SystemExit("PR gate did not classify incomplete base/head evidence as incomplete")
+if not gate.get("incomplete"):
+    raise SystemExit("PR gate omitted the incomplete inventory finding")
+PY
+}
+
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -313,8 +450,9 @@ from pathlib import Path
 
 source = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 output_dir = Path(sys.argv[2])
-for scenario in ("missing", "partial", "selected"):
+for scenario in ("missing", "partial", "selected", "unknown", "partial-browser"):
     inventory = copy.deepcopy(source)
+    found_browser_scope = False
     for snapshot in inventory["snapshots"]:
         if scenario == "missing":
             snapshot["collections"] = [
@@ -322,13 +460,29 @@ for scenario in ("missing", "partial", "selected"):
                 for collection in snapshot["collections"]
                 if collection["provider"] != "deno"
             ]
+        elif scenario == "unknown":
+            found = False
+            for collection in snapshot["collections"]:
+                if collection["provider"] != "vitest":
+                    continue
+                for test in collection["tests"]:
+                    if test["name"] == "legacy-helper-remains-unclaimed":
+                        test["applicability"] = "unknown"
+                        found = True
+            if not found:
+                raise SystemExit("unknown applicability fixture identity was not found")
         else:
             for collection in snapshot["collections"]:
-                if collection["provider"] != "deno":
-                    continue
-                if scenario == "partial":
+                if (
+                    scenario == "partial-browser"
+                    and snapshot["profile"] == "browser"
+                    and collection["provider"] == "playwright"
+                ):
                     collection["completeness"] = "partial"
-                elif scenario == "selected":
+                    found_browser_scope = True
+                elif scenario == "partial" and collection["provider"] == "deno":
+                    collection["completeness"] = "partial"
+                elif scenario == "selected" and collection["provider"] == "deno":
                     collection["selection"] = "selected"
         files = {}
         for collection in snapshot["collections"]:
@@ -345,6 +499,8 @@ for scenario in ("missing", "partial", "selected"):
             fingerprint.update(encoded)
             fingerprint.update(digest.encode("ascii"))
         snapshot["fingerprint"] = f"sha256:{fingerprint.hexdigest()}"
+    if scenario == "partial-browser" and not found_browser_scope:
+        raise SystemExit("browser Playwright scope was not found for incomplete-gate control")
     (output_dir / f"ugoite-multirunner-{scenario}.json").write_text(
         json.dumps(inventory, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -358,6 +514,18 @@ PY
     assert_deno_inventory_failure \
       "$tmp_dir/ugoite-multirunner-selected.json" selected-only "$tmp_dir/deno-selected-check.json" \
       "$multirunner_fixture"
+    assert_unknown_applicability_failure \
+      "$tmp_dir/ugoite-multirunner-unknown.json" "$tmp_dir/unknown-applicability-check.json" \
+      "$multirunner_fixture"
+    pr_gate_fixture="$tmp_dir/pr-gate-fixture"
+    cp -R fixtures/first-run-short "$pr_gate_fixture"
+    assert_pr_gate_regression \
+      "$pr_gate_fixture" \
+      "$tmp_dir/pr-gate-regression.json"
+    assert_incomplete_pr_gate \
+      "$multirunner_fixture" \
+      "$tmp_dir/ugoite-multirunner-partial-browser.json" \
+      "$tmp_dir/pr-gate-incomplete.json"
     run_mitase check fixtures/acceptance/facet-oriented-v3
 
     assert_authoring_v2_rejected \
