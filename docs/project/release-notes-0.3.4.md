@@ -1,7 +1,7 @@
 ---
 title: "Mitase 0.3.4 release notes"
 description: "Strict native-test applicability and an opt-in proof regression gate for the v0.3 specification compiler."
-sidebar_position: 14
+sidebar_position: 15
 ---
 
 # Mitase 0.3.4 release notes
