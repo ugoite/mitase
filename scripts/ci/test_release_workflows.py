@@ -278,7 +278,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "mitase/authoring/v3",
             "report graph",
             'graph.get("operation") != "report graph"',
-            'data.get("contract_version") != "mitase/graph-report/v1"',
+            'data.get("contract_version") != "mitase/graph-report/v2"',
             'data.get("profiles")',
             'proofs = profile["proofs"]',
             'obligations = proofs.get("obligations")',

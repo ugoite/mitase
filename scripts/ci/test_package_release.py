@@ -71,7 +71,7 @@ if sys.argv[1:3] == ["report", "graph"]:
         "schema_version": "mitase/cli/v2", "operation": "report graph",
         "status": "complete", "diagnostics": [],
         "data": {
-            "contract_version": "mitase/graph-report/v1",
+            "contract_version": "mitase/graph-report/v2",
             "items": [{"id": "REQ-TEST-001"}],
             "profiles": [
                 {

@@ -10,6 +10,7 @@ sidebar_position: 9
 **Date:** 2026-11-30
 **Amends:** ADR 0005 for v0.3.1 native test reporting.
 **Diagnostic severity amended by:** ADR 0009 for v0.3.2; inventory completeness by ADR 0006 for v0.3.3.
+**Applicability assessment amended by:** ADR 0011 for v0.3.4.
 
 ## Context
 

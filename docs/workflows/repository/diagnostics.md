@@ -74,6 +74,15 @@ otherwise non-decisive identities are not reported as unclaimed. Incomplete
 inventory scopes remain visible in `report graph`, so discovered test records
 do not imply that the full test set was found.
 
+`MITASE-TEST-002` identifies an exact native test whose applicability could
+not be established. It is a warning in Standard and an error in Strict by
+default. This is separate from collection completeness: an active test in a
+partial runner collection uses `MITASE-INVENTORY-002`, while a complete
+collection containing an applicability-unknown test uses `MITASE-TEST-002`.
+A test already linked to a Proof is covered by its existing invalid or
+unknown-owner diagnostic, so this finding does not duplicate that failure.
+The graph reports ownership status and applicability separately.
+
 ## Specification quality diagnostics
 
 Quality diagnostics (`MITASE-QUALITY-*`) report structurally unnatural

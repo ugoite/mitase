@@ -33,7 +33,7 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
-coverage tooling. `data.contract_version` is `mitase/graph-report/v1`.
+coverage tooling. `data.contract_version` is `mitase/graph-report/v2`.
 `data.items` contains the shared specification, authored relations, and
 canonical target declarations. `data.profiles` contains one record for every
 configured inventory profile; `active_profile` only selects a local view and
@@ -46,7 +46,11 @@ owners to native runner identities within the same profile.
 
 `proofs.native_tests` reports each discovered native test identity once in a
 profile, its `owned`, `unclaimed`, `unknown`, or `inactive` status, exact source
-locations, and current Proof references when owned. `artifacts[].adapter` is
+locations, its independent `applicability` (`active`, `inactive`, or `unknown`),
+and current Proof references when owned. A profile is partial when either a
+required collection scope is incomplete or an exact native test's applicability
+is unknown. `MITASE-TEST-002` diagnoses unresolved applicability for tests not
+already covered by a declared-owner diagnostic. `artifacts[].adapter` is
 the resolved provider identity. Inventory scopes use `complete`,
 `selected-only`, `partial`, `missing`, or `unknown`; absence of an external
 inventory for a configured runner is `missing`, never complete. Inventory can
@@ -60,8 +64,9 @@ included in `proofs.native_tests`.
 Validation operations evaluate each configured inventory profile against the
 same authored specification graph. `data.profiles` reports each profile's
 `complete`, `partial`, or `unavailable` assessment and the contributing
-inventory collection scopes. Profile assessment completeness includes both
-collection coverage and bounded ownership expansion; scope entries describe
+inventory collection scopes. Profile assessment completeness includes
+collection coverage, bounded ownership expansion, and exact native-test
+applicability; scope entries describe
 runner collection coverage specifically. The envelope `status` is `partial`
 if any profile assessment is incomplete. Profile applicability affects which
 Criterion obligations are current within that profile; selecting one

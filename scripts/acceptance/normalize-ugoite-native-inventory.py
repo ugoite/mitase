@@ -106,14 +106,17 @@ def native_records(collection: dict[str, Any], capture: dict[str, Any], rust_ind
             # Vitest's list JSON emits the full display path in `name`, joining
             # nested suite titles with " > ". Keep that opaque native value
             # intact; splitting it would guess whether a test title contains
-            # the same delimiter.
+            # the same delimiter. The native list collector omits tasks whose
+            # collected state is skipped, so these records are collection-active.
+            # This does not claim that a test ran or passed; runtime-only skip
+            # decisions remain outside collection evidence.
             records.append(
                 {
                     "path": safe_repo_path(native["path"]),
                     "name": native["name"],
                     "suite": [],
                     "location": {"start_line": native["line"], "end_line": native["line"]},
-                    "applicability": "unknown",
+                    "applicability": "active",
                 }
             )
         if len(records) != EXPECTED_COUNTS[collection["id"]]:

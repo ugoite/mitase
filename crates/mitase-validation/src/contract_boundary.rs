@@ -154,6 +154,7 @@ mod tests {
             digest: "digest".into(),
             structural_digest: "structural-digest".into(),
             native_test: None,
+            native_test_applicability: None,
         }
     }
 

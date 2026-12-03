@@ -3123,6 +3123,7 @@ mod tests {
             digest: "sha256:fixture".into(),
             structural_digest: "sha256:fixture".into(),
             native_test: None,
+            native_test_applicability: None,
         };
         let merged = merge_inventory_units(
             vec![unit("declared:mise.toml", ArtifactUnitKind::File)],
@@ -3180,6 +3181,7 @@ mod tests {
             digest: "sha256:fixture".into(),
             structural_digest: "sha256:fixture".into(),
             native_test: None,
+            native_test_applicability: None,
         };
         let exact = unit("verify", ArtifactReachability::Active);
         let checker = ResolvedCheckerEvidence {
@@ -3206,6 +3208,7 @@ mod tests {
             digest: "sha256:fixture".into(),
             structural_digest: "sha256:fixture".into(),
             native_test: None,
+            native_test_applicability: None,
         };
 
         assert!(

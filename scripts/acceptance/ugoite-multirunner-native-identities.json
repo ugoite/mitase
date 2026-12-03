@@ -6,7 +6,10 @@
       "suite": [],
       "project": "frontend/deno.json",
       "harness": "configured-runner",
-      "location": { "start_line": 3, "end_line": 3 },
+      "location": {
+        "start_line": 3,
+        "end_line": 3
+      },
       "applicability": "active"
     },
     {
@@ -15,7 +18,10 @@
       "suite": [],
       "project": "frontend/deno.json",
       "harness": "configured-runner",
-      "location": { "start_line": 4, "end_line": 4 },
+      "location": {
+        "start_line": 4,
+        "end_line": 4
+      },
       "applicability": "active"
     },
     {
@@ -24,19 +30,11 @@
       "suite": [],
       "project": "frontend/deno.json",
       "harness": "configured-runner",
-      "location": { "start_line": 5, "end_line": 5 },
+      "location": {
+        "start_line": 5,
+        "end_line": 5
+      },
       "applicability": "inactive"
-    }
-  ],
-  "docsite/src/site.test.ts": [
-    {
-      "path": "docsite/src/site.test.ts",
-      "name": "renders-navigation",
-      "suite": [],
-      "project": "docsite/deno.json",
-      "harness": "configured-runner",
-      "location": { "start_line": 3, "end_line": 3 },
-      "applicability": "active"
     }
   ],
   "tools/state_test.ts": [
@@ -46,7 +44,10 @@
       "suite": [],
       "project": "deno.json",
       "harness": null,
-      "location": { "start_line": 3, "end_line": 7 },
+      "location": {
+        "start_line": 3,
+        "end_line": 7
+      },
       "applicability": "active"
     }
   ],
@@ -57,7 +58,10 @@
       "suite": [],
       "project": "e2e/deno.json",
       "harness": "configured-runner",
-      "location": { "start_line": 3, "end_line": 3 },
+      "location": {
+        "start_line": 3,
+        "end_line": 3
+      },
       "applicability": "active"
     }
   ],
@@ -68,8 +72,117 @@
       "suite": [],
       "project": "e2e/deno.json",
       "harness": "configured-runner",
-      "location": { "start_line": 3, "end_line": 3 },
+      "location": {
+        "start_line": 3,
+        "end_line": 3
+      },
       "applicability": "active"
+    }
+  ],
+  "docsite/src/ssot.test.ts": [
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > Starlight loads the repository docs directory directly",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 10,
+        "end_line": 10
+      },
+      "applicability": "active",
+      "source_name": "Starlight loads the repository docs directory directly"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > external docs use Starlight's native Sätteri pipeline",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 23,
+        "end_line": 23
+      },
+      "applicability": "active",
+      "source_name": "external docs use Starlight's native Sätteri pipeline"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > docsite contains no hand-authored route tree",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 44,
+        "end_line": 44
+      },
+      "applicability": "active",
+      "source_name": "docsite contains no hand-authored route tree"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > GitHub Markdown links become Starlight routes at build time",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 49,
+        "end_line": 49
+      },
+      "applicability": "active",
+      "source_name": "GitHub Markdown links become Starlight routes at build time"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > internal Markdown links resolve on the filesystem",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 81,
+        "end_line": 81
+      },
+      "applicability": "active",
+      "source_name": "internal Markdown links resolve on the filesystem"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > REQ-E2E-006: Sätteri link plugin rewrites authored links",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 104,
+        "end_line": 104
+      },
+      "applicability": "active",
+      "source_name": "REQ-E2E-006: Sätteri link plugin rewrites authored links"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > all rendered Markdown pages declare Starlight metadata",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 125,
+        "end_line": 125
+      },
+      "applicability": "active",
+      "source_name": "all rendered Markdown pages declare Starlight metadata"
+    },
+    {
+      "path": "docsite/src/ssot.test.ts",
+      "name": "documentation single source of truth > authored pages follow Starlight heading structure",
+      "suite": [],
+      "project": null,
+      "harness": null,
+      "location": {
+        "start_line": 138,
+        "end_line": 138
+      },
+      "applicability": "active",
+      "source_name": "authored pages follow Starlight heading structure"
     }
   ]
 }

@@ -202,7 +202,7 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
     assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v1");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v2");
     assert_eq!(graph["data"]["active_profile"], "default");
     assert_eq!(graph["data"]["profiles"].as_array().unwrap().len(), 1);
     let profile = &graph["data"]["profiles"][0];
@@ -592,10 +592,10 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .collect::<Vec<_>>();
     assert_eq!(
         unclaimed.len(),
-        3,
+        9,
         "shared unclaimed identities are deduplicated across profiles"
     );
-    for (profile, expected_count) in [("browser", 3), ("default", 2)] {
+    for (profile, expected_count) in [("browser", 9), ("default", 8)] {
         assert_eq!(
             unclaimed
                 .iter()
@@ -659,7 +659,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v1");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v2");
     assert_eq!(graph["data"]["active_profile"], "default");
     let profiles = graph["data"]["profiles"].as_array().unwrap();
     assert_eq!(profiles.len(), 2, "graph includes every configured profile");
@@ -728,13 +728,13 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         .unwrap();
     assert_eq!(
         native_tests.len(),
-        6,
+        13,
         "an exact Rust native identity replaces its source-level alias row"
     );
     assert!(
         native_tests
             .iter()
-            .all(|test| test["native_test"].is_object())
+            .all(|test| test["native_test"].is_object() && test["applicability"].is_string())
     );
     let status_for = |provider: &str, name: &str| {
         native_tests
@@ -749,6 +749,14 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     assert_eq!(status_for("deno", "stable-state"), "owned");
     assert_eq!(status_for("vitest", "save-persists-once"), "owned");
     assert_eq!(
+        native_tests
+            .iter()
+            .find(|test| test["native_test"]["provider"] == "vitest"
+                && test["native_test"]["name"] == "save-persists-once")
+            .unwrap()["applicability"],
+        "active"
+    );
+    assert_eq!(
         status_for("vitest", "legacy-helper-remains-unclaimed"),
         "unclaimed"
     );
@@ -756,7 +764,13 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         status_for("vitest", "disabled-notification-case"),
         "inactive"
     );
-    assert_eq!(status_for("vitest", "renders-navigation"), "unclaimed");
+    assert_eq!(
+        status_for(
+            "vitest",
+            "documentation single source of truth > GitHub Markdown links become Starlight routes at build time"
+        ),
+        "owned"
+    );
     for test in native_tests.iter().filter(|test| {
         test["native_test"]["provider"] == "vitest"
             || test["native_test"]["provider"] == "playwright"
@@ -765,6 +779,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
         let source_path = repository.path().join(source["path"].as_str().unwrap());
         let line = source["span"]["line_start"].as_u64().unwrap() as usize;
         let name = test["native_test"]["name"].as_str().unwrap();
+        let source_title = name.rsplit(" > ").next().unwrap_or(name);
         let source_line = fs::read_to_string(source_path)
             .unwrap()
             .lines()
@@ -772,8 +787,8 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
             .unwrap_or_default()
             .to_owned();
         assert!(
-            source_line.contains(name),
-            "native test {name:?} must point at its source declaration"
+            source_line.contains(source_title),
+            "native test {name:?} must point at its leaf source declaration"
         );
     }
     assert!(native_tests.iter().all(|test| {
@@ -878,6 +893,188 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     assert_eq!(
         checker["entrypoint"]["selector"]["name"],
         "check_wasm_parity"
+    );
+
+    let mut unresolved_inventory = inventory.clone();
+    for snapshot in unresolved_inventory["snapshots"].as_array_mut().unwrap() {
+        let collections = snapshot["collections"].as_array_mut().unwrap();
+        for collection in collections {
+            if collection["provider"] != "vitest" {
+                continue;
+            }
+            for test in collection["tests"].as_array_mut().unwrap() {
+                if test["name"] == "legacy-helper-remains-unclaimed" {
+                    test["applicability"] = serde_json::json!("unknown");
+                }
+            }
+        }
+    }
+    let unresolved_inventory_path = evidence.path().join("unknown-applicability.json");
+    fs::write(
+        &unresolved_inventory_path,
+        serde_json::to_vec_pretty(&unresolved_inventory).unwrap(),
+    )
+    .unwrap();
+    let unresolved = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .args(["--format", "json"])
+        .env("MITASE_TEST_INVENTORY", &unresolved_inventory_path)
+        .output()
+        .unwrap();
+    assert_eq!(unresolved.status.code(), Some(1));
+    let unresolved: serde_json::Value = serde_json::from_slice(&unresolved.stdout).unwrap();
+    assert_eq!(unresolved["status"], "partial");
+    let applicability_failures = unresolved["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|diagnostic| diagnostic["code"] == "MITASE-TEST-002")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        applicability_failures.len(),
+        1,
+        "shared identities are diagnosed once"
+    );
+    assert!(applicability_failures.iter().all(|diagnostic| {
+        diagnostic["severity"] == "error"
+            && diagnostic["reason"]
+                .as_str()
+                .unwrap()
+                .contains("legacy-helper-remains-unclaimed")
+    }));
+    assert_eq!(
+        applicability_failures[0]["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|evidence| evidence["kind"] == "inventory-profile")
+            .map(|evidence| evidence["value"].as_str().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["browser", "default"])
+    );
+    let unresolved_graph = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["report", "graph"])
+        .arg(repository.path())
+        .env("MITASE_TEST_INVENTORY", &unresolved_inventory_path)
+        .output()
+        .unwrap();
+    assert!(unresolved_graph.status.success());
+    let unresolved_graph: serde_json::Value =
+        serde_json::from_slice(&unresolved_graph.stdout).unwrap();
+    assert_eq!(unresolved_graph["status"], "partial");
+    for profile in unresolved_graph["data"]["profiles"].as_array().unwrap() {
+        assert_eq!(profile["inventory"]["completeness"], "partial");
+        let unresolved_test = profile["proofs"]["native_tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|test| test["native_test"]["name"] == "legacy-helper-remains-unclaimed")
+            .expect("unknown native test is present in the all-profile graph");
+        assert_eq!(unresolved_test["applicability"], "unknown");
+        assert_eq!(unresolved_test["status"], "unknown");
+    }
+    assert!(
+        unresolved["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| {
+                diagnostic["code"] != "MITASE-TEST-001"
+                    || !diagnostic["reason"]
+                        .as_str()
+                        .is_some_and(|reason| reason.contains("legacy-helper-remains-unclaimed"))
+            }),
+        "unknown applicability is not mislabeled as a proven unclaimed test"
+    );
+
+    let mut linked_unknown_inventory = inventory.clone();
+    for snapshot in linked_unknown_inventory["snapshots"]
+        .as_array_mut()
+        .unwrap()
+    {
+        for collection in snapshot["collections"].as_array_mut().unwrap() {
+            if collection["provider"] != "vitest" {
+                continue;
+            }
+            for test in collection["tests"].as_array_mut().unwrap() {
+                if test["name"] == "save-persists-once" {
+                    test["applicability"] = serde_json::json!("unknown");
+                }
+            }
+        }
+    }
+    let linked_unknown_inventory_path = evidence.path().join("linked-unknown-applicability.json");
+    fs::write(
+        &linked_unknown_inventory_path,
+        serde_json::to_vec_pretty(&linked_unknown_inventory).unwrap(),
+    )
+    .unwrap();
+    let linked_unknown = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .args(["--format", "json"])
+        .env("MITASE_TEST_INVENTORY", &linked_unknown_inventory_path)
+        .output()
+        .unwrap();
+    assert_eq!(linked_unknown.status.code(), Some(1));
+    let linked_unknown: serde_json::Value = serde_json::from_slice(&linked_unknown.stdout).unwrap();
+    assert_eq!(linked_unknown["status"], "partial");
+    let diagnostics = linked_unknown["diagnostics"].as_array().unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "MITASE-PROOF-005")
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic["code"] != "MITASE-TEST-002"),
+        "linked unknown applicability should use its existing Proof diagnostic: {linked_unknown:#}"
+    );
+
+    let mut partial_inventory = inventory.clone();
+    for snapshot in partial_inventory["snapshots"].as_array_mut().unwrap() {
+        for collection in snapshot["collections"].as_array_mut().unwrap() {
+            if collection["provider"] == "vitest" {
+                collection["completeness"] = serde_json::json!("partial");
+            }
+        }
+    }
+    let partial_inventory_path = evidence.path().join("partial-collection.json");
+    fs::write(
+        &partial_inventory_path,
+        serde_json::to_vec_pretty(&partial_inventory).unwrap(),
+    )
+    .unwrap();
+    let partial = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check"])
+        .arg(repository.path())
+        .args(["--format", "json"])
+        .env("MITASE_TEST_INVENTORY", &partial_inventory_path)
+        .output()
+        .unwrap();
+    assert_eq!(partial.status.code(), Some(1));
+    let partial: serde_json::Value = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(partial["status"], "partial");
+    assert!(
+        partial["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "MITASE-INVENTORY-002")
+    );
+    assert!(
+        partial["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["code"] != "MITASE-TEST-002"),
+        "a known-active native test in a partial collection uses the collection finding only"
     );
 
     let deno_config_path = repository.path().join("deno.json");
