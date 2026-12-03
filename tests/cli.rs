@@ -38,6 +38,73 @@ fn current_workspace_check_uses_the_cli_v2_envelope() {
 }
 
 #[test]
+fn dynamic_deno_test_selection_requires_inventory_through_the_cli() {
+    let workspace = tempdir().expect("workspace");
+    fs::create_dir_all(workspace.path().join("spec")).unwrap();
+    fs::write(
+        workspace.path().join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\n",
+            "workspace: { spec_roots: [spec], excludes: [] }\n",
+            "validation: { preset: strict }\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        workspace.path().join("spec/specification.yaml"),
+        "philosophies:\n  PHIL-DENO-001:\n    statement: Test inventory covers statically configured runner tasks.\n",
+    )
+    .unwrap();
+    fs::write(
+        workspace.path().join("deno.json"),
+        r#"{"tasks":{"test":"deno test -A $TEST_FILES"}}"#,
+    )
+    .unwrap();
+    initialize_fixture_git(workspace.path());
+
+    let output = Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check", ".", "--format", "json"])
+        .current_dir(workspace.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Strict accepted a Deno test task whose selected files are dynamic: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let profiles = report["data"]["profiles"]
+        .as_array()
+        .unwrap_or_else(|| panic!("CLI report omitted profile assessment: {report:#}"));
+    let profile = profiles
+        .iter()
+        .find(|profile| profile["profile"] == "default")
+        .expect("default profile is evaluated");
+    let deno_scope = profile["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|scope| scope["provider"] == "deno")
+        .expect("dynamic Deno task derives a required scope");
+    assert_eq!(deno_scope["scope"], "deno.json");
+    assert_eq!(deno_scope["root"], serde_json::Value::Null);
+    assert_eq!(deno_scope["status"], "missing");
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic["code"] == "MITASE-INVENTORY-002"
+                    && diagnostic["severity"] == "error"
+                    && diagnostic["primary"]["path"] == "deno.json"
+            })
+    );
+}
+
+#[test]
 fn check_json_includes_validation_from_non_active_profiles() {
     let workspace = tempdir().expect("workspace");
     fs::create_dir_all(workspace.path().join("docs/mitase")).unwrap();

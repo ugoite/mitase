@@ -81,8 +81,9 @@ Mitase derives configured Vitest and Playwright scopes from their discovered
 configuration files, and Deno test scopes from direct `deno test` tasks in
 discovered `deno.json` and `deno.jsonc` manifests. For Deno tasks with explicit
 file or glob arguments, the scope root is derived from their shared selected
-directory; tasks without a statically bounded selection require the manifest
-root. `report graph` reports each scope as `complete`,
+directory. Tasks with shell expansion, unknown options, or no statically
+bounded selection require the manifest root; an unparseable direct `deno test`
+task is never treated as if no Deno scope exists. `report graph` reports each scope as `complete`,
 `selected-only`, `partial`, `missing`, or `unknown`. No inventory is
 `missing`, not complete. These states describe discovery coverage only; an
 exact active identity can still be usable from a selected collection.

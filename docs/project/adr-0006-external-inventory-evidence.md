@@ -41,7 +41,10 @@ entrypoint whose static identity and current contents Mitase can verify.
    malformed, or ambiguous evidence is rejected. Configured Vitest and
    Playwright scopes are derived from discovered runner configuration files;
    direct Deno test scopes are derived from `deno.json` and `deno.jsonc` tasks
-   and their statically bounded arguments. An absent collection is reported as `missing`, not complete. Partial or
+   and their statically bounded arguments. If a direct task has dynamic or
+   unsupported selection syntax, the manifest root is required instead of
+   omitting the scope. An absent collection is reported as `missing`, not
+   complete. Partial or
    unknown test evidence cannot become an active Proof owner. A selected
    collection may resolve an exact active owner, but its scope remains
    `selected-only`.
