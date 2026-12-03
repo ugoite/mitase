@@ -13,10 +13,12 @@ description: "Requirement from the canonical semantic graph."
 - REQ-CLI-001#criterion.configured-profile-validation
 - REQ-CLI-001#criterion.graph-assessment-status
 - REQ-CLI-001#criterion.graph-native-test-audit
+- REQ-CLI-001#criterion.pr-regression-gate-cli
 - REQ-CLI-001#binding.proof-cli-contract-default
 - REQ-CLI-001#binding.proof-configured-profile-validation-default
 - REQ-CLI-001#binding.proof-graph-assessment-status-default
 - REQ-CLI-001#binding.proof-graph-native-test-audit-default
+- REQ-CLI-001#binding.proof-pr-regression-gate-cli-default
 
 ## Authored Relations
 
@@ -40,6 +42,11 @@ description: "Requirement from the canonical semantic graph."
   - **targets**:
     - POL-AUTHORITY-001#rule.repository-meaning
     - POL-EVIDENCE-001#rule.default
+- **relation**: governed-by
+  - **source**: REQ-CLI-001#criterion.pr-regression-gate-cli
+  - **targets**:
+    - POL-AUTHORITY-001#rule.repository-meaning
+    - POL-EVIDENCE-001#rule.default
 - **relation**: verifies
   - **source**: REQ-CLI-001#binding.proof-cli-contract-default/target.owner-1
   - **targets**:
@@ -56,6 +63,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#binding.proof-graph-native-test-audit-default/target.owner-1
   - **targets**:
     - REQ-CLI-001#criterion.graph-native-test-audit/proof.default
+- **relation**: verifies
+  - **source**: REQ-CLI-001#binding.proof-pr-regression-gate-cli-default/target.owner-1
+  - **targets**:
+    - REQ-CLI-001#criterion.pr-regression-gate-cli/proof.default
 
 ## Bindings
 
@@ -135,6 +146,25 @@ description: "Requirement from the canonical semantic graph."
       - **selector**:
         - **kind**: test
         - **name**: cli_loads_an_exact_external_runner_inventory_from_outside_the_checkout
+- **facet**: (empty)
+  - **id**: REQ-CLI-001#binding.proof-pr-regression-gate-cli-default
+  - **owns**:
+    - (empty list)
+  - **responsibility**: (empty)
+  - **role**: verification
+  - **targets**:
+    - **adapter**: rust
+      - **claims**:
+        - **kind**: verifies
+          - **proof**:
+            - **criterion**: REQ-CLI-001#criterion.pr-regression-gate-cli
+            - **id**: default
+      - **id**: REQ-CLI-001#binding.proof-pr-regression-gate-cli-default/target.owner-1
+      - **lifecycle**: present
+      - **path**: tests/cli.rs
+      - **selector**:
+        - **kind**: test
+        - **name**: pr_context_report_uses_explicit_commits_and_emits_json_and_markdown
 
 ## Criteria
 
@@ -167,6 +197,13 @@ description: "Requirement from the canonical semantic graph."
   - **statement**: The graph report shows exact discovered native test ownership and source provenance while preserving partial inventory scopes.
   - **verification_targets**:
     - REQ-CLI-001#binding.proof-graph-native-test-audit-default/target.owner-1
+- **id**: REQ-CLI-001#criterion.pr-regression-gate-cli
+  - **implementation_targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.pr-regression-gate
+  - **kind**: behavior
+  - **statement**: The opt-in PR gate presents the same gate result in JSON and Markdown and exits nonzero for a proven regression.
+  - **verification_targets**:
+    - REQ-CLI-001#binding.proof-pr-regression-gate-cli-default/target.owner-1
 
 ## Derived Relations
 
@@ -187,6 +224,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#criterion.graph-native-test-audit
   - **targets**:
     - FEAT-CLI-001#binding.facet-cli/target.graph-assessment
+- **relation**: catalog-implementation-targets
+  - **source**: REQ-CLI-001#criterion.pr-regression-gate-cli
+  - **targets**:
+    - FEAT-CLI-001#binding.facet-cli/target.pr-regression-gate
 - **relation**: catalog-verification-targets
   - **source**: REQ-CLI-001#criterion.cli-contract
   - **targets**:
@@ -203,6 +244,10 @@ description: "Requirement from the canonical semantic graph."
   - **source**: REQ-CLI-001#criterion.graph-native-test-audit
   - **targets**:
     - REQ-CLI-001#binding.proof-graph-native-test-audit-default/target.owner-1
+- **relation**: catalog-verification-targets
+  - **source**: REQ-CLI-001#criterion.pr-regression-gate-cli
+  - **targets**:
+    - REQ-CLI-001#binding.proof-pr-regression-gate-cli-default/target.owner-1
 
 ## Status
 

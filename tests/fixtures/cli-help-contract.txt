@@ -11,4 +11,5 @@ init|--dry-run
 validate-change|--format <FORMAT>
 list|--unverified-criteria
 report-pr|--base <BASE>
+report-pr|--gate
 report-facets|--format <FORMAT>

@@ -39,6 +39,10 @@ Expose workspace validation and deterministic read-only specification discovery.
   - **source**: FEAT-CLI-001#binding.facet-cli/target.graph-assessment
   - **targets**:
     - REQ-INVENTORY-001#criterion.checker-evidence-projection
+- **relation**: satisfies
+  - **source**: FEAT-CLI-001#binding.facet-cli/target.pr-regression-gate
+  - **targets**:
+    - REQ-CLI-001#criterion.pr-regression-gate-cli
 
 ## Bindings
 
@@ -132,6 +136,16 @@ Expose workspace validation and deterministic read-only specification discovery.
       - **selector**:
         - **kind**: symbol
         - **name**: GraphResult
+    - **adapter**: rust
+      - **claims**:
+        - **criterion**: REQ-CLI-001#criterion.pr-regression-gate-cli
+          - **kind**: satisfies
+      - **id**: FEAT-CLI-001#binding.facet-cli/target.pr-regression-gate
+      - **lifecycle**: present
+      - **path**: src/lib.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: run_report_pr
 
 ## Status
 

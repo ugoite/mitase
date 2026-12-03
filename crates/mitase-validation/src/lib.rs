@@ -4799,6 +4799,139 @@ mod tests {
             profile.profile == "alternate" && profile.base.is_some() && profile.head.is_some()
         }));
         assert!(!report.head_inventory_is_partial());
+        let gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Fail);
+        assert!(gate.regressions.iter().any(|finding| {
+            finding.code == "proof-regressed"
+                && finding.profile.as_deref() == Some("alternate")
+                && finding.subject == "REQ-AUTH-001#criterion.default"
+        }));
+
+        let (owner_loss_dir, _, _) = load_profile_comparison_fixture(false);
+        let owner_loss_spec = owner_loss_dir.path().join("spec/specification.yaml");
+        let owner_loss_source = fs::read_to_string(&owner_loss_spec).expect("read owner-loss spec");
+        let owner_line = "    verifies: tests/login.rs#test=invalid_credentials\n";
+        assert!(owner_loss_source.contains(owner_line));
+        fs::write(&owner_loss_spec, owner_loss_source.replace(owner_line, ""))
+            .expect("remove proof owner");
+        let owner_loss_workspace =
+            SpecWorkspace::load(owner_loss_dir.path()).expect("owner-loss workspace");
+        let owner_loss_index = owner_loss_workspace.index().expect("owner-loss index");
+        let owner_loss_report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &owner_loss_workspace,
+                index: &owner_loss_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let owner_loss = owner_loss_report
+            .profile_proof_changes
+            .iter()
+            .find(|change| {
+                change.profile == "alternate"
+                    && change.criterion == "REQ-AUTH-001#criterion.default"
+            })
+            .expect("owner-loss transition");
+        assert_eq!(
+            owner_loss.after,
+            pr_context::ProfileProofState::MissingOwner
+        );
+        assert!(
+            crate::pr_context::assess_pr_gate(&owner_loss_report)
+                .regressions
+                .iter()
+                .any(|finding| finding.code == "proof-regressed")
+        );
+
+        let unavailable_base_report = crate::pr_context::build_pr_context_report(
+            None,
+            "legacy-base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            Some("legacy base has no semantic snapshot"),
+        );
+        let unavailable_base_gate = crate::pr_context::assess_pr_gate(&unavailable_base_report);
+        assert_eq!(
+            unavailable_base_gate.outcome,
+            crate::pr_context::PrGateOutcome::Incomplete
+        );
+        assert!(
+            unavailable_base_gate
+                .incomplete
+                .iter()
+                .any(|finding| finding.code == "base-unavailable")
+        );
+
+        let mut fewer_boundaries = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        fewer_boundaries
+            .profile_proof_changes
+            .push(crate::pr_context::ProfileProofChange {
+                profile: "default".into(),
+                criterion: "REQ-AUTH-001#criterion.default".into(),
+                before: crate::pr_context::ProfileProofState::Owned,
+                after: crate::pr_context::ProfileProofState::Owned,
+                regression: false,
+                proof_identities_changed: true,
+                before_implementations: Some(vec![]),
+                after_implementations: Some(vec![]),
+                before_proofs: Some(vec![
+                    crate::pr_context::ProfileProofIdentity {
+                        boundary: Some("artifact:src/auth.rs::authenticate".into()),
+                        boundary_issue: None,
+                        owners: vec!["rust:tests/auth.rs::test::authentication".into()],
+                    },
+                    crate::pr_context::ProfileProofIdentity {
+                        boundary: Some("artifact:src/session.rs::create".into()),
+                        boundary_issue: None,
+                        owners: vec!["rust:tests/session.rs::test::session".into()],
+                    },
+                ]),
+                after_proofs: Some(vec![crate::pr_context::ProfileProofIdentity {
+                    boundary: Some("artifact:src/auth.rs::authenticate".into()),
+                    boundary_issue: None,
+                    owners: vec!["rust:tests/auth.rs::test::authentication".into()],
+                }]),
+            });
+        let fewer_boundaries_gate = crate::pr_context::assess_pr_gate(&fewer_boundaries);
+        assert_eq!(
+            fewer_boundaries_gate.outcome,
+            crate::pr_context::PrGateOutcome::Fail
+        );
+        assert!(
+            fewer_boundaries_gate
+                .regressions
+                .iter()
+                .any(|finding| finding.code == "proof-boundary-removed")
+        );
 
         let (inapplicable_dir, _, _) = load_profile_comparison_fixture(false);
         let spec_path = inapplicable_dir.path().join("spec/specification.yaml");
@@ -4841,6 +4974,10 @@ mod tests {
             pr_context::ProfileProofState::Inapplicable
         );
         assert!(transition.regression);
+        assert_eq!(
+            crate::pr_context::assess_pr_gate(&inapplicable_report).outcome,
+            crate::pr_context::PrGateOutcome::Fail
+        );
 
         let (_partial_dir, partial_workspace, mut partial_index) =
             load_profile_comparison_fixture(false);
@@ -4911,6 +5048,126 @@ mod tests {
                     .as_ref()
                     .is_some_and(|head| head.completeness == InventoryCompleteness::Partial)
         }));
+        assert_eq!(
+            crate::pr_context::assess_pr_gate(&partial_report).outcome,
+            crate::pr_context::PrGateOutcome::Incomplete
+        );
+
+        let mut partial_base_index = base_index.clone();
+        partial_base_index
+            .inventory_scopes
+            .push(InventoryScopeAssessment {
+                provider: "vitest".into(),
+                scope: RepoPath::new("tests/vitest.config.ts").unwrap(),
+                root: None,
+                status: mitase_inventory::InventoryScopeStatus::Partial,
+            });
+        let partial_base_report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &partial_base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let partial_base_gate = crate::pr_context::assess_pr_gate(&partial_base_report);
+        assert_eq!(
+            partial_base_gate.outcome,
+            crate::pr_context::PrGateOutcome::Incomplete
+        );
+        assert!(partial_base_gate.incomplete.iter().any(|finding| {
+            finding.code == "inventory-scope-incomplete" && finding.subject.starts_with("base:")
+        }));
+        let mut missing_head_assessment = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let default_profile = missing_head_assessment
+            .inventory_profiles
+            .iter_mut()
+            .find(|profile| profile.profile == "default")
+            .expect("default profile comparison");
+        default_profile.head = None;
+        let missing_head_gate = crate::pr_context::assess_pr_gate(&missing_head_assessment);
+        assert_eq!(
+            missing_head_gate.outcome,
+            crate::pr_context::PrGateOutcome::Incomplete
+        );
+        assert!(missing_head_gate.incomplete.iter().any(|finding| {
+            finding.code == "inventory-profile-unavailable"
+                && finding.profile.as_deref() == Some("default")
+                && finding.subject == "head"
+        }));
+        for side in ["base", "head"] {
+            for status in [
+                mitase_inventory::InventoryScopeStatus::SelectedOnly,
+                mitase_inventory::InventoryScopeStatus::Missing,
+                mitase_inventory::InventoryScopeStatus::Unknown,
+            ] {
+                let mut incomplete_scope_report = crate::pr_context::build_pr_context_report(
+                    Some(crate::pr_context::PrContextSide {
+                        revision: "base",
+                        workspace: &base_workspace,
+                        index: &base_index,
+                    }),
+                    "base",
+                    crate::pr_context::PrContextSide {
+                        revision: "head",
+                        workspace: &head_workspace,
+                        index: &head_index,
+                    },
+                    &[],
+                    &[],
+                    None,
+                );
+                let profile = incomplete_scope_report
+                    .inventory_profiles
+                    .iter_mut()
+                    .find(|profile| profile.profile == "default")
+                    .expect("default profile comparison");
+                let assessment = if side == "base" {
+                    profile.base.as_mut()
+                } else {
+                    profile.head.as_mut()
+                }
+                .expect("profile inventory assessment");
+                assessment.scopes.push(InventoryScopeAssessment {
+                    provider: "external-runner".into(),
+                    scope: RepoPath::new("tests/runner.config.ts").unwrap(),
+                    root: Some(RepoPath::new("tests").unwrap()),
+                    status,
+                });
+                let gate = crate::pr_context::assess_pr_gate(&incomplete_scope_report);
+                assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Incomplete);
+                assert!(gate.incomplete.iter().any(|finding| {
+                    finding.code == "inventory-scope-incomplete"
+                        && finding.subject.starts_with(&format!("{side}:"))
+                }));
+            }
+        }
+        assert_pr_gate_accepts_a_new_complete_profile_without_a_base_counterpart();
+        assert_pr_gate_rejects_a_removed_profile();
+        assert_pr_gate_rejects_a_lost_implementation_link();
     }
 
     #[test]
@@ -5227,6 +5484,193 @@ mod tests {
         let before = &change.before_proofs.as_ref().unwrap()[0].owners[0];
         let after = &change.after_proofs.as_ref().unwrap()[0].owners[0];
         assert_ne!(before, after);
+        let gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Pass);
+        assert!(gate.review_required.iter().any(|finding| {
+            finding.code == "proof-identity-changed"
+                && finding.subject == "REQ-AUTH-001#criterion.default"
+        }));
+    }
+
+    fn assert_pr_gate_accepts_a_new_complete_profile_without_a_base_counterpart() {
+        let (_base_dir, base_workspace, base_index) = load_profile_comparison_fixture(false);
+        let (head_dir, _, _) = load_profile_comparison_fixture(false);
+        let config_path = head_dir.path().join("mitase.yaml");
+        let mut config: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&config_path).expect("read config"))
+                .expect("parse config");
+        let profiles = config["inventory"]["profiles"]
+            .as_sequence_mut()
+            .expect("configured profiles");
+        let mut added = profiles[0].clone();
+        added["id"] = serde_yaml::Value::String("added-profile".into());
+        profiles.push(added);
+        fs::write(
+            &config_path,
+            serde_yaml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
+        let head_workspace = SpecWorkspace::load(head_dir.path()).expect("head workspace");
+        let head_index = head_workspace.index().expect("head index");
+        let report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        assert!(report.scope_changes.iter().any(|change| {
+            change.kind == "profile-added"
+                && change.profile.as_deref() == Some("added-profile")
+                && change.impact == pr_context::ScopeChangeImpact::Expanded
+        }));
+        let gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Pass);
+        assert!(gate.incomplete.is_empty());
+        assert!(gate.regressions.is_empty());
+    }
+
+    fn assert_pr_gate_rejects_a_removed_profile() {
+        let (_base_dir, base_workspace, base_index) = load_profile_comparison_fixture(false);
+        let (head_dir, _, _) = load_profile_comparison_fixture(false);
+        let config_path = head_dir.path().join("mitase.yaml");
+        let mut config: serde_yaml::Value =
+            serde_yaml::from_str(&fs::read_to_string(&config_path).expect("read config"))
+                .expect("parse config");
+        let profiles = config["inventory"]["profiles"]
+            .as_sequence_mut()
+            .expect("configured profiles");
+        profiles.retain(|profile| profile["id"].as_str() != Some("alternate"));
+        config["inventory"]["active_profile"] = serde_yaml::Value::String("default".into());
+        fs::write(
+            &config_path,
+            serde_yaml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
+        let spec_path = head_dir.path().join("spec/specification.yaml");
+        let spec = fs::read_to_string(&spec_path).expect("read specification");
+        fs::write(
+            &spec_path,
+            spec.replace("when: [alternate]", "when: [default]"),
+        )
+        .expect("move profile-specific requirement before removing its profile");
+        let head_workspace = SpecWorkspace::load(head_dir.path()).expect("head workspace");
+        let head_index = head_workspace.index().expect("head index");
+        let report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        assert!(report.scope_changes.iter().any(|change| {
+            change.kind == "profile-removed"
+                && change.profile.as_deref() == Some("alternate")
+                && change.impact == pr_context::ScopeChangeImpact::Reduced
+        }));
+        assert_eq!(
+            crate::pr_context::assess_pr_gate(&report).outcome,
+            crate::pr_context::PrGateOutcome::Fail
+        );
+    }
+
+    fn assert_pr_gate_rejects_a_lost_implementation_link() {
+        let (base_dir, _, _) = load_profile_comparison_fixture(false);
+        let (head_dir, _, _) = load_profile_comparison_fixture(false);
+        for directory in [&base_dir, &head_dir] {
+            let spec_path = directory.path().join("spec/specification.yaml");
+            let spec = fs::read_to_string(&spec_path).expect("read specification");
+            let spec = spec.replace("    contract: spec:FEAT-AUTH-001#contract.login-http\n", "");
+            fs::write(spec_path, spec).expect("use the implicit Criterion boundary");
+        }
+        let base_workspace = SpecWorkspace::load(base_dir.path()).expect("base workspace");
+        let base_index = base_workspace.index().expect("base index");
+
+        let head_spec_path = head_dir.path().join("spec/specification.yaml");
+        let head_spec = fs::read_to_string(&head_spec_path).expect("read head specification");
+        let implementation_link = "      - spec:FEAT-AUTH-001#target.submit\n";
+        assert!(head_spec.contains(implementation_link));
+        fs::write(&head_spec_path, head_spec.replace(implementation_link, ""))
+            .expect("remove one of two implementation links");
+        let head_workspace = SpecWorkspace::load(head_dir.path()).expect("head workspace");
+        let head_index = head_workspace.index().expect("head index");
+        let criterion: SpecAnchor = "REQ-AUTH-001#criterion.default".parse().unwrap();
+        let mut report = crate::pr_context::build_pr_context_report(
+            Some(crate::pr_context::PrContextSide {
+                revision: "base",
+                workspace: &base_workspace,
+                index: &base_index,
+            }),
+            "base",
+            crate::pr_context::PrContextSide {
+                revision: "head",
+                workspace: &head_workspace,
+                index: &head_index,
+            },
+            &[],
+            &[],
+            None,
+        );
+        let change = report
+            .profile_proof_changes
+            .iter()
+            .find(|change| {
+                change.profile == "alternate" && change.criterion == criterion.to_string()
+            })
+            .expect("implementation identity comparison");
+        assert_eq!(change.before, pr_context::ProfileProofState::Owned);
+        assert_eq!(change.after, pr_context::ProfileProofState::Owned);
+        assert!(!change.regression);
+        assert_eq!(change.before_implementations.as_ref().unwrap().len(), 2);
+        assert_eq!(change.after_implementations.as_ref().unwrap().len(), 1);
+        let gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Fail);
+        assert!(gate.regressions.iter().any(|finding| {
+            finding.code == "implementation-link-removed"
+                && finding.subject == criterion.to_string()
+        }));
+        let profile = report
+            .inventory_profiles
+            .iter_mut()
+            .find(|profile| profile.profile == "alternate")
+            .expect("alternate profile comparison");
+        let base_inventory = profile.base.as_mut().expect("base inventory");
+        base_inventory.completeness = InventoryCompleteness::Partial;
+        base_inventory.scopes.push(InventoryScopeAssessment {
+            provider: "external-runner".into(),
+            scope: RepoPath::new("tests/runner.config.ts").unwrap(),
+            root: Some(RepoPath::new("tests").unwrap()),
+            status: mitase_inventory::InventoryScopeStatus::Partial,
+        });
+        let incomplete_gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(
+            incomplete_gate.outcome,
+            crate::pr_context::PrGateOutcome::Incomplete
+        );
+        assert!(
+            !incomplete_gate
+                .regressions
+                .iter()
+                .any(|finding| finding.code == "implementation-link-removed")
+        );
     }
 
     #[test]
@@ -5244,6 +5688,9 @@ mod tests {
         config["workspace"]["excludes"] =
             serde_yaml::Value::Sequence(vec![serde_yaml::Value::String("api/unowned.rs".into())]);
         config["validation"]["rules"]["MITASE-TEST-001"] = serde_yaml::Value::String("info".into());
+        config["validation"]["changed"]["require_owned_changes"] = serde_yaml::Value::Bool(false);
+        config["inventory"]["profiles"][0]["providers"]["openapi"]["roots"] =
+            serde_yaml::Value::Sequence(vec![]);
         fs::write(
             &config_path,
             serde_yaml::to_string(&config).expect("serialize config"),
@@ -5279,6 +5726,26 @@ mod tests {
                 && change.after.as_deref() == Some("info")
                 && change.impact == pr_context::ScopeChangeImpact::Reduced
         }));
+        assert!(report.scope_changes.iter().any(|change| {
+            change.kind == "validation-change-ownership"
+                && change.subject == "validation.changed.require_owned_changes"
+                && change.before.as_deref() == Some("true")
+                && change.after.as_deref() == Some("false")
+                && change.impact == pr_context::ScopeChangeImpact::Reduced
+        }));
+        assert!(report.scope_changes.iter().any(|change| {
+            change.kind == "inventory-provider-roots"
+                && change.profile.as_deref() == Some("default")
+                && change.subject == "openapi"
+                && change.impact == pr_context::ScopeChangeImpact::Reduced
+        }));
+        let gate = crate::pr_context::assess_pr_gate(&report);
+        assert_eq!(gate.outcome, crate::pr_context::PrGateOutcome::Fail);
+        assert!(
+            gate.regressions
+                .iter()
+                .any(|finding| { finding.subject == "validation-rule-severity:MITASE-TEST-001" })
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v5";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v6";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -111,6 +111,10 @@ pub struct ProfileProofChange {
     pub after: ProfileProofState,
     pub regression: bool,
     pub proof_identities_changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_implementations: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_implementations: Option<Vec<String>>,
     pub before_proofs: Option<Vec<ProfileProofIdentity>>,
     pub after_proofs: Option<Vec<ProfileProofIdentity>>,
 }
@@ -168,6 +172,45 @@ pub struct EvidenceGap {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrGateOutcome {
+    Pass,
+    Fail,
+    Incomplete,
+}
+
+impl PrGateOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::Incomplete => "incomplete",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct PrGateFinding {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    pub subject: String,
+    pub message: String,
+}
+
+/// Result of applying the PR gate to the report's canonical base/head facts.
+/// Review-required changes are visible but do not fail the gate by themselves.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PrGateAssessment {
+    pub outcome: PrGateOutcome,
+    pub regressions: Vec<PrGateFinding>,
+    pub review_required: Vec<PrGateFinding>,
+    pub incomplete: Vec<PrGateFinding>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PrContextReport {
     pub contract_version: String,
@@ -180,6 +223,8 @@ pub struct PrContextReport {
     pub profile_proof_changes: Vec<ProfileProofChange>,
     pub scope_changes: Vec<ScopeChange>,
     pub evidence_gaps: Vec<EvidenceGap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<PrGateAssessment>,
 }
 
 impl PrContextReport {
@@ -194,7 +239,7 @@ impl PrContextReport {
         head_assessments.is_empty()
             || head_assessments
                 .iter()
-                .any(|assessment| assessment.completeness != InventoryCompleteness::Complete)
+                .any(|assessment| !inventory_assessment_complete(assessment))
             || self.evidence_gaps.iter().any(|gap| {
                 gap.kind == "profile-inventory-unavailable"
                     && gap
@@ -203,6 +248,354 @@ impl PrContextReport {
                         .is_some_and(|id| id == "head" || id.starts_with("head:"))
             })
     }
+
+    /// Whether the base/head inventory comparison has all evidence required
+    /// to make a complete statement about configured profiles.
+    pub fn inventory_comparison_is_partial(&self) -> bool {
+        if self.semantic_base.status != "complete" || self.inventory_profiles.is_empty() {
+            return true;
+        }
+        if self.evidence_gaps.iter().any(|gap| {
+            gap.kind == "profile-inventory-unavailable"
+                && gap.id.as_deref().is_some_and(|id| {
+                    id == "base"
+                        || id == "head"
+                        || id.starts_with("base:")
+                        || id.starts_with("head:")
+                })
+        }) {
+            return true;
+        }
+
+        self.inventory_profiles.iter().any(|comparison| {
+            let profile_added = self.scope_changes.iter().any(|change| {
+                change.kind == "profile-added"
+                    && change.profile.as_deref() == Some(comparison.profile.as_str())
+            });
+            let profile_removed = self.scope_changes.iter().any(|change| {
+                change.kind == "profile-removed"
+                    && change.profile.as_deref() == Some(comparison.profile.as_str())
+            });
+            (!profile_added
+                && !comparison
+                    .base
+                    .as_ref()
+                    .is_some_and(inventory_assessment_complete))
+                || (!profile_removed
+                    && !comparison
+                        .head
+                        .as_ref()
+                        .is_some_and(inventory_assessment_complete))
+        })
+    }
+}
+
+fn inventory_assessment_complete(assessment: &InventoryProfileAssessment) -> bool {
+    assessment.completeness == InventoryCompleteness::Complete
+        && assessment
+            .scopes
+            .iter()
+            .all(|scope| scope.status == mitase_inventory::InventoryScopeStatus::Complete)
+}
+
+/// Classify already-computed PR comparison facts for an opt-in CI gate.
+/// This does not resolve artifacts or re-evaluate Proofs.
+pub fn assess_pr_gate(report: &PrContextReport) -> PrGateAssessment {
+    let mut regressions = BTreeSet::new();
+    let mut review_required = BTreeSet::new();
+    let mut incomplete = BTreeSet::new();
+
+    if report.semantic_base.status != "complete" {
+        incomplete.insert(PrGateFinding {
+            code: "base-unavailable".into(),
+            profile: None,
+            subject: report.revision.base_sha.clone(),
+            message: report
+                .semantic_base
+                .reason
+                .clone()
+                .unwrap_or_else(|| "the base snapshot has no semantic comparison".into()),
+        });
+    }
+    if report.inventory_profiles.is_empty() {
+        incomplete.insert(PrGateFinding {
+            code: "inventory-comparison-unavailable".into(),
+            profile: None,
+            subject: "inventory profiles".into(),
+            message: "neither revision supplied a profile assessment to compare".into(),
+        });
+    }
+
+    for comparison in &report.inventory_profiles {
+        let profile_added = report.scope_changes.iter().any(|change| {
+            change.kind == "profile-added"
+                && change.profile.as_deref() == Some(comparison.profile.as_str())
+        });
+        let profile_removed = report.scope_changes.iter().any(|change| {
+            change.kind == "profile-removed"
+                && change.profile.as_deref() == Some(comparison.profile.as_str())
+        });
+        for (side, assessment, expected) in [
+            ("base", comparison.base.as_ref(), !profile_added),
+            ("head", comparison.head.as_ref(), !profile_removed),
+        ] {
+            if !expected {
+                continue;
+            }
+            match assessment {
+                Some(assessment) if inventory_assessment_complete(assessment) => {}
+                Some(assessment) => {
+                    let mut found_scope = false;
+                    for scope in assessment.scopes.iter().filter(|scope| {
+                        scope.status != mitase_inventory::InventoryScopeStatus::Complete
+                    }) {
+                        found_scope = true;
+                        incomplete.insert(PrGateFinding {
+                            code: "inventory-scope-incomplete".into(),
+                            profile: Some(comparison.profile.clone()),
+                            subject: format!(
+                                "{side}:{}:{}",
+                                scope.provider,
+                                scope.scope.to_string_lossy()
+                            ),
+                            message: format!("{side} inventory scope is {:?}", scope.status),
+                        });
+                    }
+                    if assessment.completeness != InventoryCompleteness::Complete || !found_scope {
+                        incomplete.insert(PrGateFinding {
+                            code: "inventory-profile-incomplete".into(),
+                            profile: Some(comparison.profile.clone()),
+                            subject: side.into(),
+                            message: assessment.error.clone().unwrap_or_else(|| {
+                                format!("{side} profile inventory is {:?}", assessment.completeness)
+                            }),
+                        });
+                    }
+                }
+                None => {
+                    incomplete.insert(PrGateFinding {
+                        code: "inventory-profile-unavailable".into(),
+                        profile: Some(comparison.profile.clone()),
+                        subject: side.into(),
+                        message: format!("{side} has no comparable inventory assessment"),
+                    });
+                }
+            }
+        }
+    }
+    for gap in report
+        .evidence_gaps
+        .iter()
+        .filter(|gap| gap.kind == "profile-inventory-unavailable")
+    {
+        incomplete.insert(PrGateFinding {
+            code: "inventory-profile-unavailable".into(),
+            profile: None,
+            subject: gap
+                .id
+                .clone()
+                .or_else(|| gap.path.clone())
+                .unwrap_or_default(),
+            message: gap.message.clone(),
+        });
+    }
+
+    for change in &report.profile_proof_changes {
+        let current_before = is_current_proof_state(change.before);
+        let proof_boundary_removed = proof_boundary_subset_removed(change);
+        let implementation_link_removed = profile_inventory_is_complete(report, &change.profile)
+            && implementation_identity_subset_removed(change);
+        if current_before
+            && is_current_proof_state(change.after)
+            && (change.before_implementations.is_none() || change.after_implementations.is_none())
+        {
+            incomplete.insert(PrGateFinding {
+                code: "implementation-comparison-incomplete".into(),
+                profile: Some(change.profile.clone()),
+                subject: change.criterion.clone(),
+                message: "one side has current implementation relations whose exact identities could not be compared".into(),
+            });
+        }
+        if change.regression
+            || (current_before && is_proof_scope_reduction(change.after))
+            || proof_boundary_removed
+            || implementation_link_removed
+        {
+            regressions.insert(PrGateFinding {
+                code: if change.regression {
+                    "proof-regressed".into()
+                } else if proof_boundary_removed {
+                    "proof-boundary-removed".into()
+                } else if implementation_link_removed {
+                    "implementation-link-removed".into()
+                } else {
+                    "current-obligation-removed".into()
+                },
+                profile: Some(change.profile.clone()),
+                subject: change.criterion.clone(),
+                message: format!(
+                    "Proof state changed from {:?} to {:?}",
+                    change.before, change.after
+                ),
+            });
+        } else if matches!(
+            change.before,
+            ProfileProofState::Unknown | ProfileProofState::IncompleteInventory
+        ) || matches!(
+            change.after,
+            ProfileProofState::Unknown | ProfileProofState::IncompleteInventory
+        ) {
+            incomplete.insert(PrGateFinding {
+                code: "proof-comparison-incomplete".into(),
+                profile: Some(change.profile.clone()),
+                subject: change.criterion.clone(),
+                message: format!(
+                    "Proof state changed from {:?} to {:?}",
+                    change.before, change.after
+                ),
+            });
+        } else if change.proof_identities_changed || implementation_identity_requires_review(change)
+        {
+            review_required.insert(PrGateFinding {
+                code: if implementation_identity_requires_review(change) {
+                    "implementation-identities-changed".into()
+                } else {
+                    "proof-identity-changed".into()
+                },
+                profile: Some(change.profile.clone()),
+                subject: change.criterion.clone(),
+                message: if implementation_identity_requires_review(change) {
+                    "resolved implementation identities changed while the Criterion remained comparable".into()
+                } else {
+                    "the canonical Proof boundary or owner identities changed while the Criterion remained comparable".into()
+                },
+            });
+        }
+    }
+
+    for change in &report.scope_changes {
+        let finding = PrGateFinding {
+            code: if change.impact == ScopeChangeImpact::Reduced {
+                "validation-scope-reduced".into()
+            } else {
+                "scope-change-requires-review".into()
+            },
+            profile: change.profile.clone(),
+            subject: format!("{}:{}", change.kind, change.subject),
+            message: format!(
+                "effective validation scope changed from {} to {} ({:?})",
+                change.before.as_deref().unwrap_or("∅"),
+                change.after.as_deref().unwrap_or("∅"),
+                change.impact
+            ),
+        };
+        match change.impact {
+            ScopeChangeImpact::Reduced => {
+                regressions.insert(finding);
+            }
+            ScopeChangeImpact::Changed | ScopeChangeImpact::Unknown => {
+                review_required.insert(finding);
+            }
+            ScopeChangeImpact::Expanded => {}
+        }
+    }
+
+    let outcome = if !incomplete.is_empty() {
+        PrGateOutcome::Incomplete
+    } else if !regressions.is_empty() {
+        PrGateOutcome::Fail
+    } else {
+        PrGateOutcome::Pass
+    };
+    PrGateAssessment {
+        outcome,
+        regressions: regressions.into_iter().collect(),
+        review_required: review_required.into_iter().collect(),
+        incomplete: incomplete.into_iter().collect(),
+    }
+}
+
+fn is_current_proof_state(state: ProfileProofState) -> bool {
+    matches!(
+        state,
+        ProfileProofState::Owned
+            | ProfileProofState::MissingImplementation
+            | ProfileProofState::MissingOwner
+            | ProfileProofState::ConflictingOwners
+            | ProfileProofState::InvalidBoundary
+            | ProfileProofState::IncompleteInventory
+            | ProfileProofState::Unknown
+    )
+}
+
+fn is_proof_scope_reduction(state: ProfileProofState) -> bool {
+    matches!(
+        state,
+        ProfileProofState::Planned
+            | ProfileProofState::Deprecated
+            | ProfileProofState::Inapplicable
+            | ProfileProofState::Removed
+            | ProfileProofState::NotConfigured
+            | ProfileProofState::ProfileRemoved
+    )
+}
+
+fn proof_boundary_subset_removed(change: &ProfileProofChange) -> bool {
+    fn boundaries(identities: &[ProfileProofIdentity]) -> Option<BTreeSet<&str>> {
+        identities
+            .iter()
+            .map(|identity| identity.boundary.as_deref())
+            .collect::<Option<BTreeSet<_>>>()
+    }
+
+    let (Some(before), Some(after)) = (&change.before_proofs, &change.after_proofs) else {
+        return false;
+    };
+    let (Some(before), Some(after)) = (boundaries(before), boundaries(after)) else {
+        return false;
+    };
+    !before.is_empty() && after.len() < before.len() && after.is_subset(&before)
+}
+
+fn implementation_identity_subset_removed(change: &ProfileProofChange) -> bool {
+    let (Some(before), Some(after)) = (
+        &change.before_implementations,
+        &change.after_implementations,
+    ) else {
+        return false;
+    };
+    let before = before.iter().collect::<BTreeSet<_>>();
+    let after = after.iter().collect::<BTreeSet<_>>();
+    !before.is_empty() && after.len() < before.len() && after.is_subset(&before)
+}
+
+fn implementation_identity_requires_review(change: &ProfileProofChange) -> bool {
+    let (Some(before), Some(after)) = (
+        &change.before_implementations,
+        &change.after_implementations,
+    ) else {
+        return false;
+    };
+    let before = before.iter().collect::<BTreeSet<_>>();
+    let after = after.iter().collect::<BTreeSet<_>>();
+    before != after && !before.is_subset(&after)
+}
+
+fn profile_inventory_is_complete(report: &PrContextReport, profile: &str) -> bool {
+    report
+        .inventory_profiles
+        .iter()
+        .find(|comparison| comparison.profile == profile)
+        .is_some_and(|comparison| {
+            comparison
+                .base
+                .as_ref()
+                .is_some_and(inventory_assessment_complete)
+                && comparison
+                    .head
+                    .as_ref()
+                    .is_some_and(inventory_assessment_complete)
+        })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -823,6 +1216,7 @@ pub fn build_pr_context_report(
         profile_proof_changes,
         scope_changes,
         evidence_gaps: gaps,
+        gate: None,
     }
 }
 
@@ -979,7 +1373,79 @@ fn compare_effective_scope(
             ));
         }
         for provider in providers_before.intersection(&providers_after) {
-            if before.providers.get(*provider) != after.providers.get(*provider) {
+            let before_settings = before
+                .providers
+                .get(*provider)
+                .expect("provider key exists");
+            let after_settings = after.providers.get(*provider).expect("provider key exists");
+            let before_roots = provider_roots(before_settings);
+            let after_roots = provider_roots(after_settings);
+            let roots_changed = match (before_roots.as_ref(), after_roots.as_ref()) {
+                (Some(before_roots), Some(after_roots)) => {
+                    let lost_scope = before_roots.iter().any(|before_root| {
+                        !after_roots
+                            .iter()
+                            .any(|after_root| repo_path_contains(after_root, before_root))
+                    });
+                    let gained_scope = after_roots.iter().any(|after_root| {
+                        !before_roots
+                            .iter()
+                            .any(|before_root| repo_path_contains(before_root, after_root))
+                    });
+                    if lost_scope {
+                        changes.push(scope_change(
+                            "inventory-provider-roots",
+                            Some(profile),
+                            provider,
+                            Some(&before_roots.join(", ")),
+                            Some(&after_roots.join(", ")),
+                            ScopeChangeImpact::Reduced,
+                        ));
+                    } else if gained_scope {
+                        changes.push(scope_change(
+                            "inventory-provider-roots",
+                            Some(profile),
+                            provider,
+                            Some(&before_roots.join(", ")),
+                            Some(&after_roots.join(", ")),
+                            ScopeChangeImpact::Expanded,
+                        ));
+                    }
+                    lost_scope || gained_scope
+                }
+                (None, None) => false,
+                _ => {
+                    changes.push(scope_change(
+                        "inventory-provider-roots",
+                        Some(profile),
+                        provider,
+                        before_roots
+                            .as_ref()
+                            .map(|roots| roots.join(", "))
+                            .as_deref(),
+                        after_roots
+                            .as_ref()
+                            .map(|roots| roots.join(", "))
+                            .as_deref(),
+                        ScopeChangeImpact::Unknown,
+                    ));
+                    true
+                }
+            };
+            if provider_settings_without_roots(before_settings)
+                != provider_settings_without_roots(after_settings)
+            {
+                changes.push(scope_change(
+                    "inventory-provider-changed",
+                    Some(profile),
+                    provider,
+                    Some("configured"),
+                    Some("changed"),
+                    ScopeChangeImpact::Unknown,
+                ));
+            } else if before_settings != after_settings && !roots_changed {
+                // A provider value without a `roots` field is still a real
+                // setting change; keep it visible for review.
                 changes.push(scope_change(
                     "inventory-provider-changed",
                     Some(profile),
@@ -1041,6 +1507,27 @@ fn compare_effective_scope(
             before.as_deref(),
             after.as_deref(),
             impact,
+        ));
+    }
+
+    if base.config.validation.changed.require_owned_changes
+        != head.config.validation.changed.require_owned_changes
+    {
+        let (before, after) = (
+            base.config.validation.changed.require_owned_changes,
+            head.config.validation.changed.require_owned_changes,
+        );
+        changes.push(scope_change(
+            "validation-change-ownership",
+            None,
+            "validation.changed.require_owned_changes",
+            Some(if before { "true" } else { "false" }),
+            Some(if after { "true" } else { "false" }),
+            if before && !after {
+                ScopeChangeImpact::Reduced
+            } else {
+                ScopeChangeImpact::Expanded
+            },
         ));
     }
 
@@ -1121,6 +1608,39 @@ fn inventory_scope_key(scope: &mitase_inventory::InventoryScopeAssessment) -> St
             .map(|root| root.to_string_lossy())
             .unwrap_or_else(|| ".".into())
     )
+}
+
+fn provider_roots(settings: &serde_yaml::Value) -> Option<Vec<String>> {
+    let serde_yaml::Value::Mapping(mapping) = settings else {
+        return None;
+    };
+    let roots = mapping.get(serde_yaml::Value::String("roots".into()))?;
+    let serde_yaml::Value::Sequence(roots) = roots else {
+        return None;
+    };
+    let mut roots = roots
+        .iter()
+        .map(|root| root.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    roots.sort();
+    roots.dedup();
+    Some(roots)
+}
+
+fn provider_settings_without_roots(settings: &serde_yaml::Value) -> serde_yaml::Value {
+    let mut settings = settings.clone();
+    if let serde_yaml::Value::Mapping(mapping) = &mut settings {
+        mapping.remove(serde_yaml::Value::String("roots".into()));
+    }
+    settings
+}
+
+fn repo_path_contains(container: &str, path: &str) -> bool {
+    container == "."
+        || path == container
+        || path
+            .strip_prefix(container)
+            .is_some_and(|remainder| remainder.starts_with('/'))
 }
 
 fn inventory_scope_status(status: mitase_inventory::InventoryScopeStatus) -> &'static str {
@@ -1272,8 +1792,19 @@ fn compare_profile_proofs(
                 before_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
             let after_proofs =
                 after_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
+            let before_implementations = before_snapshot
+                .and_then(|snapshot| implementation_identities(snapshot, &criterion));
+            let after_implementations =
+                after_snapshot.and_then(|snapshot| implementation_identities(snapshot, &criterion));
             let proof_identities_changed = proof_identities_changed(&before_proofs, &after_proofs);
-            if before == after && !proof_identities_changed {
+            let implementation_comparison_unknown = is_current_proof_state(before)
+                && is_current_proof_state(after)
+                && (before_implementations.is_none() || after_implementations.is_none());
+            if before == after
+                && !proof_identities_changed
+                && !implementation_comparison_unknown
+                && before_implementations == after_implementations
+            {
                 continue;
             }
             changes.push(ProfileProofChange {
@@ -1283,6 +1814,8 @@ fn compare_profile_proofs(
                 before,
                 after,
                 proof_identities_changed,
+                before_implementations,
+                after_implementations,
                 before_proofs,
                 after_proofs,
             });
@@ -1319,6 +1852,44 @@ fn proof_identities_changed(
     }
 
     matches!((before, after), (Some(before), Some(after)) if is_resolved(before) && is_resolved(after) && before != after)
+}
+
+fn implementation_identities(
+    snapshot: &ProfileEvaluation,
+    criterion: &SpecAnchor,
+) -> Option<Vec<String>> {
+    let index = snapshot.index.as_deref()?;
+    let assessment = snapshot.proof_assessment.as_deref()?;
+    let obligation = assessment.obligation(criterion)?;
+
+    // The assessment contains exact current implementation targets. Ensure
+    // every authored present target for this Criterion was resolved before
+    // comparing identities; an unresolved target is incomplete evidence.
+    if index
+        .all_criteria_to_implementation_targets
+        .get(criterion)
+        .into_iter()
+        .flatten()
+        .any(|target| {
+            let current_item =
+                index.item_status.get(&target.binding.item) != Some(&ItemStatus::Planned);
+            let current_target = index.target(target).is_some_and(|artifact| {
+                artifact.lifecycle != mitase_spec_model::ArtifactTargetLifecycle::Absent
+            });
+            current_item && current_target && !index.target_to_artifact.contains_key(target)
+        })
+    {
+        return None;
+    }
+
+    let mut identities = obligation
+        .implementations
+        .iter()
+        .map(|target| index.target_to_artifact.get(target).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    identities.sort();
+    identities.dedup();
+    Some(identities)
 }
 
 fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileProofState {

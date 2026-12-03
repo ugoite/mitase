@@ -1,5 +1,5 @@
 use mitase_validation::pr_context::{
-    ChangeKind, DisplayReason, PrContextReport, ProfileProofState,
+    ChangeKind, DisplayReason, PrContextReport, PrGateFinding, ProfileProofState,
 };
 
 pub(crate) fn changed_paths(
@@ -64,6 +64,13 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
         "Base: `{}`  \nHead: `{}`  \nInventory profile: `{}`\n\n",
         report.revision.base_sha, report.revision.head_sha, report.revision.inventory_profile
     ));
+    if let Some(gate) = &report.gate {
+        out.push_str("## PR Gate\n\n");
+        out.push_str(&format!("Outcome: **{}**\n\n", gate.outcome.as_str()));
+        gate_section(&mut out, "Regressions", &gate.regressions);
+        gate_section(&mut out, "Review Required", &gate.review_required);
+        gate_section(&mut out, "Incomplete Comparison", &gate.incomplete);
+    }
     out.push_str("## Change Summary\n\n");
     if report.changed_artifacts.is_empty() {
         out.push_str("No changed artifacts.\n\n");
@@ -233,6 +240,26 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
     out
 }
 
+fn gate_section(out: &mut String, title: &str, findings: &[PrGateFinding]) {
+    out.push_str(&format!("### {title}\n\n"));
+    if findings.is_empty() {
+        out.push_str("None.\n\n");
+        return;
+    }
+    for finding in findings {
+        let profile = finding
+            .profile
+            .as_deref()
+            .map(|profile| format!(" in profile `{profile}`"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "- `{}`{} `{}` — {}\n",
+            finding.code, profile, finding.subject, finding.message
+        ));
+    }
+    out.push('\n');
+}
+
 fn section(out: &mut String, title: &str, report: &PrContextReport, reason: DisplayReason) {
     out.push_str(&format!("## {title}\n\n"));
     let selected = report
@@ -282,7 +309,7 @@ mod tests {
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
         let mut report = PrContextReport {
-            contract_version: "mitase/pr-context-report/v5".into(),
+            contract_version: "mitase/pr-context-report/v6".into(),
             semantic_base: mitase_validation::pr_context::SemanticBase {
                 status: "complete".into(),
                 reason: None,
@@ -299,6 +326,7 @@ mod tests {
             profile_proof_changes: vec![],
             scope_changes: vec![],
             evidence_gaps: vec![],
+            gate: None,
         };
         assert!(report.head_inventory_is_partial());
         report

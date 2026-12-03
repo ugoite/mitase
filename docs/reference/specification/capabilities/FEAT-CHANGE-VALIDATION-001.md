@@ -32,9 +32,13 @@ Validate changed artifacts against the canonical workspace and ownership.
   - **targets**:
     - REQ-QUALITY-001#criterion.duplicate-obligation-target-control
 - **relation**: satisfies
+  - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.pr-regression-gate
+  - **targets**:
+    - REQ-PROFILE-REPORT-001#criterion.regression-gate-assessment
+- **relation**: satisfies
   - **source**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.profile-proof-report
   - **targets**:
-    - REQ-PROFILE-REPORT-001#criterion.default
+    - REQ-PROFILE-REPORT-001#criterion.profile-proof-state
 
 ## Bindings
 
@@ -69,7 +73,17 @@ Validate changed artifacts against the canonical workspace and ownership.
         - **name**: validate
     - **adapter**: rust
       - **claims**:
-        - **criterion**: REQ-PROFILE-REPORT-001#criterion.default
+        - **criterion**: REQ-PROFILE-REPORT-001#criterion.regression-gate-assessment
+          - **kind**: satisfies
+      - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.pr-regression-gate
+      - **lifecycle**: present
+      - **path**: crates/mitase-validation/src/pr_context.rs
+      - **selector**:
+        - **kind**: symbol
+        - **name**: assess_pr_gate
+    - **adapter**: rust
+      - **claims**:
+        - **criterion**: REQ-PROFILE-REPORT-001#criterion.profile-proof-state
           - **kind**: satisfies
       - **id**: FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.profile-proof-report
       - **lifecycle**: present
