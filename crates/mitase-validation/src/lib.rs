@@ -5988,10 +5988,10 @@ edition = "2021"
         let spec = spec.replace(
             "features:\n",
             concat!(
-                "  REQ-PLANNED-TEST-001:\n",
-                "    status: planned\n",
-                "    statement: A future test relationship.\n",
-                "    verifies: tests/proof.rs#test=unclaimed\n",
+                "      planned:\n",
+                "        status: planned\n",
+                "        statement: A future test relationship.\n",
+                "        verifies: tests/proof.rs#test=unclaimed\n",
                 "features:\n",
             ),
         );
@@ -5999,18 +5999,53 @@ edition = "2021"
 
         let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
         let mut index = workspace.index().expect("index");
-        for unit in &mut index.artifact_units {
-            if unit
-                .native_test
-                .as_ref()
-                .is_some_and(|identity| identity.name == "unclaimed")
-            {
-                unit.reachability = ArtifactReachability::Conditional {
-                    profile: "runner-applicability".into(),
-                };
-                unit.native_test_applicability = Some(InventoryTestApplicability::Unknown);
-            }
-        }
+        let native_identity = index
+            .artifact_units
+            .iter_mut()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|identity| identity.name == "unclaimed")
+            })
+            .expect("exact native test inventory record");
+        let identity = native_identity.identity.clone();
+        native_identity.reachability = ArtifactReachability::Conditional {
+            profile: "runner-applicability".into(),
+        };
+        native_identity.native_test_applicability = Some(InventoryTestApplicability::Unknown);
+        let planned_criterion: SpecAnchor = "REQ-TEST-001#criterion.planned"
+            .parse()
+            .expect("planned criterion anchor");
+        assert!(!index.criterion_is_current(&planned_criterion));
+        let (planned_proof, planned_target) = index
+            .all_proofs_to_verification_targets
+            .iter()
+            .find_map(|(proof, targets)| {
+                (proof.criterion == planned_criterion)
+                    .then(|| {
+                        targets
+                            .first()
+                            .map(|target| (proof.clone(), target.clone()))
+                    })
+                    .flatten()
+            })
+            .expect("planned Criterion retains its authored verification link");
+        assert!(
+            ProofAssessment::evaluate(&index)
+                .obligations
+                .values()
+                .flat_map(|obligation| obligation.proofs.iter())
+                .all(|proof| proof.proof != planned_proof)
+        );
+        assert_eq!(
+            index.target_to_artifact.get(&planned_target),
+            Some(&identity),
+            "the planned Criterion's target still resolves to the exact native test"
+        );
+        index.target_to_artifact.remove(&planned_target);
+        index
+            .conditional_target_to_artifact
+            .insert(planned_target, identity.clone());
 
         let mut config = workspace.config.clone();
         config.validation.preset = ValidationPreset::Strict;
