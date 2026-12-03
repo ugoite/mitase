@@ -111,6 +111,10 @@ pub struct ProfileProofChange {
     pub after: ProfileProofState,
     pub regression: bool,
     pub proof_identities_changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_implementations: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_implementations: Option<Vec<String>>,
     pub before_proofs: Option<Vec<ProfileProofIdentity>>,
     pub after_proofs: Option<Vec<ProfileProofIdentity>>,
 }
@@ -399,15 +403,31 @@ pub fn assess_pr_gate(report: &PrContextReport) -> PrGateAssessment {
     for change in &report.profile_proof_changes {
         let current_before = is_current_proof_state(change.before);
         let proof_boundary_removed = proof_boundary_subset_removed(change);
+        let implementation_link_removed = profile_inventory_is_complete(report, &change.profile)
+            && implementation_identity_subset_removed(change);
+        if current_before
+            && is_current_proof_state(change.after)
+            && (change.before_implementations.is_none() || change.after_implementations.is_none())
+        {
+            incomplete.insert(PrGateFinding {
+                code: "implementation-comparison-incomplete".into(),
+                profile: Some(change.profile.clone()),
+                subject: change.criterion.clone(),
+                message: "one side has current implementation relations whose exact identities could not be compared".into(),
+            });
+        }
         if change.regression
             || (current_before && is_proof_scope_reduction(change.after))
             || proof_boundary_removed
+            || implementation_link_removed
         {
             regressions.insert(PrGateFinding {
                 code: if change.regression {
                     "proof-regressed".into()
                 } else if proof_boundary_removed {
                     "proof-boundary-removed".into()
+                } else if implementation_link_removed {
+                    "implementation-link-removed".into()
                 } else {
                     "current-obligation-removed".into()
                 },
@@ -434,12 +454,21 @@ pub fn assess_pr_gate(report: &PrContextReport) -> PrGateAssessment {
                     change.before, change.after
                 ),
             });
-        } else if change.proof_identities_changed {
+        } else if change.proof_identities_changed || implementation_identity_requires_review(change)
+        {
             review_required.insert(PrGateFinding {
-                code: "proof-identity-changed".into(),
+                code: if implementation_identity_requires_review(change) {
+                    "implementation-identities-changed".into()
+                } else {
+                    "proof-identity-changed".into()
+                },
                 profile: Some(change.profile.clone()),
                 subject: change.criterion.clone(),
-                message: "the canonical Proof boundary or owner identities changed while the Criterion remained comparable".into(),
+                message: if implementation_identity_requires_review(change) {
+                    "resolved implementation identities changed while the Criterion remained comparable".into()
+                } else {
+                    "the canonical Proof boundary or owner identities changed while the Criterion remained comparable".into()
+                },
             });
         }
     }
@@ -526,6 +555,47 @@ fn proof_boundary_subset_removed(change: &ProfileProofChange) -> bool {
         return false;
     };
     !before.is_empty() && after.len() < before.len() && after.is_subset(&before)
+}
+
+fn implementation_identity_subset_removed(change: &ProfileProofChange) -> bool {
+    let (Some(before), Some(after)) = (
+        &change.before_implementations,
+        &change.after_implementations,
+    ) else {
+        return false;
+    };
+    let before = before.iter().collect::<BTreeSet<_>>();
+    let after = after.iter().collect::<BTreeSet<_>>();
+    !before.is_empty() && after.len() < before.len() && after.is_subset(&before)
+}
+
+fn implementation_identity_requires_review(change: &ProfileProofChange) -> bool {
+    let (Some(before), Some(after)) = (
+        &change.before_implementations,
+        &change.after_implementations,
+    ) else {
+        return false;
+    };
+    let before = before.iter().collect::<BTreeSet<_>>();
+    let after = after.iter().collect::<BTreeSet<_>>();
+    before != after && !before.is_subset(&after)
+}
+
+fn profile_inventory_is_complete(report: &PrContextReport, profile: &str) -> bool {
+    report
+        .inventory_profiles
+        .iter()
+        .find(|comparison| comparison.profile == profile)
+        .is_some_and(|comparison| {
+            comparison
+                .base
+                .as_ref()
+                .is_some_and(inventory_assessment_complete)
+                && comparison
+                    .head
+                    .as_ref()
+                    .is_some_and(inventory_assessment_complete)
+        })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1722,8 +1792,19 @@ fn compare_profile_proofs(
                 before_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
             let after_proofs =
                 after_snapshot.and_then(|snapshot| proof_identities(snapshot, &criterion));
+            let before_implementations = before_snapshot
+                .and_then(|snapshot| implementation_identities(snapshot, &criterion));
+            let after_implementations =
+                after_snapshot.and_then(|snapshot| implementation_identities(snapshot, &criterion));
             let proof_identities_changed = proof_identities_changed(&before_proofs, &after_proofs);
-            if before == after && !proof_identities_changed {
+            let implementation_comparison_unknown = is_current_proof_state(before)
+                && is_current_proof_state(after)
+                && (before_implementations.is_none() || after_implementations.is_none());
+            if before == after
+                && !proof_identities_changed
+                && !implementation_comparison_unknown
+                && before_implementations == after_implementations
+            {
                 continue;
             }
             changes.push(ProfileProofChange {
@@ -1733,6 +1814,8 @@ fn compare_profile_proofs(
                 before,
                 after,
                 proof_identities_changed,
+                before_implementations,
+                after_implementations,
                 before_proofs,
                 after_proofs,
             });
@@ -1769,6 +1852,44 @@ fn proof_identities_changed(
     }
 
     matches!((before, after), (Some(before), Some(after)) if is_resolved(before) && is_resolved(after) && before != after)
+}
+
+fn implementation_identities(
+    snapshot: &ProfileEvaluation,
+    criterion: &SpecAnchor,
+) -> Option<Vec<String>> {
+    let index = snapshot.index.as_deref()?;
+    let assessment = snapshot.proof_assessment.as_deref()?;
+    let obligation = assessment.obligation(criterion)?;
+
+    // The assessment contains exact current implementation targets. Ensure
+    // every authored present target for this Criterion was resolved before
+    // comparing identities; an unresolved target is incomplete evidence.
+    if index
+        .all_criteria_to_implementation_targets
+        .get(criterion)
+        .into_iter()
+        .flatten()
+        .any(|target| {
+            let current_item =
+                index.item_status.get(&target.binding.item) != Some(&ItemStatus::Planned);
+            let current_target = index.target(target).is_some_and(|artifact| {
+                artifact.lifecycle != mitase_spec_model::ArtifactTargetLifecycle::Absent
+            });
+            current_item && current_target && !index.target_to_artifact.contains_key(target)
+        })
+    {
+        return None;
+    }
+
+    let mut identities = obligation
+        .implementations
+        .iter()
+        .map(|target| index.target_to_artifact.get(target).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    identities.sort();
+    identities.dedup();
+    Some(identities)
 }
 
 fn proof_state(snapshot: &ProfileEvaluation, criterion: &SpecAnchor) -> ProfileProofState {

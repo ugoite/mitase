@@ -21,7 +21,9 @@ relations to current native test identities and their shared structural
 assessments; it carries no runner command or result. The report compares every
 configured inventory profile on base and head, includes each profile's
 assessment completeness and collection scope states, and lists Criterion
-Proof-state transitions with canonical boundary and exact owner identities.
+implementation-identity and Proof-state transitions with canonical boundaries
+and exact owner identities. Implementation aliases that resolve to the same
+artifact identity are reported once.
 It also exposes effective scope changes such as removed profiles, roots,
 inventory scopes, added exclusions, and weaker validation severity. The JSON
 envelope status is partial when a required base or head profile assessment is
@@ -32,7 +34,10 @@ Items and their evidence are sorted deterministically.
 
 `--gate` adds `data.gate` to the report and returns exit code 1 when the
 comparison proves a current Proof or validation scope was reduced, or when a
-required base/head inventory comparison is unavailable or incomplete. The
+required base/head inventory comparison is unavailable or incomplete. A
+strict subset loss of resolved implementation identities is also a proven
+regression; identity replacement is review-required, and unresolved identities
+make the comparison incomplete. The
 gate reuses the same base/head profile evaluations and canonical comparison
 facts as the report. It classifies deterministic regressions, review-required
 changes, and incomplete evidence separately; review-required changes alone do

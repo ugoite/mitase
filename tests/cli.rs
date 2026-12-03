@@ -1513,7 +1513,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
         gated_report["data"]["contract_version"],
         "mitase/pr-context-report/v6"
     );
-    assert_eq!(gated_report["data"]["gate"]["outcome"], "fail");
+    assert_eq!(gated_report["data"]["gate"]["outcome"], "incomplete");
     assert!(
         !gated_report["data"]["gate"]["regressions"]
             .as_array()
@@ -1532,7 +1532,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
     assert_eq!(gated_markdown.status.code(), Some(1));
     let gated_markdown = String::from_utf8_lossy(&gated_markdown.stdout);
     assert!(gated_markdown.contains("## PR Gate"));
-    assert!(gated_markdown.contains("Outcome: **fail**"));
+    assert!(gated_markdown.contains("Outcome: **incomplete**"));
     let first_regression = &gated_report["data"]["gate"]["regressions"][0];
     assert!(gated_markdown.contains(first_regression["code"].as_str().unwrap()));
     assert!(gated_markdown.contains(first_regression["subject"].as_str().unwrap()));

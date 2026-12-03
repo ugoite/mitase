@@ -89,7 +89,7 @@ description: "Requirement from the canonical semantic graph."
   - **implementation_targets**:
     - FEAT-CHANGE-VALIDATION-001#binding.facet-validation/target.pr-regression-gate
   - **kind**: behavior
-  - **statement**: The opt-in PR gate fails on proven current-Proof or validation-scope reductions and refuses to pass when a required base/head comparison is incomplete.
+  - **statement**: The opt-in PR gate fails on proven current-Proof, implementation-link, or validation-scope reductions and refuses to pass when a required base/head comparison is incomplete.
   - **verification_targets**:
     - REQ-PROFILE-REPORT-001#binding.proof-regression-gate-assessment-default/target.owner-1
 

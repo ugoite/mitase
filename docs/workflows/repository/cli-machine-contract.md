@@ -29,7 +29,7 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `normalize` | Derived schema-less semantic graph and authoring provenance. |
 | `query`, `show`, `list` | Deterministic read models over the resolved graph. |
 | `report graph` | The canonical all-profile exchange projection described below. |
-| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, canonical Proof/owner transitions, effective scope changes, and optional gate assessment. |
+| `report pr` | Git change paths, semantic impact, base/head evidence, every configured profile's inventory state, canonical implementation/Proof/owner transitions, effective scope changes, and optional gate assessment. |
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and

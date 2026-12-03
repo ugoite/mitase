@@ -324,7 +324,7 @@ requirements:
         implements: spec:FEAT-CHANGE-VALIDATION-001#target.profile-proof-report
         verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
       regression-gate-assessment:
-        statement: The opt-in PR gate fails on proven current-Proof or validation-scope reductions and refuses to pass when a required base/head comparison is incomplete.
+        statement: The opt-in PR gate fails on proven current-Proof, implementation-link, or validation-scope reductions and refuses to pass when a required base/head comparison is incomplete.
         implements: spec:FEAT-CHANGE-VALIDATION-001#target.pr-regression-gate
         verifies: crates/mitase-validation/src/lib.rs#test=tests::pr_report_exposes_profile_proof_regressions_and_incomplete_inventory
   REQ-QUALITY-001:
