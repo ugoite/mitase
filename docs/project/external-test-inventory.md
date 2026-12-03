@@ -67,15 +67,28 @@ big-endian integer, the UTF-8 path bytes, and the ASCII `sha256:` digest bytes.
 The resulting SHA-256 is also formatted with the `sha256:` prefix. Repeated
 paths with differing digests are rejected. At resolution time Mitase checks
 the current bytes, workspace boundary, excludes, and revision. This binds the
-snapshot to its declared inputs; completeness remains the external
-collector's responsibility.
+snapshot to its declared inputs; it does not prove that the collector omitted
+no applicable source file or test. `complete` is an explicit trust assertion
+from the repository's native collector for the declared scope and selection.
+Mitase derives the required runner scopes from repository configuration, then
+compares those scopes with the collector's reported collections and exact
+identities. A missing collection cannot declare itself complete. A dishonest
+or defective collector can still falsely label an incomplete collection as
+complete; validating that assertion belongs to the collector and the CI
+workflow that runs it.
 
 Mitase derives configured Vitest and Playwright scopes from their discovered
-configuration files. `report graph` reports each scope as `complete`,
+configuration files, and Deno test scopes from direct `deno test` tasks in
+discovered `deno.json` and `deno.jsonc` manifests. For Deno tasks with explicit
+file or glob arguments, the scope root is derived from their shared selected
+directory. Tasks with shell expansion, unknown options, or no statically
+bounded selection require the manifest root; an unparseable direct `deno test`
+task is never treated as if no Deno scope exists. `report graph` reports each scope as `complete`,
 `selected-only`, `partial`, `missing`, or `unknown`. No inventory is
 `missing`, not complete. These states describe discovery coverage only; an
-exact active identity can still be usable from a selected collection, and
-execution/pass status remains external.
+exact active identity can still be usable from a selected collection.
+Inventory status does not state whether tests were run or passed; execution
+and pass/fail remain external CI results.
 
 For base/head reports, one file can hold snapshots for both revisions. The
 report resolves each against its own checkout and rejects a missing or stale
@@ -94,6 +107,13 @@ allows authoring to refer to `mise.toml#check=<exact task name>` as a Proof
 owner without copying a shell command or its arguments into Mitase authoring.
 Mitase checks the identity and source binding; the external CI workflow owns
 execution and its result.
+
+The task-to-entrypoint relation is not evidence that the task enforces every
+Criterion that references it. A task that only orchestrates the full CI suite
+or launches other tests is not a direct checker for each product guarantee.
+Use a checker as a Proof owner only when its exact source entrypoint directly
+checks that linked guarantee; broad orchestration and test execution remain
+external CI responsibilities.
 
 The snapshot must not contain command strings, environment values, credentials,
 test outputs, assertions, or arbitrary task arguments. Collectors should emit

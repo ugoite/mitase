@@ -15,7 +15,9 @@ Ugoite collection acceptance and all-profile scope reporting.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
-after `mise run ci`. This is repository release tooling. It does not add
+after `mise run ci`. The current unreleased v0.3.3 candidate also closes the
+Deno inventory, external-merge, and completeness-trust gaps identified in the
+Ugoite adoption review. This is repository release tooling. It does not add
 release, planning, execution, test-running, or mutation responsibilities to
 the Mitase executable.
 
@@ -134,12 +136,13 @@ configured Vitest and Playwright projects, and a Mise checker. It exercises the
 external inventory boundary without copying Ugoite production files or running
 any test tool from Mitase. A deterministic fixture collector supplied exact,
 revision-bound evidence for the configured runners. The fixture intentionally
-contains a partial Playwright scope. The graph and PR report still expose that
-partial state, while strict `check` now fails with `MITASE-INVENTORY-002`;
-Standard reports the same scope as a warning. This supersedes the v0.3.2
-acceptance behavior, which allowed strict validation to exit successfully
-with a partial runner scope. Resolved configuration conventions and
-discovered-but-unclaimed tests remain independent findings.
+contained a partial Playwright scope in the earlier candidate fixture. The
+current candidate's normal CLI acceptance has a complete positive snapshot
+and separate negative snapshots for missing, partial, and selected-only Deno
+collections. It asserts that the complete profiles pass Strict and each
+incomplete Deno scope fails with `MITASE-INVENTORY-002`. Resolved
+configuration conventions and discovered-but-unclaimed tests remain
+independent findings.
 
 The proof projection now collapses a source-level test symbol only when its
 adapter, path, and full source span match one consistent native identity. A
@@ -378,17 +381,23 @@ CI speedup. The complete Ugoite adoption check remains a Ugoite-side gate.
 The v0.3.3 candidate must pass `mise run ci`, the release-line acceptance
 script, and the cutover-debt audit on the exact merged source revision. The
 release-line gate checks the self-specification under Strict, canonical
-Proof/Contract boundaries, incomplete inventory severity, all-profile graph
-projection, PR scope regressions, and package smoke. It rejects the pre-v3
-authoring input and does not retain an alternate parser or machine-report
-reader.
+Proof/Contract boundaries, Deno scope discovery through the ordinary CLI,
+incomplete inventory severity, preservation of explicit marker artifacts
+when external evidence is present, all-profile graph projection, PR scope
+regressions, and package smoke. Its multi-runner snapshot proves declared
+identity, selection, and input-digest facts. `complete` remains an assertion
+made by the repository's native collector; its correctness belongs to the
+collector and CI, not to a second test ledger or an execution engine in
+Mitase. The gate rejects the pre-v3 authoring input and does not retain an
+alternate parser or machine-report reader.
 
 The bounded Ugoite collection probe above is part of the candidate evidence.
 It consumes captured outputs from native Vitest, Playwright, Nextest, and Deno
 collection/reporting commands, cross-checks the converted identities against
 source spans and native Rust discovery, and runs negative controls for omitted
-identities, replaced identities, and missing Playwright projects. The evidence
-is scoped to the pinned Ugoite revision and explicitly records that Deno test
+identities, replaced identities, missing Playwright projects, and Deno scope
+states that would otherwise be incomplete. The evidence is scoped to the
+pinned Ugoite revision and explicitly records that Deno test
 bodies ran to produce the selected test identities. It is not a full Ugoite
 specification migration, execution result for all suites, or CI performance
 claim.

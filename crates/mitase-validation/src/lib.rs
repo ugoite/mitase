@@ -4,7 +4,9 @@ pub mod pr_context;
 mod quality;
 use anyhow::{Context, Result, bail};
 pub use contract_boundary::ContractBoundaryIdentity;
-use contract_boundary::{CriterionContractBoundaries, resolve_contract_boundary_identity};
+use contract_boundary::{
+    CriterionContractBoundaries, artifact_boundaries_overlap, resolve_contract_boundary_identity,
+};
 use mitase_diagnostics::{
     Diagnostic, DiagnosticSubject, Evidence, RelationRef, Severity, ValidationPhase,
     ValidationResult,
@@ -650,7 +652,7 @@ impl ProofAssessment {
                     for right in (left + 1)..contract_boundaries.len() {
                         let (left_identity, left_positions) = contract_boundaries[left];
                         let (right_identity, right_positions) = contract_boundaries[right];
-                        if left_identity.is_independent_from(right_identity) {
+                        if left_identity.is_independent_from_in(right_identity, index) {
                             continue;
                         }
                         for left_position in left_positions {
@@ -660,6 +662,25 @@ impl ProofAssessment {
                                 duplicate_with[*right_position]
                                     .insert(proofs[*left_position].proof.clone());
                             }
+                        }
+                    }
+                }
+                for left in 0..proofs.len() {
+                    for right in (left + 1)..proofs.len() {
+                        let (
+                            Some(ProofBoundary::Artifact {
+                                identity: left_identity,
+                            }),
+                            Some(ProofBoundary::Artifact {
+                                identity: right_identity,
+                            }),
+                        ) = (&proofs[left].boundary, &proofs[right].boundary)
+                        else {
+                            continue;
+                        };
+                        if artifact_boundaries_overlap(index, left_identity, right_identity) {
+                            duplicate_with[left].insert(proofs[right].proof.clone());
+                            duplicate_with[right].insert(proofs[left].proof.clone());
                         }
                     }
                 }
@@ -3668,10 +3689,11 @@ fn resolve_proof_boundary(
             .resolved
             .iter()
             .filter(|(identity, contracts)| {
-                scope_identity.is_some_and(|artifact| identity.contains_artifact(artifact))
-                    || contracts
-                        .iter()
-                        .any(|contract| contract_references_scope(index, contract, scope))
+                scope_identity
+                    .is_some_and(|artifact| identity.contains_artifact_in(artifact, index))
+                    || contracts.iter().any(|contract| {
+                        contract_references_scope(index, contract, scope, scope_identity)
+                    })
             })
             .collect::<Vec<_>>();
         match matching_contracts.as_slice() {
@@ -3757,7 +3779,12 @@ fn contract_contains_scope(
                 .any(|target| {
                     target == scope
                         || scope_identity.is_some_and(|identity| {
-                            index.target_to_artifact.get(target) == Some(identity)
+                            index
+                                .target_to_artifact
+                                .get(target)
+                                .is_some_and(|target_identity| {
+                                    artifact_boundaries_overlap(index, target_identity, identity)
+                                })
                         })
                 })
         })
@@ -3767,6 +3794,7 @@ fn contract_references_scope(
     index: &SpecIndex,
     contract_anchor: &SpecAnchor,
     scope: &BoundTargetRef,
+    scope_identity: Option<&String>,
 ) -> bool {
     index
         .contracts
@@ -3780,6 +3808,23 @@ fn contract_references_scope(
                         .map(|participant| &participant.target),
                 )
                 .any(|target| target == scope)
+                || scope_identity.is_some_and(|identity| {
+                    std::iter::once(&contract.source)
+                        .chain(
+                            contract
+                                .participants
+                                .iter()
+                                .map(|participant| &participant.target),
+                        )
+                        .any(|target| {
+                            index
+                                .target_to_artifact
+                                .get(target)
+                                .is_some_and(|target_identity| {
+                                    artifact_boundaries_overlap(index, target_identity, identity)
+                                })
+                        })
+                })
         })
 }
 
@@ -6135,6 +6180,98 @@ fn proof() { assert!(true); }
     }
 
     #[test]
+    fn nested_implementation_scope_cannot_create_an_independent_proof() {
+        let (tempdir, _, _, _) = verification_fixture(
+            "current",
+            &[],
+            &[],
+            "#[test]\nfn proof() { assert!(true); }\n",
+        );
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "pub mod implementation { pub fn helper() {} }\n",
+        )
+        .expect("write nested implementation");
+        let spec_path = tempdir.path().join("spec/specification.yaml");
+        let source = fs::read_to_string(&spec_path).expect("read specification");
+        let source = source.replace(
+            "        implements: spec:FEAT-TEST-001#target.implementation\n",
+            concat!(
+                "        implements:\n",
+                "          - spec:FEAT-TEST-001#target.implementation\n",
+                "          - spec:FEAT-TEST-001#target.nested\n",
+                "        proofs:\n",
+                "          whole:\n",
+                "            scope: spec:FEAT-TEST-001#target.implementation\n",
+                "            verifies: tests/proof.rs#test=proof\n",
+                "          child:\n",
+                "            scope: spec:FEAT-TEST-001#target.nested\n",
+                "            verifies: tests/proof.rs#test=proof\n",
+            ),
+        );
+        let source = source.replace(
+            "      implementation: src/lib.rs#symbol=implementation\n",
+            concat!(
+                "      implementation: src/lib.rs#symbol=implementation\n",
+                "      nested: src/lib.rs#symbol=implementation%3A%3Ahelper\n",
+            ),
+        );
+        fs::write(&spec_path, source).expect("write nested proof scopes");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("current obligation");
+        assert_eq!(obligation.proofs.len(), 2);
+        assert!(
+            obligation
+                .proofs
+                .iter()
+                .all(|proof| !proof.duplicate_with.is_empty()),
+            "nested scopes were treated as independent proof boundaries: {obligation:#?}"
+        );
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-004"
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
+        }));
+    }
+
+    #[test]
+    fn sibling_implementation_scopes_remain_independent() {
+        let (_tempdir, _workspace, index, result) = split_verification_fixture_with_second_target(
+            "          first:\n            scope: spec:FEAT-TEST-001#target.implementation\n            verifies: tests/proof.rs#test=proof\n          sibling:\n            scope: spec:FEAT-TEST-001#target.sibling\n            verifies: tests/proof.rs#test=proof\n",
+            "#[test]\nfn proof() { assert!(true); }\n",
+            "sibling",
+            "src/lib.rs",
+            "sibling",
+        );
+        let criterion: SpecAnchor = "REQ-TEST-001#criterion.acceptance".parse().unwrap();
+        let assessment = ProofAssessment::evaluate(&index);
+        let obligation = assessment
+            .obligation(&criterion)
+            .expect("current obligation");
+        assert_eq!(obligation.proofs.len(), 2);
+        assert!(
+            obligation
+                .proofs
+                .iter()
+                .all(|proof| proof.duplicate_with.is_empty())
+        );
+        assert!(obligation.has_one_owner(), "{obligation:#?}");
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-PROOF-004"
+                && diagnostic
+                    .message
+                    .contains("do not resolve to independent canonical boundaries")
+        }));
+    }
+
+    #[test]
     fn scopes_into_one_guaranteed_contract_share_one_boundary() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/acceptance/facet-oriented-v3");
@@ -7886,7 +8023,7 @@ fn proof() { assert!(true); }
             .map(|evidence| (evidence.kind.as_str(), evidence.value.as_str()))
             .collect::<Vec<_>>();
         assert_eq!(evidence[0], ("normalized_statement_equal", "true"));
-        assert_eq!(evidence[1].0, "common_implementation_target");
+        assert_eq!(evidence[1].0, "shared_implementation_boundary");
         assert_eq!(evidence[2].0, "common_policy_rule");
         assert!(evidence[2].1.contains("POL-Q-001#rule.common"));
         assert!(
@@ -7926,7 +8063,7 @@ fn proof() { assert!(true); }
             no_policy
                 .evidence
                 .iter()
-                .any(|evidence| { evidence.kind == "common_implementation_target" })
+                .any(|evidence| { evidence.kind == "shared_implementation_boundary" })
         );
         assert!(
             no_policy
@@ -8051,6 +8188,54 @@ fn proof() { assert!(true); }
             }),
             "separate Contract boundaries are not duplicate obligations"
         );
+    }
+
+    #[test]
+    fn quality_duplicate_obligation_detects_parent_and_nested_symbol_scopes() {
+        let (tempdir, _, _, _) = verification_fixture("current", &[], &[], "");
+        fs::write(
+            tempdir.path().join("src/lib.rs"),
+            "pub mod store { pub fn save() {} }\n",
+        )
+        .expect("write nested implementation scopes");
+        fs::write(
+            tempdir.path().join("spec/specification.yaml"),
+            concat!(
+                "requirements:\n",
+                "  REQ-Q-DUP-001:\n",
+                "    criteria:\n",
+                "      module:\n",
+                "        statement: The accepted command preserves an append-only durable history across retries.\n",
+                "        implements: spec:FEAT-Q-DUP-001#target.module\n",
+                "      save:\n",
+                "        statement: The accepted command preserves an append-only durable history across retries.\n",
+                "        implements: spec:FEAT-Q-DUP-001#target.save\n",
+                "features:\n",
+                "  FEAT-Q-DUP-001:\n",
+                "    targets:\n",
+                "      module: src/lib.rs#symbol=store\n",
+                "      save: src/lib.rs#symbol=store%3A%3Asave\n",
+            ),
+        )
+        .expect("write duplicate obligations");
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let result = validate_loaded_workspace(&workspace, &index);
+        let duplicate = quality_diagnostics(&result)
+            .into_iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-QUALITY-004")
+            .expect("nested implementation scopes must not evade duplicate detection");
+        assert_eq!(
+            duplicate
+                .subject
+                .as_ref()
+                .map(|subject| subject.value.as_str()),
+            Some("REQ-Q-DUP-001#criterion.module")
+        );
+        assert!(duplicate.evidence.iter().any(|evidence| {
+            evidence.kind == "shared_implementation_boundary"
+                && evidence.value.contains("contains or is contained by")
+        }));
     }
 
     #[test]

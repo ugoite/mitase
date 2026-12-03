@@ -73,9 +73,13 @@ pub struct ArtifactUnit {
     pub native_test: Option<NativeTestIdentity>,
 }
 
-/// Find configured JavaScript runners whose test discovery requires an
-/// external runner inventory. Static providers continue to own other scopes.
-pub fn required_external_inventory_scopes(units: &[ArtifactUnit]) -> Vec<ExternalInventoryScope> {
+/// Find configured dynamic runners whose test discovery requires an external
+/// runner inventory. Static providers continue to own other scopes.
+pub fn required_external_inventory_scopes(
+    context: &InventoryContext,
+    profile: &InventoryProfile,
+    units: &[ArtifactUnit],
+) -> Result<Vec<ExternalInventoryScope>> {
     let mut scopes = BTreeSet::new();
     for unit in units {
         if unit.kind != ArtifactUnitKind::File {
@@ -109,7 +113,237 @@ pub fn required_external_inventory_scopes(units: &[ArtifactUnit]) -> Vec<Externa
             root,
         });
     }
-    scopes.into_iter().collect()
+
+    let mut excludes = context.excludes.clone();
+    excludes.extend(
+        profile
+            .providers
+            .values()
+            .filter_map(|value| value.get("exclude"))
+            .filter_map(serde_yaml::Value::as_sequence)
+            .flat_map(|values| values.iter().filter_map(serde_yaml::Value::as_str))
+            .map(str::to_owned),
+    );
+    let mut manifests = Vec::new();
+    collect_named_files(
+        &context.workspace_root,
+        &context.workspace_root,
+        &["deno.json", "deno.jsonc"],
+        &excludes,
+        &mut manifests,
+    )?;
+    manifests.sort();
+    for manifest in manifests {
+        let bytes = read_bytes(context, &manifest)?;
+        let source = std::str::from_utf8(&bytes).context("Deno configuration is not UTF-8")?;
+        let value = parse_deno_jsonc(source)
+            .with_context(|| format!("parse Deno configuration {}", manifest.display()))?;
+        let Some(tasks) = value.get("tasks").and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        let relative_manifest = manifest
+            .strip_prefix(&context.workspace_root)
+            .context("Deno configuration escaped workspace")?;
+        let scope = RepoPath::from_path(relative_manifest)
+            .map_err(|error| anyhow::anyhow!("Deno configuration path: {error}"))?;
+        let manifest_root = relative_manifest.parent().unwrap_or_else(|| Path::new(""));
+        let mut roots = BTreeSet::new();
+        for task in tasks.values() {
+            roots.extend(deno_test_task_roots_from_value(task, manifest_root));
+        }
+        for root in roots {
+            scopes.insert(ExternalInventoryScope {
+                provider: "deno".into(),
+                scope: scope.clone(),
+                root: (!root.as_os_str().is_empty())
+                    .then(|| RepoPath::from_path(root).ok())
+                    .flatten(),
+            });
+        }
+    }
+    Ok(scopes.into_iter().collect())
+}
+
+fn deno_test_task_roots(task: &str, manifest_root: &Path) -> BTreeSet<PathBuf> {
+    let mut roots = BTreeSet::new();
+    let Some(commands) = split_safe_shell_and(task) else {
+        if may_invoke_direct_deno_test(task) {
+            roots.insert(manifest_root.to_path_buf());
+        }
+        return roots;
+    };
+    for command in commands {
+        let Some(tokens) = direct_runner_tokens(command) else {
+            if may_invoke_direct_deno_test(command) {
+                roots.insert(manifest_root.to_path_buf());
+            }
+            continue;
+        };
+        collect_deno_test_root(&tokens, manifest_root, &mut roots);
+    }
+    roots
+}
+
+fn deno_test_task_roots_from_value(
+    task: &serde_json::Value,
+    manifest_root: &Path,
+) -> BTreeSet<PathBuf> {
+    if let Some(script) = task.as_str() {
+        return deno_test_task_roots(script, manifest_root);
+    }
+    let Some(object) = task.as_object() else {
+        return BTreeSet::new();
+    };
+    let Some(command) = object.get("command").and_then(serde_json::Value::as_str) else {
+        return BTreeSet::new();
+    };
+    let Some(mut tokens) = direct_runner_tokens(command) else {
+        if may_invoke_direct_deno_test(command) {
+            return BTreeSet::from([manifest_root.to_path_buf()]);
+        }
+        return BTreeSet::new();
+    };
+    if let Some(arguments) = object.get("args") {
+        let Some(arguments) = arguments.as_array() else {
+            if is_deno_test_command(&tokens) {
+                return BTreeSet::from([manifest_root.to_path_buf()]);
+            }
+            return BTreeSet::new();
+        };
+        let Some(arguments) = arguments
+            .iter()
+            .map(serde_json::Value::as_str)
+            .collect::<Option<Vec<_>>>()
+        else {
+            if is_deno_test_command(&tokens) {
+                return BTreeSet::from([manifest_root.to_path_buf()]);
+            }
+            return BTreeSet::new();
+        };
+        tokens.extend(arguments.into_iter().map(str::to_owned));
+    }
+    let mut roots = BTreeSet::new();
+    collect_deno_test_root(&tokens, manifest_root, &mut roots);
+    roots
+}
+
+/// Recognize a literal `deno test` command prefix without interpreting shell
+/// expansion or task semantics. If later syntax prevents safe argument
+/// resolution, the caller requires the entire manifest root.
+fn may_invoke_direct_deno_test(command: &str) -> bool {
+    command.split(['&', '|', ';', '\n', '\r']).any(|segment| {
+        let tokens = segment
+            .split_ascii_whitespace()
+            .map(|token| token.trim_matches(|character| character == '\'' || character == '"'))
+            .collect::<Vec<_>>();
+        let mut index = usize::from(tokens.first() == Some(&"env"));
+        while tokens
+            .get(index)
+            .is_some_and(|token| token.contains('=') && !token.starts_with('-'))
+        {
+            index += 1;
+        }
+        tokens.get(index) == Some(&"deno") && tokens.get(index + 1) == Some(&"test")
+    })
+}
+
+fn is_deno_test_command(tokens: &[String]) -> bool {
+    tokens.len() >= 2 && tokens[0] == "deno" && tokens[1] == "test"
+}
+
+fn collect_deno_test_root(tokens: &[String], manifest_root: &Path, roots: &mut BTreeSet<PathBuf>) {
+    if !is_deno_test_command(tokens) {
+        return;
+    }
+    let mut targets = Vec::new();
+    let mut index = 2;
+    let mut unsupported_option = false;
+    while index < tokens.len() {
+        let token = tokens[index].as_str();
+        if matches!(token, "-A" | "--allow-all" | "--no-check") {
+            index += 1;
+        } else if token == "--config" {
+            if index + 1 >= tokens.len() {
+                unsupported_option = true;
+                break;
+            }
+            index += 2;
+        } else if token.starts_with('-') {
+            // An unfamiliar runner option can change discovery. Require
+            // completeness for the full configuration root in that case.
+            unsupported_option = true;
+            break;
+        } else {
+            targets.push(token);
+            index += 1;
+        }
+    }
+    if unsupported_option || targets.is_empty() {
+        roots.insert(manifest_root.to_path_buf());
+        return;
+    }
+    if targets
+        .iter()
+        .any(|target| target.contains('$') || target.starts_with('~'))
+    {
+        roots.insert(manifest_root.to_path_buf());
+        return;
+    }
+    let target_roots = targets
+        .iter()
+        .map(|target| deno_target_root(manifest_root, target))
+        .collect::<Vec<_>>();
+    roots.insert(common_path_prefix(&target_roots));
+}
+
+fn deno_target_root(manifest_root: &Path, target: &str) -> PathBuf {
+    // An absolute target cannot be safely interpreted as workspace-relative.
+    // Conservatively require collection for the manifest's full scope rather
+    // than silently narrowing it to a misleading relative prefix.
+    if Path::new(target).is_absolute() {
+        return manifest_root.to_path_buf();
+    }
+    let target = target.trim_start_matches("./");
+    let mut prefix = PathBuf::new();
+    let mut parts = target.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".."
+            || part
+                .chars()
+                .any(|character| matches!(character, '*' | '?' | '['))
+        {
+            break;
+        }
+        prefix.push(part);
+        if parts.peek().is_none()
+            && (manifest_root.join(&prefix).is_file() || Path::new(part).extension().is_some())
+        {
+            prefix.pop();
+        }
+    }
+    if prefix.as_os_str().is_empty() {
+        manifest_root.to_path_buf()
+    } else {
+        manifest_root.join(prefix)
+    }
+}
+
+fn common_path_prefix(paths: &[PathBuf]) -> PathBuf {
+    let Some(first) = paths.first() else {
+        return PathBuf::new();
+    };
+    let mut prefix = first.clone();
+    for path in paths.iter().skip(1) {
+        while !path.starts_with(&prefix) {
+            if !prefix.pop() {
+                return PathBuf::new();
+            }
+        }
+    }
+    prefix
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4445,6 +4679,47 @@ fn collect_matching(
     Ok(())
 }
 
+fn collect_named_files(
+    root: &Path,
+    directory: &Path,
+    names: &[&str],
+    excludes: &[String],
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    if !directory.exists() || !directory.starts_with(root) {
+        return Ok(());
+    }
+    let relative = directory.strip_prefix(root).unwrap_or(directory);
+    if excludes.iter().any(|pattern| glob_match(pattern, relative)) {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_type()?.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            if matches!(name, ".git" | "target" | "node_modules") {
+                continue;
+            }
+            collect_named_files(root, &path, names, excludes, out)?;
+        } else if names.contains(&name)
+            && !excludes.iter().any(|pattern| {
+                path.strip_prefix(root)
+                    .ok()
+                    .is_some_and(|relative| glob_match(pattern, relative))
+            })
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 fn glob_match(pattern: &str, path: &Path) -> bool {
     let pattern = pattern.trim_end_matches('/');
     let value = path.to_string_lossy();
@@ -5784,6 +6059,81 @@ mod tests {
             parse_deno_jsonc(r#"{"url": "https://example.test/a//b", "items": [1,],}"#).unwrap()["url"],
             "https://example.test/a//b"
         );
+    }
+
+    #[test]
+    fn required_external_scopes_include_deno_test_task_roots() {
+        assert_eq!(
+            deno_target_root(Path::new("nested"), "/outside/workspace/test.ts"),
+            PathBuf::from("nested"),
+            "absolute targets must conservatively retain the manifest scope"
+        );
+        assert_eq!(
+            deno_test_task_roots("deno test -A $TEST_FILES", Path::new("nested")),
+            BTreeSet::from([PathBuf::from("nested")]),
+            "dynamic test selections must require the full manifest scope"
+        );
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join("tools")).unwrap();
+        fs::create_dir_all(project.path().join("frontend")).unwrap();
+        fs::write(
+            project.path().join("deno.jsonc"),
+            concat!(
+                "{\n",
+                "  // Direct native tests and delegated framework tasks share the workspace.\n",
+                "  \"tasks\": {\n",
+                "    \"test\": \"deno test -A tools/*_test.ts && deno task frontend:test\",\n",
+                "    \"frontend:test\": \"deno run -A vitest run\",\n",
+                "    \"structured\": {\"command\": \"deno\", \"args\": [\"test\", \"-A\", \"tools/*_test.ts\"]},\n",
+                "    \"structured-dynamic\": {\"command\": \"deno\", \"args\": [\"test\", \"-A\", \"$TEST_FILES\"]}\n",
+                "  },\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("frontend/vitest.config.ts"),
+            "export default {};\n",
+        )
+        .unwrap();
+        let context = InventoryContext {
+            workspace_root: project.path().into(),
+            profile: "default".into(),
+            settings: serde_yaml::Value::Null,
+            excludes: vec![],
+            overlays: BTreeMap::new(),
+        };
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "typescript".into(),
+                serde_yaml::from_str("{ roots: [tools, frontend] }").unwrap(),
+            )]),
+        };
+        let units = InventoryRegistry::discover(&context, &profile).unwrap();
+        let scopes = required_external_inventory_scopes(&context, &profile, &units).unwrap();
+        assert!(scopes.contains(&ExternalInventoryScope {
+            provider: "deno".into(),
+            scope: RepoPath::new("deno.jsonc").unwrap(),
+            root: Some(RepoPath::new("tools").unwrap()),
+        }));
+        assert!(scopes.contains(&ExternalInventoryScope {
+            provider: "vitest".into(),
+            scope: RepoPath::new("frontend/vitest.config.ts").unwrap(),
+            root: Some(RepoPath::new("frontend").unwrap()),
+        }));
+        assert_eq!(
+            scopes
+                .iter()
+                .filter(|scope| scope.provider == "deno")
+                .count(),
+            2
+        );
+        assert!(scopes.contains(&ExternalInventoryScope {
+            provider: "deno".into(),
+            scope: RepoPath::new("deno.jsonc").unwrap(),
+            root: None,
+        }));
     }
 
     #[test]
