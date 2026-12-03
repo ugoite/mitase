@@ -393,8 +393,15 @@ fn derive_native_test_assessments(
         }
     }
 
+    let current_proofs = obligations
+        .values()
+        .flat_map(|obligation| obligation.proofs.iter().map(|proof| proof.proof.clone()))
+        .collect::<BTreeSet<_>>();
     let mut declared_proofs_by_identity = proofs_by_identity.clone();
     for (proof, targets) in claims {
+        if !current_proofs.contains(proof) {
+            continue;
+        }
         for target in targets.keys() {
             if let Some(identity) = index
                 .target_to_artifact
@@ -5970,6 +5977,59 @@ edition = "2021"
                 .severity,
             Severity::Error
         );
+    }
+
+    #[test]
+    fn planned_proof_links_do_not_exempt_unknown_native_tests() {
+        let source = "#[test]\nfn unclaimed() { assert!(true); }\n";
+        let (tempdir, _, _, _) = verification_fixture("current", &[], &[], source);
+        let spec_path = tempdir.path().join("spec/specification.yaml");
+        let spec = fs::read_to_string(&spec_path).expect("read fixture spec");
+        let spec = spec.replace(
+            "features:\n",
+            concat!(
+                "  REQ-PLANNED-TEST-001:\n",
+                "    status: planned\n",
+                "    statement: A future test relationship.\n",
+                "    verifies: tests/proof.rs#test=unclaimed\n",
+                "features:\n",
+            ),
+        );
+        fs::write(&spec_path, spec).expect("write planned proof relation");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let mut index = workspace.index().expect("index");
+        for unit in &mut index.artifact_units {
+            if unit
+                .native_test
+                .as_ref()
+                .is_some_and(|identity| identity.name == "unclaimed")
+            {
+                unit.reachability = ArtifactReachability::Conditional {
+                    profile: "runner-applicability".into(),
+                };
+                unit.native_test_applicability = Some(InventoryTestApplicability::Unknown);
+            }
+        }
+
+        let mut config = workspace.config.clone();
+        config.validation.preset = ValidationPreset::Strict;
+        let result = validate(&ValidationContext {
+            config: &config,
+            workspace: &workspace,
+            index: &index,
+            changed_files: None,
+            reported_changed_files: None,
+            revision: None,
+            change_base_revision: None,
+            baseline: None,
+        });
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.rule_id == "MITASE-TEST-002")
+            .expect("catalog-only planned links do not establish current ownership");
+        assert_eq!(diagnostic.severity, Severity::Error);
     }
 
     #[test]
