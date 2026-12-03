@@ -53,7 +53,7 @@ import json
 import sys
 
 if sys.argv[1:] == ["--version"]:
-    print("mitase 0.3.3")
+    print("mitase 0.3.4")
     raise SystemExit(0)
 if sys.argv[1] in {"check", "validate"}:
     if "authoring-v2" in " ".join(sys.argv):
@@ -116,18 +116,18 @@ raise SystemExit(2)
                     "x86_64-unknown-linux-gnu",
                     str(binary),
                     str(output),
-                    "v0.3.3",
+                    "v0.3.4",
                 ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            archive = output / "mitase-v0.3.3-x86_64-unknown-linux-gnu.tar.gz"
+            archive = output / "mitase-v0.3.4-x86_64-unknown-linux-gnu.tar.gz"
             smoke = subprocess.run(
                 [
                     str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                    "v0.3.3",
+                    "v0.3.4",
                     "x86_64-unknown-linux-gnu",
                     str(archive),
                     str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),
