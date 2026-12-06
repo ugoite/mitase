@@ -125,6 +125,7 @@ case "$release_line" in
     CONTRACT_PATH="$temp_dir/graph.json" python3 - <<'PY'
 import json
 import os
+import re
 from pathlib import Path
 
 graph = json.loads(Path(os.environ["CONTRACT_PATH"]).read_text(encoding="utf-8"))
@@ -178,11 +179,12 @@ for profile in data["profiles"]:
                     type(span.get(field)) is not int
                     for field in ("byte_start", "byte_end", "line_start", "line_end")
                 )
-                or not 0 <= span["byte_start"] < span["byte_end"]
+                or not 0 <= span["byte_start"] <= span["byte_end"]
                 or not 1 <= span["line_start"] <= span["line_end"]
             ):
                 raise SystemExit("package smoke native-test source provenance is invalid")
         native = test.get("native_test")
+        source_paths = [source["path"] for source in test["sources"]]
         if native is None:
             if test["status"] in {"owned", "unclaimed", "inactive"}:
                 raise SystemExit("package smoke native-test row lacks exact identity")
@@ -203,14 +205,28 @@ for profile in data["profiles"]:
         ):
             raise SystemExit("package smoke native-test identity is invalid")
         else:
-            marker = "::test::"
-            if marker not in test["identity"]:
+            adapter, separator, identity_path = test["identity"].partition(":")
+            if not separator or not adapter:
                 raise SystemExit("package smoke native-test row has a noncanonical identity")
-            try:
-                encoded_native = json.loads(test["identity"].rsplit(marker, 1)[1])
-            except (IndexError, json.JSONDecodeError):
-                raise SystemExit("package smoke native-test row has a noncanonical identity") from None
-            if encoded_native != native:
+            identity_matches_native = False
+            for path in source_paths:
+                marker = f"{path}::test::"
+                if not identity_path.startswith(marker):
+                    continue
+                encoded_identity = identity_path[len(marker) :]
+                try:
+                    encoded_native, end = json.JSONDecoder().raw_decode(encoded_identity)
+                except json.JSONDecodeError:
+                    continue
+                declaration_suffix = encoded_identity[end:]
+                if declaration_suffix and not re.fullmatch(
+                    r"\[native-declaration:[1-9][0-9]*\]", declaration_suffix
+                ):
+                    continue
+                if encoded_native == native:
+                    identity_matches_native = True
+                    break
+            if not identity_matches_native:
                 raise SystemExit("package smoke native-test identity does not match its exact identity")
             if test["status"] == "owned":
                 has_owned_native_test = True

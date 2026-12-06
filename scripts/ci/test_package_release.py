@@ -72,8 +72,8 @@ if sys.argv[1:3] == ["report", "graph"]:
     projection = {
         "native_tests": [
             {
-                "identity": 'rust:tests/proof.rs::test::{"provider":"rust","name":"proof","harness":"test-suite"}',
-                "native_test": {"provider": "rust", "name": "proof", "harness": "test-suite"},
+                "identity": 'rust:tests/proof.rs::test::{"provider":"rust","name":"suite::test::title","harness":"test-suite"}[native-declaration:1]',
+                "native_test": {"provider": "rust", "name": "suite::test::title", "harness": "test-suite"},
                 "status": "owned",
                 "proofs": [{"criterion": "REQ-TEST-001#criterion.default", "id": "default"}],
                 "sources": [{
@@ -109,6 +109,10 @@ if sys.argv[1:3] == ["report", "graph"]:
         projection["native_tests"][0]["proofs"] = []
     elif failure == "identity":
         projection["native_tests"][0]["identity"] = "rust:tests/proof.rs::test::not-json"
+    elif failure == "identity-mismatch":
+        projection["native_tests"][0]["identity"] = 'rust:tests/proof.rs::test::{"provider":"rust","name":"different","harness":"test-suite"}'
+    elif failure == "declaration-suffix":
+        projection["native_tests"][0]["identity"] = 'rust:tests/proof.rs::test::{"provider":"rust","name":"suite::test::title","harness":"test-suite"}[native-declaration:0]'
     elif failure == "status":
         projection["native_tests"][0]["status"] = "complete"
     elif failure == "provenance":
@@ -185,7 +189,9 @@ raise SystemExit(2)
             for failure, diagnostic in [
                 ("missing", "native-test audit is missing"),
                 ("ownership", "ownership contradicts its Proof references"),
-                ("identity", "native-test row has a noncanonical identity"),
+                ("identity", "native-test identity does not match its exact identity"),
+                ("identity-mismatch", "native-test identity does not match its exact identity"),
+                ("declaration-suffix", "native-test identity does not match its exact identity"),
                 ("status", "native-test audit row is invalid"),
                 ("provenance", "source provenance is invalid"),
                 ("proof-reference", "native-test Proof reference is invalid"),
