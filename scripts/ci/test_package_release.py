@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -50,6 +51,7 @@ class PackageReleaseTests(unittest.TestCase):
             binary.write_text(
                 """#!/usr/bin/env python3
 import json
+import os
 import sys
 
 if sys.argv[1:] == ["--version"]:
@@ -67,6 +69,25 @@ if sys.argv[1] in {"check", "validate"}:
         raise SystemExit(1)
     raise SystemExit(0)
 if sys.argv[1:3] == ["report", "graph"]:
+    projection = {
+        "native_tests": [{
+            "identity": "rust:tests/proof.rs::test::proof",
+            "native_test": {"provider": "rust", "name": "proof"},
+            "status": "owned",
+            "proofs": [{"criterion": "REQ-TEST-001#criterion.default", "id": "default"}],
+            "sources": [{
+                "path": "tests/proof.rs",
+                "span": {"byte_start": 0, "byte_end": 24, "line_start": 1, "line_end": 2},
+            }],
+        }],
+    }
+    failure = os.environ.get("MITASE_SMOKE_TEST_FAILURE")
+    if failure == "missing":
+        projection.clear()
+    elif failure == "ownership":
+        projection["native_tests"][0]["proofs"] = []
+    elif failure == "provenance":
+        del projection["native_tests"][0]["sources"][0]["span"]
     print(json.dumps({
         "schema_version": "mitase/cli/v2", "operation": "report graph",
         "status": "complete", "diagnostics": [],
@@ -77,6 +98,7 @@ if sys.argv[1:3] == ["report", "graph"]:
                 {
                     "profile": "default",
                     "proofs": {
+                        **projection,
                         "obligations": [
                             {
                                 "assessment": {
@@ -124,18 +146,30 @@ raise SystemExit(2)
             self.assertEqual(result.returncode, 0, result.stderr)
 
             archive = output / "mitase-v0.3.4-x86_64-unknown-linux-gnu.tar.gz"
-            smoke = subprocess.run(
-                [
-                    str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                    "v0.3.4",
-                    "x86_64-unknown-linux-gnu",
-                    str(archive),
-                    str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),
-                ],
-                capture_output=True,
-                text=True,
-            )
+            smoke_command = [
+                str(ROOT / "scripts/ci/verify-packaged-release.sh"),
+                "v0.3.4",
+                "x86_64-unknown-linux-gnu",
+                str(archive),
+                str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),
+            ]
+            smoke = subprocess.run(smoke_command, capture_output=True, text=True)
             self.assertEqual(smoke.returncode, 0, smoke.stderr)
+            for failure, diagnostic in [
+                ("missing", "native-test audit is missing"),
+                ("ownership", "ownership contradicts its Proof references"),
+                ("provenance", "source provenance is invalid"),
+            ]:
+                with self.subTest(failure=failure):
+                    smoke = subprocess.run(
+                        smoke_command,
+                        env={**os.environ, "MITASE_SMOKE_TEST_FAILURE": failure},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(smoke.returncode, 0)
+                    self.assertIn(diagnostic, smoke.stderr)
+
 
 
 if __name__ == "__main__":
