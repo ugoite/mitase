@@ -137,12 +137,85 @@ if (
     or not data.get("profiles")
 ):
     raise SystemExit("package smoke graph report is invalid")
-if not any(
-    isinstance(profile.get("proofs", {}).get("obligations"), list)
-    for profile in data["profiles"]
-    if profile.get("proofs") is not None
-):
-    raise SystemExit("package smoke profile Proof report is invalid")
+has_owned_native_test = False
+for profile in data["profiles"]:
+    proofs = profile.get("proofs")
+    if not isinstance(proofs, dict) or not isinstance(proofs.get("obligations"), list):
+        raise SystemExit("package smoke profile Proof report is invalid")
+    native_tests = proofs.get("native_tests")
+    if not isinstance(native_tests, list):
+        raise SystemExit("package smoke native-test audit is missing")
+    for test in native_tests:
+        if (
+            not isinstance(test, dict)
+            or not isinstance(test.get("identity"), str)
+            or not test["identity"]
+            or test.get("status") not in {"owned", "unclaimed", "unknown", "inactive"}
+            or not isinstance(test.get("proofs"), list)
+            or not isinstance(test.get("sources"), list)
+            or not test["sources"]
+        ):
+            raise SystemExit("package smoke native-test audit row is invalid")
+        if (test["status"] == "owned") != bool(test["proofs"]):
+            raise SystemExit("package smoke native-test ownership contradicts its Proof references")
+        for proof in test["proofs"]:
+            if (
+                not isinstance(proof, dict)
+                or not isinstance(proof.get("criterion"), str)
+                or not proof["criterion"]
+                or not isinstance(proof.get("id"), str)
+                or not proof["id"]
+            ):
+                raise SystemExit("package smoke native-test Proof reference is invalid")
+        for source in test["sources"]:
+            span = source.get("span") if isinstance(source, dict) else None
+            if (
+                not isinstance(source, dict)
+                or not isinstance(source.get("path"), str)
+                or not source["path"]
+                or not isinstance(span, dict)
+                or any(
+                    type(span.get(field)) is not int
+                    for field in ("byte_start", "byte_end", "line_start", "line_end")
+                )
+                or not 0 <= span["byte_start"] < span["byte_end"]
+                or not 1 <= span["line_start"] <= span["line_end"]
+            ):
+                raise SystemExit("package smoke native-test source provenance is invalid")
+        native = test.get("native_test")
+        if native is None:
+            if test["status"] in {"owned", "unclaimed", "inactive"}:
+                raise SystemExit("package smoke native-test row lacks exact identity")
+        elif (
+            not isinstance(native, dict)
+            or not isinstance(native.get("provider"), str)
+            or not native["provider"]
+            or not isinstance(native.get("name"), str)
+            or not native["name"]
+            or ("suite" in native and (
+                not isinstance(native["suite"], list)
+                or any(not isinstance(part, str) or not part for part in native["suite"])
+            ))
+            or any(
+                field in native and native[field] is not None and not isinstance(native[field], str)
+                for field in ("project", "harness")
+            )
+        ):
+            raise SystemExit("package smoke native-test identity is invalid")
+        else:
+            marker = "::test::"
+            if marker not in test["identity"]:
+                raise SystemExit("package smoke native-test row has a noncanonical identity")
+            try:
+                encoded_native = json.loads(test["identity"].rsplit(marker, 1)[1])
+            except (IndexError, json.JSONDecodeError):
+                raise SystemExit("package smoke native-test row has a noncanonical identity") from None
+            if encoded_native != native:
+                raise SystemExit("package smoke native-test identity does not match its exact identity")
+            if test["status"] == "owned":
+                has_owned_native_test = True
+if not has_owned_native_test:
+    raise SystemExit("package smoke fixture omitted its owned native test")
 PY
 
     "$binary" normalize "${repo_root}/fixtures/first-run-short/docs/mitase/requirement.yaml" --stdout --format json >"$temp_dir/normalized.json"
