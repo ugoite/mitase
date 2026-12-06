@@ -1530,7 +1530,8 @@ fn rust_inventory_resolves_selected_features_of_renamed_optional_dependencies() 
             "Cargo.toml",
             concat!(
                 "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-                "[dependencies]\nalias = { package = \"dependency\", path = \"dependency\", optional = true, features = [\"enabled\"] }\n",
+                "[dependencies]\nalias = { package = \"dependency\", path = \"dependency\", optional = true }\n",
+                "[features]\nalias = [\"extra\"]\nextra = []\nload = [\"dep:alias\"]\n",
             ),
         ),
         (
@@ -1541,11 +1542,18 @@ fn rust_inventory_resolves_selected_features_of_renamed_optional_dependencies() 
             ),
         ),
         ("dependency/src/lib.rs", "pub fn dependency() {}\n"),
-        ("src/lib.rs", "#[cfg(feature = \"alias\")] mod nested;\n"),
+        (
+            "src/lib.rs",
+            "#[cfg(feature = \"alias\")] mod nested;\n#[cfg(feature = \"extra\")] mod extra;\n",
+        ),
         ("src/nested.rs", "mod inner;\n"),
         (
             "src/nested/inner.rs",
             "#[test] fn aliased_dependency_feature_test() {}\n",
+        ),
+        (
+            "src/extra.rs",
+            "#[test] fn aliased_dependency_local_feature_test() {}\n",
         ),
         (
             "mitase.yaml",

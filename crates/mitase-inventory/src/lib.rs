@@ -5115,11 +5115,7 @@ fn cargo_package_enabled_features(
     let mut requested = cargo_enabled_features(&package.name, &package.features, settings);
     let dependency_effects = cargo_config_dependency_effects(package, packages, settings);
     for alias in dependency_effects.active {
-        if package.features.get(&alias).is_some_and(|features| {
-            features
-                .iter()
-                .any(|feature| feature == &format!("dep:{alias}"))
-        }) {
+        if package.features.contains_key(&alias) {
             requested.insert(alias);
         }
     }
