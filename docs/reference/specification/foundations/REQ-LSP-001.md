@@ -63,7 +63,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/lsp/handlers.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
+        - **name**: lsp::handlers::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
 - **facet**: (empty)
   - **id**: REQ-LSP-001#binding.proof-lsp-navigation-default
   - **owns**:
@@ -82,7 +82,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/lsp/handlers.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::handle_hover_renders_each_spec_layer
+        - **name**: lsp::handlers::tests::handle_hover_renders_each_spec_layer
 - **facet**: (empty)
   - **id**: REQ-LSP-001#binding.proof-lsp-profile-diagnostics-default
   - **owns**:
@@ -101,7 +101,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/lsp/handlers.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::handle_initialized_reports_proof_gaps_from_non_active_profiles
+        - **name**: lsp::handlers::tests::handle_initialized_reports_proof_gaps_from_non_active_profiles
 
 ## Criteria
 

@@ -73,7 +73,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/facet_projection.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::projects_multiple_facets_for_one_criterion
+        - **name**: facet_projection::tests::projects_multiple_facets_for_one_criterion
 - **facet**: (empty)
   - **id**: REQ-FACET-PROJECTION-001#binding.proof-facet-projection-cli-default
   - **owns**:
@@ -111,7 +111,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/facet_projection.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::verification_projection_reports_declaration_without_execution_result
+        - **name**: facet_projection::tests::verification_projection_reports_declaration_without_execution_result
 - **facet**: (empty)
   - **id**: REQ-FACET-PROJECTION-001#binding.proof-facet-projection-opaque-default
   - **owns**:
@@ -130,7 +130,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/facet_projection.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::keeps_opaque_facets_and_lists_non_semantic_targets
+        - **name**: facet_projection::tests::keeps_opaque_facets_and_lists_non_semantic_targets
 
 ## Criteria
 

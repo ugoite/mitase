@@ -196,7 +196,7 @@ requirements:
         statement: Distinct runner declarations with the same native label remain distinct when their declaration start lines differ; same-start collisions remain ambiguous, and repeated evidence for one span is rejected.
         governed_by: [POL-RESOLUTION-001#rule.default]
         implements: spec:FEAT-INVENTORY-001#target.external-inventory
-        verifies: crates/mitase-inventory/src/external.rs#test=tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
+        verifies: crates/mitase-inventory/src/external.rs#test=external::tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
       line-qualifier-syntax:
         statement: A test reference accepts a positive one-based line qualifier and rejects malformed or zero lines.
         governed_by: [POL-RESOLUTION-001#rule.default]
@@ -375,15 +375,15 @@ requirements:
       lsp-navigation:
         statement: Language-server hover resolves and renders each canonical specification layer.
         implements: spec:FEAT-LSP-001#target.lsp-server
-        verifies: src/lsp/handlers.rs#test=tests::handle_hover_renders_each_spec_layer
+        verifies: src/lsp/handlers.rs#test=lsp::handlers::tests::handle_hover_renders_each_spec_layer
       lsp-diagnostics:
         statement: Language-server notifications publish deterministic diagnostics for known canonical workspace documents.
         implements: spec:FEAT-LSP-001#target.lsp-server
-        verifies: src/lsp/handlers.rs#test=tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
+        verifies: src/lsp/handlers.rs#test=lsp::handlers::tests::handle_initialized_publishes_deterministic_notifications_for_known_documents
       lsp-profile-diagnostics:
         statement: Language-server diagnostics include Proof gaps from non-active configured profiles with profile evidence.
         implements: spec:FEAT-LSP-001#target.profile-validation
-        verifies: src/lsp/handlers.rs#test=tests::handle_initialized_reports_proof_gaps_from_non_active_profiles
+        verifies: src/lsp/handlers.rs#test=lsp::handlers::tests::handle_initialized_reports_proof_gaps_from_non_active_profiles
   REQ-DOCS-001:
     statement: Every canonical specification source has a current generated reference page and index entry.
     kind: documentation
@@ -396,15 +396,15 @@ requirements:
       facet-projection:
         statement: Read-only inspection groups current implementation targets by their explicit Binding facets without inferring required facets.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
-        verifies: src/facet_projection.rs#test=tests::projects_multiple_facets_for_one_criterion
+        verifies: src/facet_projection.rs#test=facet_projection::tests::projects_multiple_facets_for_one_criterion
       facet-projection-opaque:
         statement: Facet projection preserves opaque project-defined labels and lists resolved non-semantic targets.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
-        verifies: src/facet_projection.rs#test=tests::keeps_opaque_facets_and_lists_non_semantic_targets
+        verifies: src/facet_projection.rs#test=facet_projection::tests::keeps_opaque_facets_and_lists_non_semantic_targets
       facet-projection-declaration:
         statement: Facet projection lists shared Criterion and Contract proof evidence once at its canonical boundary without implying test execution or success.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
-        verifies: src/facet_projection.rs#test=tests::verification_projection_reports_declaration_without_execution_result
+        verifies: src/facet_projection.rs#test=facet_projection::tests::verification_projection_reports_declaration_without_execution_result
       facet-projection-cli:
         statement: The CLI facet report projects the canonical explicit facet and verification relationships.
         implements: spec:FEAT-FACET-PROJECTION-001#target.facet-projection
@@ -415,7 +415,7 @@ requirements:
       workspace-bootstrap-plan:
         statement: Bootstrap planning proposes only the minimal Mitase configuration and specification-root marker.
         implements: spec:FEAT-INIT-001#target.init-plan
-        verifies: src/init.rs#test=tests::default_plan_creates_minimal_config_and_marker
+        verifies: src/init.rs#test=init::tests::default_plan_creates_minimal_config_and_marker
       workspace-bootstrap-cli:
         statement: The CLI applies bounded bootstrap metadata and the initialized workspace passes check.
         implements: spec:FEAT-INIT-001#target.init-plan

@@ -22,7 +22,7 @@ requirements:
     governed_by:
     - POL-RUSTONLY-001#rule.default
     implements: spec:FEAT-RUSTONLY-001#target.target-1
-    verifies: src/trace.rs#test=tests%3A%3Arust_requirement_test
+    verifies: src/trace.rs#test=trace::tests::rust_requirement_test
 features:
   FEAT-RUSTONLY-001:
     targets:

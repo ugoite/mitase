@@ -1181,7 +1181,7 @@ impl SpecIndex {
                 out.inventory_scopes = inventory.scopes;
                 out.checker_evidence = inventory.checker_evidence;
             }
-            Err(error) => out.inventory_error = Some(error.to_string()),
+            Err(error) => out.inventory_error = Some(format!("{error:#}")),
         }
         // A current relation is evidence only when both its owner and its
         // exact ArtifactTarget are current. Keep the authored relation maps
@@ -4026,8 +4026,9 @@ mod tests {
         fs::write(
             tempdir.path().join("Cargo.toml"),
             concat!(
-                "[package]\nname = \"harness-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
                 "[lib]\npath = \"src/lib.rs\"\n",
+                "[[bin]]\nname = \"fixture\"\npath = \"src/main.rs\"\n",
                 "[[test]]\nname = \"integration\"\npath = \"tests/integration.rs\"\n",
             ),
         )
@@ -4040,6 +4041,11 @@ mod tests {
         fs::write(
             tempdir.path().join("tests/integration.rs"),
             "#[path = \"../src/shared.rs\"]\nmod shared;\n",
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("src/main.rs"),
+            "mod shared;\nfn main() {}\n",
         )
         .unwrap();
         fs::write(
@@ -4056,7 +4062,7 @@ mod tests {
                 "rust",
                 "src/shared.rs",
                 Selector::Test {
-                    name: "same_test".into(),
+                    name: "shared::same_test".into(),
                     qualifiers: Default::default(),
                 },
             ),
@@ -4070,7 +4076,7 @@ mod tests {
                 "rust",
                 "src/shared.rs",
                 Selector::Test {
-                    name: "same_test".into(),
+                    name: "shared::same_test".into(),
                     qualifiers: mitase_spec_model::TestQualifiers {
                         harness: Some("Cargo.toml::integration".into()),
                         ..Default::default()
@@ -4084,6 +4090,28 @@ mod tests {
             resolved
                 .identity
                 .contains("\"harness\":\"Cargo.toml::integration\"")
+        );
+
+        let binary = resolve_target_against_inventory(
+            &workspace,
+            &target(
+                "rust",
+                "src/shared.rs",
+                Selector::Test {
+                    name: "shared::same_test".into(),
+                    qualifiers: mitase_spec_model::TestQualifiers {
+                        harness: Some("Cargo.toml::bin::fixture".into()),
+                        ..Default::default()
+                    },
+                },
+            ),
+            &index.artifact_units,
+        );
+        let resolved_binary = binary.resolved().expect("binary test owner resolves");
+        assert!(
+            resolved_binary
+                .identity
+                .contains("\"harness\":\"Cargo.toml::bin::fixture\"")
         );
     }
 
