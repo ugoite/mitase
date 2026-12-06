@@ -1,6 +1,8 @@
 use mitase_validation::pr_context::{
-    ChangeKind, DisplayReason, PrContextReport, PrGateFinding, ProfileProofState,
+    ChangeKind, DisplayReason, PrContextReport, PrGateFinding, ProfileProofChange,
+    ProfileProofState,
 };
+use std::collections::BTreeSet;
 
 pub(crate) fn changed_paths(
     repo: &std::path::Path,
@@ -67,9 +69,14 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
     if let Some(gate) = &report.gate {
         out.push_str("## PR Gate\n\n");
         out.push_str(&format!("Outcome: **{}**\n\n", gate.outcome.as_str()));
-        gate_section(&mut out, "Regressions", &gate.regressions);
-        gate_section(&mut out, "Review Required", &gate.review_required);
-        gate_section(&mut out, "Incomplete Comparison", &gate.incomplete);
+        gate_section(&mut out, "Regressions", &gate.regressions, &[]);
+        gate_section(
+            &mut out,
+            "Review Required",
+            &gate.review_required,
+            &report.profile_proof_changes,
+        );
+        gate_section(&mut out, "Incomplete Comparison", &gate.incomplete, &[]);
     }
     out.push_str("## Change Summary\n\n");
     if report.changed_artifacts.is_empty() {
@@ -240,7 +247,12 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
     out
 }
 
-fn gate_section(out: &mut String, title: &str, findings: &[PrGateFinding]) {
+fn gate_section(
+    out: &mut String,
+    title: &str,
+    findings: &[PrGateFinding],
+    proof_changes: &[ProfileProofChange],
+) {
     out.push_str(&format!("### {title}\n\n"));
     if findings.is_empty() {
         out.push_str("None.\n\n");
@@ -256,6 +268,34 @@ fn gate_section(out: &mut String, title: &str, findings: &[PrGateFinding]) {
             "- `{}`{} `{}` — {}\n",
             finding.code, profile, finding.subject, finding.message
         ));
+        if finding.code == "implementation-identities-changed"
+            && let Some(change) = proof_changes.iter().find(|change| {
+                finding.profile.as_ref() == Some(&change.profile)
+                    && finding.subject == change.criterion
+            })
+            && let (Some(before), Some(after)) = (
+                &change.before_implementations,
+                &change.after_implementations,
+            )
+        {
+            let before = before.iter().collect::<BTreeSet<_>>();
+            let after = after.iter().collect::<BTreeSet<_>>();
+            for (label, identities) in [
+                ("Removed", before.difference(&after)),
+                ("Added", after.difference(&before)),
+            ] {
+                for identity in identities {
+                    let ticks = identity
+                        .split(|ch| ch != '`')
+                        .map(str::len)
+                        .max()
+                        .unwrap_or(0);
+                    let fence = "`".repeat(ticks + 1);
+                    let identity = identity.replace(['\r', '\n'], " ");
+                    out.push_str(&format!("  - {label} {fence} {identity} {fence}\n"));
+                }
+            }
+        }
     }
     out.push('\n');
 }
@@ -305,6 +345,33 @@ fn section(out: &mut String, title: &str, report: &PrContextReport, reason: Disp
 mod tests {
     use super::*;
     use mitase_validation::pr_context::{PrContextReport, RevisionContext};
+
+    #[test]
+    fn gate_markdown_lists_only_changed_implementation_identities() {
+        let finding = PrGateFinding {
+            code: "implementation-identities-changed".into(),
+            profile: Some("default".into()),
+            subject: "REQ-TEST-001#criterion.default".into(),
+            message: "resolved implementation identities changed".into(),
+        };
+        let change = ProfileProofChange {
+            profile: "default".into(),
+            criterion: finding.subject.clone(),
+            before: ProfileProofState::Owned,
+            after: ProfileProofState::Owned,
+            regression: false,
+            proof_identities_changed: false,
+            before_implementations: Some(vec!["shared".into(), "old`identity".into()]),
+            after_implementations: Some(vec!["shared".into(), "replacement".into()]),
+            before_proofs: None,
+            after_proofs: None,
+        };
+        let mut output = String::new();
+        gate_section(&mut output, "Review Required", &[finding], &[change]);
+        assert!(output.contains("  - Removed `` old`identity ``\n"));
+        assert!(output.contains("  - Added ` replacement `\n"));
+        assert!(!output.contains("shared"));
+    }
 
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
