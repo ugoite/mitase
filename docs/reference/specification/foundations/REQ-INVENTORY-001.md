@@ -155,7 +155,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: crates/mitase-inventory/src/external.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
+        - **name**: external::tests::repeated_native_labels_keep_stable_ordered_identities_and_exact_locations
 - **facet**: (empty)
   - **id**: REQ-INVENTORY-001#binding.proof-inventory-discovery-default
   - **owns**:

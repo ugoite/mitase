@@ -1114,6 +1114,237 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
 }
 
 #[test]
+fn rust_module_inventory_matches_cargo_and_fails_closed_on_missing_modules() {
+    let workspace = tempdir().unwrap();
+    let root = workspace.path();
+    for (path, contents) in [
+        (
+            "Cargo.toml",
+            concat!(
+                "[package]\nname = \"inventory-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[features]\ndefault = [\"default-tests\"]\ndefault-tests = [\"nested-tests\"]\n",
+                "nested-tests = []\n",
+            ),
+        ),
+        (
+            "mitase.yaml",
+            concat!(
+                "schema: mitase/config/v2\nvalidation: { preset: strict }\n",
+                "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+                "        rust: { mode: test, features: [] }\n",
+            ),
+        ),
+        (
+            "docs/mitase/specification.yaml",
+            concat!(
+                "philosophies:\n",
+                "  PHIL-RUST-001:\n",
+                "    statement: Native names follow declarations from the crate root.\n",
+            ),
+        ),
+        (
+            "src/lib.rs",
+            concat!(
+                "mod nested;\n",
+                "#[cfg(feature = \"nested-tests\")] mod feature_nested;\n",
+                "mod directory;\n",
+                "mod inline { mod external; }\n",
+                "#[path = \"shared.rs\"] mod alias;\n",
+                "#[cfg(test)] #[cfg_attr(test, path = \"shared.rs\")] mod conditional;\n",
+                "#[cfg(any())] mod intentionally_absent;\n",
+                "#[test] fn root_test() {}\n",
+            ),
+        ),
+        (
+            "src/feature_nested.rs",
+            "#[test] fn default_feature_test() {}\n",
+        ),
+        ("src/nested.rs", "pub mod inner;\n"),
+        (
+            "src/nested/inner.rs",
+            "#[cfg(test)] mod tests { #[test] fn nested_test() {} }\n",
+        ),
+        ("src/directory/mod.rs", "mod child;\n"),
+        ("src/directory/child.rs", "#[test] fn directory_test() {}\n"),
+        ("src/inline/external.rs", "#[test] fn inline_test() {}\n"),
+        ("src/shared.rs", "#[test] fn shared_test() {}\n"),
+        (
+            "tests/integration.rs",
+            "#[path = \"../src/shared.rs\"] mod integration_alias;\n",
+        ),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    initialize_fixture_git(root);
+
+    let mut cargo_identities = BTreeSet::new();
+    for (selection, harness) in [
+        (&["--lib"][..], "inventory_fixture"),
+        (&["--test", "integration"][..], "integration"),
+    ] {
+        let cargo = ProcessCommand::new("cargo")
+            .args(["test", "--offline", "--quiet"])
+            .args(selection)
+            .args(["--", "--list"])
+            .current_dir(root)
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .output()
+            .unwrap();
+        assert!(
+            cargo.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cargo.stderr)
+        );
+        for line in String::from_utf8_lossy(&cargo.stdout).lines() {
+            if let Some(name) = line.strip_suffix(": test") {
+                cargo_identities.insert((format!("Cargo.toml::{harness}"), name.to_owned()));
+            }
+        }
+    }
+    assert_eq!(cargo_identities.len(), 8);
+
+    let graph = || -> serde_json::Value {
+        let output = Command::cargo_bin("mitase")
+            .unwrap()
+            .args(["report", "graph"])
+            .arg(root)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let report = graph();
+    assert_eq!(report["status"], "complete", "{report:#}");
+    let tests = report["data"]["profiles"][0]["proofs"]["native_tests"]
+        .as_array()
+        .unwrap();
+    let mitase_identities = tests
+        .iter()
+        .filter(|row| row["native_test"].is_object())
+        .map(|row| {
+            let test = &row["native_test"];
+            assert!(row["sources"][0]["path"].as_str().is_some());
+            (
+                test["harness"].as_str().unwrap().to_owned(),
+                test["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(mitase_identities, cargo_identities);
+
+    fs::write(
+        root.join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\nvalidation: { preset: strict }\n",
+            "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+            "        rust: { mode: test, features: [], no_default_features: true }\n",
+        ),
+    )
+    .unwrap();
+    let cargo = ProcessCommand::new("cargo")
+        .args([
+            "test",
+            "--offline",
+            "--quiet",
+            "--lib",
+            "--no-default-features",
+            "--",
+            "--list",
+        ])
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        cargo.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cargo.stderr)
+    );
+    let cargo_without_default = String::from_utf8_lossy(&cargo.stdout)
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .map(|name| ("Cargo.toml::inventory_fixture".to_owned(), name.to_owned()))
+        .collect::<BTreeSet<_>>();
+    let without_default = graph();
+    let mitase_without_default = without_default["data"]["profiles"][0]["proofs"]["native_tests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["applicability"] == "active")
+        .filter(|row| row["native_test"].is_object())
+        .map(|row| {
+            let test = &row["native_test"];
+            (
+                test["harness"].as_str().unwrap().to_owned(),
+                test["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .filter(|(harness, _)| harness.ends_with("::inventory_fixture"))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(mitase_without_default, cargo_without_default);
+    assert!(
+        !mitase_without_default
+            .iter()
+            .any(|(_, name)| name == "feature_nested::default_feature_test")
+    );
+    assert!(
+        without_default["data"]["profiles"][0]["proofs"]["native_tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |row| row["native_test"]["name"] == "feature_nested::default_feature_test"
+                    && row["applicability"] == "unknown"
+            )
+    );
+    fs::write(
+        root.join("mitase.yaml"),
+        concat!(
+            "schema: mitase/config/v2\nvalidation: { preset: strict }\n",
+            "inventory:\n  profiles:\n    - id: default\n      providers:\n",
+            "        rust: { mode: test, features: [] }\n",
+        ),
+    )
+    .unwrap();
+
+    // Both valid Rust paths cannot define the same external module.
+    fs::create_dir(root.join("src/nested/inner")).unwrap();
+    fs::write(root.join("src/nested/inner/mod.rs"), "").unwrap();
+    let ambiguous = graph();
+    assert_eq!(ambiguous["status"], "partial", "{ambiguous:#}");
+    assert_eq!(
+        ambiguous["data"]["profiles"][0]["inventory"]["completeness"],
+        "unavailable"
+    );
+    assert!(
+        ambiguous
+            .to_string()
+            .contains("ambiguous Rust module nested::inner")
+    );
+
+    fs::remove_file(root.join("src/nested/inner/mod.rs")).unwrap();
+    fs::remove_file(root.join("src/nested/inner.rs")).unwrap();
+    let missing = graph();
+    assert_eq!(missing["status"], "partial", "{missing:#}");
+    assert_eq!(
+        missing["data"]["profiles"][0]["inventory"]["completeness"],
+        "unavailable"
+    );
+    assert!(
+        missing
+            .to_string()
+            .contains("missing Rust module nested::inner")
+    );
+    Command::cargo_bin("mitase")
+        .unwrap()
+        .args(["check", ".", "--format", "json"])
+        .current_dir(root)
+        .assert()
+        .failure();
+}
+
+#[test]
 fn report_graph_reports_partial_ownership_status() {
     let temp = tempdir().unwrap();
     fs::create_dir_all(temp.path().join("docs/mitase")).unwrap();

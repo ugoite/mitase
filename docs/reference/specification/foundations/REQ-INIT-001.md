@@ -72,7 +72,7 @@ description: "Requirement from the canonical semantic graph."
       - **path**: src/init.rs
       - **selector**:
         - **kind**: test
-        - **name**: tests::default_plan_creates_minimal_config_and_marker
+        - **name**: init::tests::default_plan_creates_minimal_config_and_marker
 
 ## Criteria
 

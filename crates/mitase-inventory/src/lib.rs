@@ -3656,16 +3656,21 @@ fn discover_rust(
     let test_mode = mode == "test";
     // Test and production inventories use separate cfg evaluation. Root
     // discovery still honors the independent `include_tests` setting below.
-    let cfg = cfg_context(settings, test_mode, &context.profile);
-    let mut files = Vec::new();
-    let mut support_files = Vec::new();
-    let mut file_visibility = BTreeMap::new();
-    let mut file_activity = BTreeMap::new();
-    let mut file_harnesses = BTreeMap::<PathBuf, BTreeSet<Option<String>>>::new();
-    let (discovered_roots, target_harnesses) =
-        cargo_roots_with_harnesses(&context.workspace_root, settings)?;
-    let mut roots = if configured_roots.is_empty() {
-        discovered_roots
+    let cfg = cfg_context(settings, test_mode, &context.profile, None);
+    let mut reachability = RustReachability {
+        context,
+        files: BTreeMap::new(),
+        support: BTreeSet::new(),
+        stack: BTreeSet::new(),
+    };
+    let cargo_targets = cargo_target_harnesses(context, settings)?;
+    let target_harnesses = cargo_targets.as_ref();
+    let has_cargo_scope = target_harnesses.is_some();
+    let mut roots: Vec<_> = if configured_roots.is_empty() {
+        target_harnesses
+            .into_iter()
+            .flat_map(|targets| targets.keys().cloned())
+            .collect()
     } else {
         configured_roots
             .iter()
@@ -3686,7 +3691,8 @@ fn discover_rust(
     }
     roots.sort();
     roots.dedup();
-    if roots.is_empty() {
+    if roots.is_empty() && !has_cargo_scope {
+        let mut files = Vec::new();
         collect_matching(
             &context.workspace_root,
             &context.workspace_root,
@@ -3694,37 +3700,60 @@ fn discover_rust(
             &context.excludes,
             &mut files,
         )?;
+        for file in files {
+            reachability.files.insert(
+                file,
+                RustFile {
+                    public: true,
+                    active: true,
+                    tests: BTreeMap::from([(
+                        (Vec::new(), None),
+                        RustTestContext {
+                            active: true,
+                            cfg: cfg.clone(),
+                        },
+                    )]),
+                },
+            );
+        }
     } else {
-        let mut reachability = RustReachability {
-            context,
-            excludes: &context.excludes,
-            out: &mut files,
-            support: &mut support_files,
-            file_visibility: &mut file_visibility,
-            file_activity: &mut file_activity,
-            file_harnesses: &mut file_harnesses,
-            cfg: &cfg,
-        };
         for root in roots {
-            if let Some(harnesses) = target_harnesses.get(&root).filter(|set| !set.is_empty()) {
-                for harness in harnesses {
-                    collect_reachable_rust(
-                        &mut reachability,
-                        &root,
-                        true,
-                        true,
-                        Some(harness.clone()),
-                    )?;
+            let parent = root.parent().context("Rust target has no parent")?;
+            let harnesses = target_harnesses
+                .and_then(|targets| targets.get(&root))
+                .map(|values| {
+                    values
+                        .iter()
+                        .map(|(harness, features)| {
+                            (
+                                Some(harness.clone()),
+                                cfg_context(settings, test_mode, &context.profile, Some(features)),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_else(|| vec![(None, cfg.clone())]);
+            for (harness, target_cfg) in harnesses {
+                if root.is_dir() {
+                    continue;
                 }
-            } else {
-                collect_reachable_rust(&mut reachability, &root, true, true, None)?;
+                reachability.collect_file(
+                    &root,
+                    RustModule {
+                        directory: parent.into(),
+                        path_base: parent.into(),
+                        names: Vec::new(),
+                        harness,
+                        public: true,
+                        active: Some(true),
+                        cfg: target_cfg,
+                    },
+                )?;
             }
         }
     }
-    files.sort();
-    files.dedup();
     let mut units = Vec::new();
-    for path in files {
+    for (path, file) in reachability.files {
         let source = String::from_utf8(read_bytes(context, &path)?)
             .with_context(|| format!("read Rust source {}", path.display()))?;
         let syntax = syn::parse_file(&source)
@@ -3747,23 +3776,45 @@ fn discover_rust(
             module_path: vec![module_name(&path)],
             impl_type: None,
             attributes: Vec::new(),
-            current_active: file_activity.get(&path).copied().unwrap_or(true),
+            current_active: file.active,
+            inline_module_active: Some(true),
             test_file: is_test_file,
             cfg: &cfg,
             profile: &context.profile,
-            public_module: file_visibility.get(&path).copied().unwrap_or(true),
+            public_module: file.public,
             trait_public: false,
-            test_harnesses: file_harnesses
-                .get(&path)
-                .map(|values| values.iter().cloned().collect())
-                .unwrap_or_else(|| vec![None]),
+            test_harnesses: vec![None],
+            collect_native_tests: false,
+            native_test_modules: Vec::new(),
         };
         visitor.visit_file(&syntax);
         units.extend(visitor.units);
+        for ((module_names, harness), test_context) in &file.tests {
+            let mut test_visitor = RustVisitor {
+                adapter: "rust".into(),
+                path: repo_path.clone(),
+                source: &source,
+                offsets: line_offsets(&source),
+                units: Vec::new(),
+                module_path: vec!["crate".into()],
+                impl_type: None,
+                attributes: Vec::new(),
+                current_active: test_context.active,
+                inline_module_active: Some(true),
+                test_file: is_test_file,
+                cfg: &test_context.cfg,
+                profile: &context.profile,
+                public_module: file.public,
+                trait_public: false,
+                test_harnesses: vec![harness.clone()],
+                collect_native_tests: true,
+                native_test_modules: module_names.clone(),
+            };
+            test_visitor.visit_file(&syntax);
+            units.extend(test_visitor.units);
+        }
     }
-    support_files.sort();
-    support_files.dedup();
-    for path in support_files {
+    for path in reachability.support {
         units.push(support_unit(context, path)?);
     }
     Ok(InventoryFragment { units })
@@ -3807,12 +3858,15 @@ struct RustVisitor<'a> {
     impl_type: Option<String>,
     attributes: Vec<String>,
     current_active: bool,
+    inline_module_active: Option<bool>,
     test_file: bool,
     cfg: &'a CfgContext,
     profile: &'a str,
     public_module: bool,
     trait_public: bool,
     test_harnesses: Vec<Option<String>>,
+    collect_native_tests: bool,
+    native_test_modules: Vec<String>,
 }
 
 impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
@@ -3823,35 +3877,36 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
         let active = previous_active && cfg_active(&item.attrs, self.cfg);
         self.current_active = active;
         self.add(&item.sig.ident.to_string(), &item.vis, item.span(), true);
-        if has_test_attribute(&item.attrs) {
+        if self.collect_native_tests && has_test_attribute(&item.attrs) {
             let start = item.span().start();
             let end = item.span().end();
-            let mut identity = self.module_path.iter().skip(1).cloned().collect::<Vec<_>>();
+            let mut identity = self.native_test_modules.clone();
+            identity.extend(self.module_path.iter().skip(1).cloned());
             identity.push(item.sig.ident.to_string());
-            for harness in &self.test_harnesses {
-                self.units.push(test_unit(
-                    "rust",
-                    self.path.clone(),
-                    self.source,
-                    TestResolution {
-                        identity: identity.join("::"),
-                        suite: Vec::new(),
-                        provider: "rust".into(),
-                        project: None,
-                        harness: harness.clone(),
-                        byte_start: line_column_to_byte(self.source, &self.offsets, start),
-                        byte_end: line_column_to_byte(self.source, &self.offsets, end),
-                        line_start: start.line.max(1),
-                        line_end: end.line.max(start.line.max(1)),
-                    },
-                    test_reachability(
-                        active
-                            && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
-                        self.profile,
-                        &self.attributes,
-                    ),
-                ));
-            }
+            self.units.push(test_unit(
+                "rust",
+                self.path.clone(),
+                self.source,
+                TestResolution {
+                    identity: identity.join("::"),
+                    suite: Vec::new(),
+                    provider: "rust".into(),
+                    project: None,
+                    harness: self.test_harnesses.first().cloned().flatten(),
+                    byte_start: line_column_to_byte(self.source, &self.offsets, start),
+                    byte_end: line_column_to_byte(self.source, &self.offsets, end),
+                    line_start: start.line.max(1),
+                    line_end: end.line.max(start.line.max(1)),
+                },
+                test_reachability(
+                    self.current_active
+                        && self.inline_module_active == Some(true)
+                        && rust_item_cfg(&item.attrs, self.cfg) == Some(true)
+                        && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
+                    self.profile,
+                    &self.attributes,
+                ),
+            ));
         }
         // Function bodies can contain local items (for example `const KNOWN`
         // helper tables). They are not module-level semantic targets and
@@ -3975,6 +4030,11 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let previous_attributes = self.attributes.clone();
         let previous_active = self.current_active;
+        let previous_inline_active = self.inline_module_active;
+        self.inline_module_active = and_cfg(
+            self.inline_module_active,
+            rust_item_cfg(&item.attrs, self.cfg),
+        );
         self.attributes = attribute_keys(&item.attrs);
         let active = previous_active && cfg_active(&item.attrs, self.cfg);
         self.current_active = active;
@@ -3988,6 +4048,7 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
         self.public_module = previous_public;
         self.attributes = previous_attributes;
         self.current_active = previous_active;
+        self.inline_module_active = previous_inline_active;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
@@ -4080,6 +4141,9 @@ impl RustVisitor<'_> {
         span: proc_macro2::Span,
         public_entrypoint: bool,
     ) {
+        if self.collect_native_tests {
+            return;
+        }
         let start = span.start();
         let end = span.end();
         let line_start = start.line.max(1);
@@ -4186,12 +4250,18 @@ struct CfgContext {
     features_known: bool,
 }
 
-fn cfg_context(settings: &serde_yaml::Value, test_mode: bool, profile: &str) -> CfgContext {
+fn cfg_context(
+    settings: &serde_yaml::Value,
+    test_mode: bool,
+    profile: &str,
+    resolved_features: Option<&BTreeSet<String>>,
+) -> CfgContext {
     let mut values = BTreeSet::new();
-    let features_known = settings
-        .get("features")
-        .and_then(serde_yaml::Value::as_sequence)
-        .is_some();
+    let features_known = resolved_features.is_some()
+        || settings
+            .get("features")
+            .and_then(serde_yaml::Value::as_sequence)
+            .is_some();
     if test_mode {
         values.insert("test".into());
     } else {
@@ -4236,14 +4306,18 @@ fn cfg_context(settings: &serde_yaml::Value, test_mode: bool, profile: &str) -> 
         values.insert("unix".into());
         values.insert("target_family=unix".into());
     }
-    for feature in settings
-        .get("features")
-        .and_then(serde_yaml::Value::as_sequence)
-        .into_iter()
-        .flatten()
-        .filter_map(serde_yaml::Value::as_str)
-    {
-        values.insert(format!("feature={feature}"));
+    if let Some(features) = resolved_features {
+        values.extend(features.iter().map(|feature| format!("feature={feature}")));
+    } else {
+        for feature in settings
+            .get("features")
+            .and_then(serde_yaml::Value::as_sequence)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_yaml::Value::as_str)
+        {
+            values.insert(format!("feature={feature}"));
+        }
     }
     CfgContext {
         values,
@@ -4748,27 +4822,55 @@ fn glob_match(pattern: &str, path: &Path) -> bool {
     }
 }
 
-type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeSet<String>>;
+type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeMap<String, BTreeSet<String>>>;
 
 #[cfg(test)]
 fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>> {
-    Ok(cargo_roots_with_harnesses(root, settings)?.0)
+    let context = InventoryContext {
+        workspace_root: root.into(),
+        profile: "default".into(),
+        settings: serde_yaml::Value::Null,
+        excludes: vec![],
+        overlays: BTreeMap::new(),
+    };
+    Ok(cargo_target_harnesses(&context, settings)?
+        .into_iter()
+        .flat_map(|targets| targets.into_keys())
+        .collect())
 }
 
-fn cargo_roots_with_harnesses(
-    root: &Path,
+fn cargo_target_harnesses(
+    context: &InventoryContext,
     settings: &serde_yaml::Value,
-) -> Result<(Vec<PathBuf>, CargoTargetHarnesses)> {
+) -> Result<Option<CargoTargetHarnesses>> {
+    let root = &context.workspace_root;
     let include_tests = settings
         .get("include_tests")
         .and_then(serde_yaml::Value::as_bool)
         .unwrap_or_else(|| {
             settings.get("mode").and_then(serde_yaml::Value::as_str) == Some("test")
         });
-    if root.join("Cargo.toml").is_file()
-        && let Ok(output) = cargo_metadata(root, settings)
-        && output.status.success()
-    {
+    let root_manifest = root.join("Cargo.toml");
+    let mut manifests = Vec::new();
+    if root_manifest.is_file() {
+        manifests.push(root_manifest);
+    } else {
+        collect_manifests(root, root, &context.excludes, &mut manifests)?;
+    }
+    if manifests.is_empty() {
+        return Ok(None);
+    }
+    manifests.sort();
+    let mut harnesses = CargoTargetHarnesses::new();
+    for manifest in manifests {
+        let output = cargo_metadata(&manifest, settings)
+            .with_context(|| format!("read Cargo targets for {}", manifest.display()))?;
+        anyhow::ensure!(
+            output.status.success(),
+            "Cargo could not describe targets for {}: {}",
+            manifest.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
         #[derive(Deserialize)]
         struct Metadata {
             packages: Vec<Package>,
@@ -4790,8 +4892,6 @@ fn cargo_roots_with_harnesses(
         }
         let metadata: Metadata =
             serde_json::from_slice(&output.stdout).context("parse cargo metadata output")?;
-        let mut roots = BTreeSet::new();
-        let mut harnesses = CargoTargetHarnesses::new();
         for package in metadata.packages {
             let enabled_features = cargo_enabled_features(&package.features, settings);
             for target in package.targets {
@@ -4807,7 +4907,6 @@ fn cargo_roots_with_harnesses(
                         .all(|feature| enabled_features.contains(feature))
                 {
                     let src_path = target.src_path;
-                    roots.insert(src_path.clone());
                     let manifest = package.manifest_path.strip_prefix(root).with_context(|| {
                         format!(
                             "Cargo manifest {} is outside the inventory workspace",
@@ -4816,42 +4915,15 @@ fn cargo_roots_with_harnesses(
                     })?;
                     let manifest = RepoPath::from_path(manifest)
                         .map_err(|error| anyhow::anyhow!("invalid Cargo manifest path: {error}"))?;
-                    harnesses.entry(src_path).or_default().insert(format!(
-                        "{}::{}",
-                        manifest.to_string_lossy(),
-                        target.name
-                    ));
+                    harnesses.entry(src_path).or_default().insert(
+                        format!("{}::{}", manifest.to_string_lossy(), target.name),
+                        enabled_features.clone(),
+                    );
                 }
             }
         }
-        let roots = roots.into_iter().collect::<Vec<_>>();
-        return Ok((roots, harnesses));
     }
-    let mut manifests = Vec::new();
-    collect_manifests(root, root, &mut manifests)?;
-    let mut roots = BTreeSet::new();
-    for manifest in manifests {
-        let dir = manifest.parent().context("Cargo manifest has no parent")?;
-        for candidate in [
-            dir.join("src/lib.rs"),
-            dir.join("src/main.rs"),
-            dir.join("build.rs"),
-        ] {
-            if candidate.is_file() {
-                roots.insert(candidate);
-            }
-        }
-        let mut directories = vec![dir.join("src/bin"), dir.join("examples")];
-        if include_tests {
-            directories.push(dir.join("tests"));
-        }
-        for directory in directories {
-            if directory.is_dir() {
-                collect_rust_files(&directory, &mut roots)?;
-            }
-        }
-    }
-    Ok((roots.into_iter().collect(), BTreeMap::new()))
+    Ok(Some(harnesses))
 }
 
 fn cargo_enabled_features(
@@ -4887,8 +4959,22 @@ fn cargo_enabled_features(
         for nested in declared.get(&feature).into_iter().flatten() {
             // Cargo feature definitions may also activate optional deps. Those
             // are not feature names and cannot satisfy required-features.
-            if !nested.starts_with("dep:") && !nested.contains('/') {
-                requested.push(nested.strip_prefix("?").unwrap_or(nested).into());
+            if nested.starts_with("dep:") {
+                continue;
+            }
+            if let Some((dependency, _)) = nested.split_once('/') {
+                // A weak dependency feature (`dependency?/feature`) does not
+                // activate the optional dependency itself.
+                if dependency.ends_with('?') {
+                    continue;
+                }
+                // A strong dependency feature activates its implicit local
+                // feature when Cargo exposes one in the package feature map.
+                if declared.contains_key(dependency) {
+                    requested.push(dependency.into());
+                }
+            } else {
+                requested.push(nested.clone());
             }
         }
     }
@@ -4896,7 +4982,7 @@ fn cargo_enabled_features(
 }
 
 fn cargo_metadata(
-    root: &Path,
+    manifest: &Path,
     settings: &serde_yaml::Value,
 ) -> std::io::Result<std::process::Output> {
     let mut command = std::process::Command::new("cargo");
@@ -4908,7 +4994,7 @@ fn cargo_metadata(
             "1",
             "--manifest-path",
         ])
-        .arg(root.join("Cargo.toml"));
+        .arg(manifest);
     if settings
         .get("all_features")
         .and_then(serde_yaml::Value::as_bool)
@@ -4937,20 +5023,31 @@ fn cargo_metadata(
     if let Some(target) = settings.get("target").and_then(serde_yaml::Value::as_str) {
         command.args(["--filter-platform", target]);
     }
-    command.current_dir(root).output()
+    command
+        .current_dir(manifest.parent().expect("absolute Cargo manifest path"))
+        .output()
 }
 
-fn collect_manifests(root: &Path, directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_manifests(
+    root: &Path,
+    directory: &Path,
+    excludes: &[String],
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
     for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path
-            .file_name()
-            .is_some_and(|name| name == ".git" || name == "target" || name == "node_modules")
+        let entry = entry?;
+        let path = entry.path();
+        if excludes
+            .iter()
+            .any(|pattern| glob_match(pattern, path.strip_prefix(root).unwrap_or(&path)))
+            || path
+                .file_name()
+                .is_some_and(|name| name == ".git" || name == "target" || name == "node_modules")
         {
             continue;
         }
-        if path.is_dir() {
-            collect_manifests(root, &path, out)?;
+        if entry.file_type()?.is_dir() {
+            collect_manifests(root, &path, excludes, out)?;
         } else if path.file_name().is_some_and(|name| name == "Cargo.toml")
             && path.starts_with(root)
         {
@@ -4960,174 +5057,353 @@ fn collect_manifests(root: &Path, directory: &Path, out: &mut Vec<PathBuf>) -> R
     Ok(())
 }
 
-fn collect_rust_files(directory: &Path, out: &mut BTreeSet<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_rust_files(&path, out)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.insert(path);
-        }
-    }
-    Ok(())
+type RustTestContexts = BTreeMap<(Vec<String>, Option<String>), RustTestContext>;
+
+#[derive(Clone)]
+struct RustTestContext {
+    active: bool,
+    cfg: CfgContext,
+}
+
+#[derive(Default)]
+struct RustFile {
+    public: bool,
+    active: bool,
+    tests: RustTestContexts,
 }
 
 struct RustReachability<'a> {
     context: &'a InventoryContext,
-    excludes: &'a [String],
-    out: &'a mut Vec<PathBuf>,
-    support: &'a mut Vec<PathBuf>,
-    file_visibility: &'a mut BTreeMap<PathBuf, bool>,
-    file_activity: &'a mut BTreeMap<PathBuf, bool>,
-    file_harnesses: &'a mut BTreeMap<PathBuf, BTreeSet<Option<String>>>,
-    cfg: &'a CfgContext,
+    files: BTreeMap<PathBuf, RustFile>,
+    support: BTreeSet<PathBuf>,
+    stack: BTreeSet<PathBuf>,
 }
 
-fn collect_reachable_rust(
-    reachability: &mut RustReachability<'_>,
-    file: &Path,
-    public_module: bool,
-    active: bool,
+#[derive(Clone)]
+struct RustModule {
+    // Bare declarations and #[path] can use different directories in foo.rs.
+    directory: PathBuf,
+    path_base: PathBuf,
+    names: Vec<String>,
     harness: Option<String>,
-) -> Result<()> {
-    let root = &reachability.context.workspace_root;
-    if !file.is_file() {
-        return Ok(());
-    }
-    let relative = file
-        .strip_prefix(root)
-        .context("Rust inventory path escaped workspace")?;
-    if reachability
-        .excludes
-        .iter()
-        .any(|pattern| glob_match(pattern, relative))
-    {
-        return Ok(());
-    }
-    if !reachability.cfg.values.contains("test")
-        && relative
-            .components()
-            .any(|component| matches!(component.as_os_str().to_str(), Some("tests" | "benches")))
-    {
-        return Ok(());
-    }
-    let was_public = reachability
-        .file_visibility
-        .get(file)
-        .copied()
-        .unwrap_or(false);
-    let previous_visibility = reachability
-        .file_visibility
-        .insert(file.to_path_buf(), was_public || public_module);
-    let was_active = reachability
-        .file_activity
-        .get(file)
-        .copied()
-        .unwrap_or(false);
-    reachability
-        .file_activity
-        .insert(file.to_path_buf(), was_active || active);
-    let new_harness = reachability
-        .file_harnesses
-        .entry(file.to_path_buf())
-        .or_default()
-        .insert(harness.clone());
-    if reachability.out.iter().any(|existing| existing == file)
-        && previous_visibility.is_some_and(|was_public| was_public || !public_module)
-        && (was_active || !active)
-        && !new_harness
-    {
-        return Ok(());
-    }
-    if !reachability.out.iter().any(|existing| existing == file) {
-        reachability.out.push(file.to_path_buf());
-    }
-    let source = String::from_utf8(read_bytes(reachability.context, file)?)?;
-    let syntax = syn::parse_file(&source)
-        .with_context(|| format!("parse Rust source {}", file.display()))?;
-    for item in syntax.items {
-        let syn::Item::Mod(module) = item else {
-            continue;
-        };
-        if module.content.is_some() {
-            continue;
+    public: bool,
+    active: Option<bool>,
+    cfg: CfgContext,
+}
+
+impl RustReachability<'_> {
+    fn collect_file(&mut self, file: &Path, module: RustModule) -> Result<()> {
+        let canonical = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        let relative = canonical
+            .strip_prefix(&self.context.workspace_root)
+            .with_context(|| format!("Rust source {} is outside the workspace", file.display()))?;
+        if self
+            .context
+            .excludes
+            .iter()
+            .any(|pattern| glob_match(pattern, relative))
+        {
+            return Ok(());
         }
-        let mut candidate = module.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("path") {
-                return None;
-            }
-            match &attr.meta {
-                syn::Meta::NameValue(value) => {
-                    if let syn::Expr::Lit(expr) = &value.value
-                        && let syn::Lit::Str(lit) = &expr.lit
-                    {
-                        return Some(file.parent()?.join(lit.value()));
+        if !module.cfg.values.contains("test")
+            && relative
+                .components()
+                .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "benches")))
+        {
+            return Ok(());
+        }
+        if !self.stack.insert(canonical.clone()) {
+            bail!("cyclic Rust module or include at {}", relative.display());
+        }
+        let source = String::from_utf8(
+            read_bytes(self.context, &canonical)
+                .with_context(|| format!("read Rust source {}", relative.display()))?,
+        )
+        .with_context(|| format!("Rust source {} is not UTF-8", relative.display()))?;
+        let syntax = syn::parse_file(&source)
+            .with_context(|| format!("parse Rust source {}", relative.display()))?;
+        let mut module = module;
+        module.active = and_cfg(module.active, rust_item_cfg(&syntax.attrs, &module.cfg));
+        let entry = self.files.entry(canonical.clone()).or_default();
+        let active = module.active == Some(true);
+        entry.active |= active;
+        entry.public |= module.public;
+        let test_context = entry
+            .tests
+            .entry((module.names.clone(), module.harness.clone()))
+            .or_insert_with(|| RustTestContext {
+                active,
+                cfg: module.cfg.clone(),
+            });
+        test_context.active |= active;
+        test_context.cfg.values.extend(
+            module
+                .cfg
+                .values
+                .iter()
+                .filter(|value| value.starts_with("feature="))
+                .cloned(),
+        );
+        self.collect_items(&canonical, &syntax.items, &module)?;
+        self.collect_support(&canonical, &source)?;
+        self.stack.remove(&canonical);
+        Ok(())
+    }
+
+    fn collect_items(
+        &mut self,
+        file: &Path,
+        items: &[syn::Item],
+        module: &RustModule,
+    ) -> Result<()> {
+        for item in items {
+            match item {
+                syn::Item::Mod(declaration) => {
+                    let mut child = module.clone();
+                    child.names.push(declaration.ident.to_string());
+                    child.public &= matches!(declaration.vis, syn::Visibility::Public(_));
+                    child.active = and_cfg(
+                        module.active,
+                        rust_item_cfg(&declaration.attrs, &module.cfg),
+                    );
+                    let override_path = rust_path_override(&declaration.attrs, &module.cfg)
+                        .with_context(|| {
+                            format!(
+                                "resolve Rust module {} declared in {}",
+                                child.names.join("::"),
+                                file.display()
+                            )
+                        });
+                    let override_path = match override_path {
+                        Ok(path) => path.map(|path| module.path_base.join(path)),
+                        Err(_) if child.active == Some(false) => continue,
+                        Err(error) => return Err(error),
+                    };
+                    let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
+                    if let Some((_, items)) = &declaration.content {
+                        child.directory =
+                            override_path.unwrap_or_else(|| module.directory.join(&name));
+                        child.path_base = child.directory.clone();
+                        self.collect_items(file, items, &child)?;
+                        continue;
                     }
-                    None
+                    let source = if let Some(path) = override_path {
+                        if child.active == Some(false) && !rust_source_exists(self.context, &path)?
+                        {
+                            continue;
+                        }
+                        child.directory = path
+                            .parent()
+                            .context("Rust module path has no parent")?
+                            .to_path_buf();
+                        path
+                    } else {
+                        let flat = module.directory.join(format!("{name}.rs"));
+                        let nested = module.directory.join(&name).join("mod.rs");
+                        let flat_exists = rust_source_exists(self.context, &flat)?;
+                        let nested_exists = rust_source_exists(self.context, &nested)?;
+                        match (flat_exists, nested_exists) {
+                            (true, false) => {
+                                child.directory = module.directory.join(&name);
+                                flat
+                            }
+                            (false, true) => {
+                                child.directory = module.directory.join(&name);
+                                nested
+                            }
+                            (true, true) | (false, false) if child.active == Some(false) => {
+                                continue;
+                            }
+                            (true, true) => bail!(
+                                "ambiguous Rust module {} declared in {}: both {} and {} exist",
+                                child.names.join("::"),
+                                file.display(),
+                                flat.display(),
+                                nested.display()
+                            ),
+                            (false, false) => bail!(
+                                "missing Rust module {} declared in {}: expected {} or {}",
+                                child.names.join("::"),
+                                file.display(),
+                                flat.display(),
+                                nested.display()
+                            ),
+                        }
+                    };
+                    child.path_base = source
+                        .parent()
+                        .context("Rust module source has no parent")?
+                        .to_path_buf();
+                    self.collect_file(&source, child)?;
                 }
-                _ => None,
+                syn::Item::Macro(item) if item.mac.path.is_ident("include") => {
+                    let mut included = module.clone();
+                    included.active =
+                        and_cfg(module.active, rust_item_cfg(&item.attrs, &module.cfg));
+                    if included.active == Some(false) {
+                        continue;
+                    }
+                    let literal = syn::parse2::<syn::LitStr>(item.mac.tokens.clone())
+                        .with_context(|| {
+                            format!("resolve nonliteral Rust include! in {}", file.display())
+                        })?;
+                    let path = file
+                        .parent()
+                        .context("Rust include! source has no parent")?
+                        .join(literal.value());
+                    let parent = path.parent().context("Rust include! path has no parent")?;
+                    included.directory = parent.to_path_buf();
+                    included.path_base = parent.to_path_buf();
+                    self.collect_file(&path, included)?;
+                }
+                _ => {}
             }
-        });
-        if candidate.is_none() {
-            let parent = file.parent().unwrap_or(root);
-            let sibling = parent.join(format!("{}.rs", module.ident));
-            let nested = parent.join(module.ident.to_string()).join("mod.rs");
-            candidate = sibling
-                .is_file()
-                .then_some(sibling)
-                .or_else(|| nested.is_file().then_some(nested));
         }
-        if let Some(candidate) = candidate {
-            let candidate = candidate.canonicalize().unwrap_or(candidate);
-            collect_reachable_rust(
-                reachability,
-                &candidate,
-                public_module && matches!(module.vis, syn::Visibility::Public(_)),
-                active && cfg_active(&module.attrs, reachability.cfg),
-                harness.clone(),
-            )?;
+        Ok(())
+    }
+
+    fn collect_support(&mut self, file: &Path, source: &str) -> Result<()> {
+        let parent = file.parent().context("Rust source has no parent")?;
+        for macro_name in ["include_str!", "include_bytes!"] {
+            for tail in source.split(macro_name).skip(1) {
+                let Some((_, literal)) = tail.split_once('"') else {
+                    continue;
+                };
+                let Some((literal, _)) = literal.split_once('"') else {
+                    continue;
+                };
+                let candidate = parent.join(literal);
+                if let Ok(candidate) = candidate.canonicalize()
+                    && candidate.is_file()
+                    && !self.context.excludes.iter().any(|pattern| {
+                        glob_match(
+                            pattern,
+                            candidate
+                                .strip_prefix(&self.context.workspace_root)
+                                .unwrap_or(&candidate),
+                        )
+                    })
+                {
+                    self.support.insert(candidate);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn rust_source_exists(context: &InventoryContext, path: &Path) -> Result<bool> {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if context.overlays.contains_key(&canonical)
+        || canonical
+            .strip_prefix(&context.workspace_root)
+            .is_ok_and(|path| context.overlays.contains_key(path))
+    {
+        return Ok(true);
+    }
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("inspect Rust source {}", path.display())),
+    }
+}
+
+fn and_cfg(left: Option<bool>, right: Option<bool>) -> Option<bool> {
+    match (left, right) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+fn cfg_attribute_args(list: &syn::MetaList) -> Vec<Meta> {
+    Punctuated::<Meta, Token![,]>::parse_terminated
+        .parse2(list.tokens.clone())
+        .map(|args| args.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn rust_item_cfg(attrs: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
+    fn evaluate(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
+        let Meta::List(list) = meta else {
+            return Some(true);
+        };
+        let args = cfg_attribute_args(list);
+        if list.path.is_ident("cfg") {
+            let [condition] = args.as_slice() else {
+                return None;
+            };
+            cfg_eval_known(condition, cfg)
+        } else if list.path.is_ident("cfg_attr") {
+            let (condition, attrs) = args.split_first()?;
+            let nested = attrs
+                .iter()
+                .map(|meta| evaluate(meta, cfg))
+                .reduce(and_cfg)
+                .unwrap_or(Some(true));
+            match cfg_eval_known(condition, cfg) {
+                Some(true) => nested,
+                Some(false) => Some(true),
+                None => nested.filter(|value| *value),
+            }
+        } else {
+            Some(true)
         }
     }
-    for macro_name in ["include!", "include_str!", "include_bytes!"] {
-        let mut remainder = source.as_str();
-        while let Some(start) = remainder.find(macro_name) {
-            remainder = &remainder[start + macro_name.len()..];
-            let Some(quote_start) = remainder.find('"') else {
-                break;
-            };
-            let after_quote = &remainder[quote_start + 1..];
-            let Some(quote_end) = after_quote.find('"') else {
-                break;
-            };
-            let candidate = file
-                .parent()
-                .unwrap_or(root)
-                .join(&after_quote[..quote_end])
-                .canonicalize()
-                .unwrap_or_else(|_| {
-                    file.parent()
-                        .unwrap_or(root)
-                        .join(&after_quote[..quote_end])
-                });
-            if candidate.is_file() {
-                if macro_name == "include!" {
-                    collect_reachable_rust(
-                        reachability,
-                        &candidate,
-                        public_module,
-                        active,
-                        harness.clone(),
-                    )?;
-                } else if !reachability.excludes.iter().any(|pattern| {
-                    glob_match(pattern, candidate.strip_prefix(root).unwrap_or(&candidate))
-                }) {
-                    reachability.support.push(candidate);
-                }
-            }
-            remainder = &after_quote[quote_end + 1..];
+    attrs
+        .iter()
+        .map(|attr| evaluate(&attr.meta, cfg))
+        .reduce(and_cfg)
+        .unwrap_or(Some(true))
+}
+
+fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<Option<PathBuf>> {
+    fn collect(
+        meta: &Meta,
+        cfg: &CfgContext,
+        active: Option<bool>,
+        path: &mut Option<PathBuf>,
+    ) -> Result<()> {
+        if active == Some(false) {
+            return Ok(());
         }
+        if meta.path().is_ident("path") {
+            anyhow::ensure!(
+                active == Some(true),
+                "Rust #[path] depends on an unknown cfg"
+            );
+            let Meta::NameValue(value) = meta else {
+                bail!("invalid Rust #[path]")
+            };
+            let syn::Expr::Lit(expr) = &value.value else {
+                bail!("expected a literal Rust #[path]")
+            };
+            let syn::Lit::Str(literal) = &expr.lit else {
+                bail!("expected a string Rust #[path]")
+            };
+            anyhow::ensure!(path.is_none(), "multiple Rust #[path] attributes");
+            *path = Some(literal.value().into());
+        } else if let Meta::List(list) = meta
+            && list.path.is_ident("cfg_attr")
+        {
+            let args = cfg_attribute_args(list);
+            let (condition, attrs) = args.split_first().context("invalid Rust #[cfg_attr]")?;
+            for attr in attrs {
+                collect(
+                    attr,
+                    cfg,
+                    and_cfg(active, cfg_eval_known(condition, cfg)),
+                    path,
+                )?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
+    let mut path = None;
+    for attr in attrs {
+        collect(&attr.meta, cfg, Some(true), &mut path)?;
+    }
+    Ok(path)
 }
 
 fn module_name(path: &Path) -> String {
@@ -6283,7 +6559,10 @@ mod tests {
         .unwrap();
         fs::write(
             temp.path().join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            concat!(
+                "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[features]\nenterprise = []\nslow = []\n",
+            ),
         )
         .unwrap();
         let profile = InventoryProfile {
@@ -6334,7 +6613,7 @@ mod tests {
             unit.native_test
                 .as_ref()
                 .is_some_and(|test| test.name == "cfg_attr_ignored_test")
-                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+                && unit.reachability == ArtifactReachability::Active
         }));
 
         let selected_feature_context = InventoryContext {
@@ -6482,6 +6761,24 @@ mod tests {
     }
 
     #[test]
+    fn cargo_feature_closure_follows_strong_but_not_weak_dependency_features() {
+        let declared = BTreeMap::from([
+            ("default".into(), vec!["base".into()]),
+            (
+                "base".into(),
+                vec!["optional/serde".into(), "weak?/std".into()],
+            ),
+            ("optional".into(), Vec::new()),
+            ("weak".into(), Vec::new()),
+        ]);
+        let enabled = cargo_enabled_features(&declared, &serde_yaml::Value::Null);
+
+        assert!(enabled.contains("base"));
+        assert!(enabled.contains("optional"));
+        assert!(!enabled.contains("weak"));
+    }
+
+    #[test]
     fn rust_inventory_preserves_shared_test_file_cargo_harnesses() {
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir_all(temp.path().join("src")).unwrap();
@@ -6542,7 +6839,7 @@ mod tests {
             harnesses,
             BTreeSet::from(["Cargo.toml::harness_sample", "Cargo.toml::integration"])
         );
-        assert!(tests.iter().all(|test| test.name == "same_test"));
+        assert!(tests.iter().all(|test| test.name == "shared::same_test"));
     }
 
     #[test]

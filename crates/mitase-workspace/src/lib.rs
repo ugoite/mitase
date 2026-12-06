@@ -1181,7 +1181,7 @@ impl SpecIndex {
                 out.inventory_scopes = inventory.scopes;
                 out.checker_evidence = inventory.checker_evidence;
             }
-            Err(error) => out.inventory_error = Some(error.to_string()),
+            Err(error) => out.inventory_error = Some(format!("{error:#}")),
         }
         // A current relation is evidence only when both its owner and its
         // exact ArtifactTarget are current. Keep the authored relation maps
@@ -4056,7 +4056,7 @@ mod tests {
                 "rust",
                 "src/shared.rs",
                 Selector::Test {
-                    name: "same_test".into(),
+                    name: "shared::same_test".into(),
                     qualifiers: Default::default(),
                 },
             ),
@@ -4070,7 +4070,7 @@ mod tests {
                 "rust",
                 "src/shared.rs",
                 Selector::Test {
-                    name: "same_test".into(),
+                    name: "shared::same_test".into(),
                     qualifiers: mitase_spec_model::TestQualifiers {
                         harness: Some("Cargo.toml::integration".into()),
                         ..Default::default()
