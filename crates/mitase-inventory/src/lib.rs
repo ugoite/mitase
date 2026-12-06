@@ -624,17 +624,22 @@ fn meta_ignore_status(meta: &Meta, cfg: Option<&CfgContext>) -> Option<bool> {
     }
 }
 
-fn test_reachability(active: bool, profile: &str, attributes: &[String]) -> ArtifactReachability {
-    if active {
-        ArtifactReachability::Active
-    } else {
-        ArtifactReachability::Conditional {
+fn test_reachability(
+    active: Option<bool>,
+    ignored: Option<bool>,
+    profile: &str,
+    attributes: &[String],
+) -> ArtifactReachability {
+    match (active, ignored) {
+        (Some(false), _) | (_, Some(true)) => ArtifactReachability::Inactive,
+        (Some(true), Some(false)) => ArtifactReachability::Active,
+        _ => ArtifactReachability::Conditional {
             profile: if attributes.is_empty() {
                 profile.to_owned()
             } else {
                 attributes.join(",")
             },
-        }
+        },
     }
 }
 
@@ -3709,7 +3714,7 @@ fn discover_rust(
                     tests: BTreeMap::from([(
                         (Vec::new(), None),
                         RustTestContext {
-                            active: true,
+                            active: Some(true),
                             cfg: cfg.clone(),
                         },
                     )]),
@@ -3718,25 +3723,94 @@ fn discover_rust(
         }
     } else {
         for root in roots {
+            if root.is_dir() {
+                if let Some(targets) = target_harnesses {
+                    let scope = root.canonicalize().unwrap_or_else(|_| root.clone());
+                    let target_roots = targets
+                        .iter()
+                        .filter(|(source, _)| {
+                            source
+                                .canonicalize()
+                                .unwrap_or_else(|_| (*source).clone())
+                                .starts_with(&scope)
+                        })
+                        .collect::<Vec<_>>();
+                    anyhow::ensure!(
+                        !target_roots.is_empty(),
+                        "Rust inventory directory {} contains no Cargo target source files",
+                        root.display()
+                    );
+                    for (source, harnesses) in target_roots {
+                        let parent = source.parent().context("Rust target has no parent")?;
+                        for (harness, target) in harnesses {
+                            reachability.collect_file(
+                                source,
+                                RustModule {
+                                    directory: parent.into(),
+                                    path_base: parent.into(),
+                                    names: Vec::new(),
+                                    harness: Some(harness.clone()),
+                                    public: true,
+                                    active: target.active,
+                                    cfg: cfg_context(
+                                        settings,
+                                        test_mode,
+                                        &context.profile,
+                                        Some(&target.features),
+                                    ),
+                                },
+                            )?;
+                        }
+                    }
+                    continue;
+                }
+                let mut source_files = Vec::new();
+                collect_matching(
+                    &context.workspace_root,
+                    &root,
+                    &["rs".into()],
+                    &context.excludes,
+                    &mut source_files,
+                )?;
+                for source in source_files {
+                    let parent = source.parent().context("Rust source has no parent")?;
+                    reachability.collect_file(
+                        &source,
+                        RustModule {
+                            directory: parent.into(),
+                            path_base: parent.into(),
+                            names: vec![module_name(&source)],
+                            harness: None,
+                            public: true,
+                            active: Some(true),
+                            cfg: cfg.clone(),
+                        },
+                    )?;
+                }
+                continue;
+            }
             let parent = root.parent().context("Rust target has no parent")?;
             let harnesses = target_harnesses
                 .and_then(|targets| targets.get(&root))
                 .map(|values| {
                     values
                         .iter()
-                        .map(|(harness, features)| {
+                        .map(|(harness, target)| {
                             (
                                 Some(harness.clone()),
-                                cfg_context(settings, test_mode, &context.profile, Some(features)),
+                                cfg_context(
+                                    settings,
+                                    test_mode,
+                                    &context.profile,
+                                    Some(&target.features),
+                                ),
+                                target.active,
                             )
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![(None, cfg.clone())]);
-            for (harness, target_cfg) in harnesses {
-                if root.is_dir() {
-                    continue;
-                }
+                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true))]);
+            for (harness, target_cfg, target_active) in harnesses {
                 reachability.collect_file(
                     &root,
                     RustModule {
@@ -3745,7 +3819,7 @@ fn discover_rust(
                         names: Vec::new(),
                         harness,
                         public: true,
-                        active: Some(true),
+                        active: target_active,
                         cfg: target_cfg,
                     },
                 )?;
@@ -3778,6 +3852,7 @@ fn discover_rust(
             attributes: Vec::new(),
             current_active: file.active,
             inline_module_active: Some(true),
+            test_module_active: None,
             test_file: is_test_file,
             cfg: &cfg,
             profile: &context.profile,
@@ -3799,8 +3874,9 @@ fn discover_rust(
                 module_path: vec!["crate".into()],
                 impl_type: None,
                 attributes: Vec::new(),
-                current_active: test_context.active,
+                current_active: test_context.active == Some(true),
                 inline_module_active: Some(true),
+                test_module_active: test_context.active,
                 test_file: is_test_file,
                 cfg: &test_context.cfg,
                 profile: &context.profile,
@@ -3859,6 +3935,7 @@ struct RustVisitor<'a> {
     attributes: Vec<String>,
     current_active: bool,
     inline_module_active: Option<bool>,
+    test_module_active: Option<bool>,
     test_file: bool,
     cfg: &'a CfgContext,
     profile: &'a str,
@@ -3899,10 +3976,14 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
                     line_end: end.line.max(start.line.max(1)),
                 },
                 test_reachability(
-                    self.current_active
-                        && self.inline_module_active == Some(true)
-                        && rust_item_cfg(&item.attrs, self.cfg) == Some(true)
-                        && ignore_attribute_status(&item.attrs, Some(self.cfg)) == Some(false),
+                    and_cfg(
+                        self.test_module_active,
+                        and_cfg(
+                            self.inline_module_active,
+                            rust_item_cfg(&item.attrs, self.cfg),
+                        ),
+                    ),
+                    ignore_attribute_status(&item.attrs, Some(self.cfg)),
                     self.profile,
                     &self.attributes,
                 ),
@@ -4248,13 +4329,14 @@ fn cfg_active(attributes: &[syn::Attribute], cfg: &CfgContext) -> bool {
 struct CfgContext {
     values: BTreeSet<String>,
     features_known: bool,
+    unknown_features: BTreeSet<String>,
 }
 
 fn cfg_context(
     settings: &serde_yaml::Value,
     test_mode: bool,
     profile: &str,
-    resolved_features: Option<&BTreeSet<String>>,
+    resolved_features: Option<&CargoFeatureState>,
 ) -> CfgContext {
     let mut values = BTreeSet::new();
     let features_known = resolved_features.is_some()
@@ -4306,8 +4388,14 @@ fn cfg_context(
         values.insert("unix".into());
         values.insert("target_family=unix".into());
     }
-    if let Some(features) = resolved_features {
-        values.extend(features.iter().map(|feature| format!("feature={feature}")));
+    let unknown_features = if let Some(features) = resolved_features {
+        values.extend(
+            features
+                .enabled
+                .iter()
+                .map(|feature| format!("feature={feature}")),
+        );
+        features.unknown.clone()
     } else {
         for feature in settings
             .get("features")
@@ -4318,10 +4406,12 @@ fn cfg_context(
         {
             values.insert(format!("feature={feature}"));
         }
-    }
+        BTreeSet::new()
+    };
     CfgContext {
         values,
         features_known,
+        unknown_features,
     }
 }
 
@@ -4382,17 +4472,22 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
             ) {
                 return None;
             }
-            if key == "feature" && !cfg.features_known {
-                return None;
-            }
             let value = match &value.value {
                 syn::Expr::Lit(expression) => expression.lit.to_token_stream().to_string(),
                 expression => expression.to_token_stream().to_string(),
             };
-            Some(
-                cfg.values
-                    .contains(&format!("{key}={}", value.trim_matches('"'))),
-            )
+            let value = value.trim_matches('"');
+            if key == "feature" {
+                if cfg.values.contains(&format!("feature={value}")) {
+                    Some(true)
+                } else if cfg.unknown_features.contains(value) || !cfg.features_known {
+                    None
+                } else {
+                    Some(false)
+                }
+            } else {
+                Some(cfg.values.contains(&format!("{key}={value}")))
+            }
         }
         Meta::List(list) => {
             let nested = Punctuated::<Meta, Token![,]>::parse_terminated
@@ -4822,7 +4917,63 @@ fn glob_match(pattern: &str, path: &Path) -> bool {
     }
 }
 
-type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeMap<String, BTreeSet<String>>>;
+#[derive(Clone, Default)]
+struct CargoFeatureState {
+    enabled: BTreeSet<String>,
+    unknown: BTreeSet<String>,
+}
+
+#[derive(Clone)]
+struct CargoTargetContext {
+    features: CargoFeatureState,
+    active: Option<bool>,
+}
+
+type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeMap<String, CargoTargetContext>>;
+
+#[derive(Deserialize)]
+struct CargoMetadata {
+    packages: Vec<CargoPackage>,
+}
+
+#[derive(Deserialize)]
+struct CargoPackage {
+    name: String,
+    manifest_path: PathBuf,
+    targets: Vec<CargoPackageTarget>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    dependencies: Vec<CargoPackageDependency>,
+}
+
+#[derive(Deserialize)]
+struct CargoPackageTarget {
+    name: String,
+    src_path: PathBuf,
+    kind: Vec<String>,
+    #[serde(default, rename = "required-features")]
+    required_features: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CargoPackageDependency {
+    name: String,
+    #[serde(default)]
+    rename: Option<String>,
+    #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default, rename = "uses_default_features")]
+    uses_default_features: bool,
+    #[serde(default)]
+    optional: bool,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+}
 
 #[cfg(test)]
 fn cargo_roots(root: &Path, settings: &serde_yaml::Value) -> Result<Vec<PathBuf>> {
@@ -4871,29 +5022,19 @@ fn cargo_target_harnesses(
             manifest.display(),
             String::from_utf8_lossy(&output.stderr).trim()
         );
-        #[derive(Deserialize)]
-        struct Metadata {
-            packages: Vec<Package>,
-        }
-        #[derive(Deserialize)]
-        struct Package {
-            manifest_path: PathBuf,
-            targets: Vec<PackageTarget>,
-            #[serde(default)]
-            features: BTreeMap<String, Vec<String>>,
-        }
-        #[derive(Deserialize)]
-        struct PackageTarget {
-            name: String,
-            src_path: PathBuf,
-            kind: Vec<String>,
-            #[serde(default, rename = "required-features")]
-            required_features: Vec<String>,
-        }
-        let metadata: Metadata =
+        let metadata: CargoMetadata =
             serde_json::from_slice(&output.stdout).context("parse cargo metadata output")?;
+        let feature_states =
+            cargo_package_features(&metadata.packages, settings, root, include_tests);
         for package in metadata.packages {
-            let enabled_features = cargo_enabled_features(&package.features, settings);
+            let features = feature_states
+                .get(&package.manifest_path)
+                .cloned()
+                .unwrap_or_default();
+            let mut target_name_counts = BTreeMap::<String, usize>::new();
+            for target in &package.targets {
+                *target_name_counts.entry(target.name.clone()).or_default() += 1;
+            }
             for target in package.targets {
                 if !target.kind.is_empty()
                     && (include_tests
@@ -4901,10 +5042,7 @@ fn cargo_target_harnesses(
                             .kind
                             .iter()
                             .any(|kind| matches!(kind.as_str(), "test" | "bench")))
-                    && target
-                        .required_features
-                        .iter()
-                        .all(|feature| enabled_features.contains(feature))
+                    && cargo_required_features(&target.required_features, &features) != Some(false)
                 {
                     let src_path = target.src_path;
                     let manifest = package.manifest_path.strip_prefix(root).with_context(|| {
@@ -4915,9 +5053,25 @@ fn cargo_target_harnesses(
                     })?;
                     let manifest = RepoPath::from_path(manifest)
                         .map_err(|error| anyhow::anyhow!("invalid Cargo manifest path: {error}"))?;
+                    let harness_name = if target_name_counts
+                        .get(&target.name)
+                        .is_some_and(|count| *count > 1)
+                    {
+                        format!(
+                            "{}::{}::{}",
+                            manifest.to_string_lossy(),
+                            target.kind.join("+"),
+                            target.name
+                        )
+                    } else {
+                        format!("{}::{}", manifest.to_string_lossy(), target.name)
+                    };
                     harnesses.entry(src_path).or_default().insert(
-                        format!("{}::{}", manifest.to_string_lossy(), target.name),
-                        enabled_features.clone(),
+                        harness_name,
+                        CargoTargetContext {
+                            features: features.clone(),
+                            active: cargo_required_features(&target.required_features, &features),
+                        },
                     );
                 }
             }
@@ -4927,6 +5081,7 @@ fn cargo_target_harnesses(
 }
 
 fn cargo_enabled_features(
+    package_name: &str,
     declared: &BTreeMap<String, Vec<String>>,
     settings: &serde_yaml::Value,
 ) -> BTreeSet<String> {
@@ -4936,7 +5091,14 @@ fn cargo_enabled_features(
         .into_iter()
         .flatten()
         .filter_map(serde_yaml::Value::as_str)
-        .map(str::to_owned)
+        .filter_map(|feature| match feature.split_once('/') {
+            Some((selected_package, feature)) if selected_package == package_name => {
+                Some(feature.to_owned())
+            }
+            Some(_) => None,
+            None if declared.contains_key(feature) => Some(feature.to_owned()),
+            None => None,
+        })
         .collect::<Vec<_>>();
     if settings
         .get("all_features")
@@ -4948,12 +5110,21 @@ fn cargo_enabled_features(
         .get("no_default_features")
         .and_then(serde_yaml::Value::as_bool)
         .unwrap_or(false)
+        && declared.contains_key("default")
     {
         requested.push("default".into());
     }
+    cargo_feature_closure(declared, requested)
+}
+
+fn cargo_feature_closure(
+    declared: &BTreeMap<String, Vec<String>>,
+    requested: impl IntoIterator<Item = String>,
+) -> BTreeSet<String> {
+    let mut requested = requested.into_iter().collect::<Vec<_>>();
     let mut enabled = BTreeSet::new();
     while let Some(feature) = requested.pop() {
-        if !enabled.insert(feature.clone()) {
+        if !declared.contains_key(&feature) || !enabled.insert(feature.clone()) {
             continue;
         }
         for nested in declared.get(&feature).into_iter().flatten() {
@@ -4973,12 +5144,205 @@ fn cargo_enabled_features(
                 if declared.contains_key(dependency) {
                     requested.push(dependency.into());
                 }
-            } else {
+            } else if declared.contains_key(nested) {
                 requested.push(nested.clone());
             }
         }
     }
     enabled
+}
+
+fn cargo_required_features(required: &[String], features: &CargoFeatureState) -> Option<bool> {
+    if required
+        .iter()
+        .any(|feature| !features.enabled.contains(feature) && !features.unknown.contains(feature))
+    {
+        Some(false)
+    } else if required
+        .iter()
+        .all(|feature| features.enabled.contains(feature))
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn cargo_package_features(
+    packages: &[CargoPackage],
+    settings: &serde_yaml::Value,
+    workspace_root: &Path,
+    include_tests: bool,
+) -> BTreeMap<PathBuf, CargoFeatureState> {
+    let mut active_seeds = packages
+        .iter()
+        .map(|package| {
+            (
+                package.manifest_path.clone(),
+                cargo_enabled_features(&package.name, &package.features, settings),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut unknown_seeds = packages
+        .iter()
+        .map(|package| (package.manifest_path.clone(), BTreeSet::new()))
+        .collect::<BTreeMap<_, _>>();
+
+    loop {
+        let mut changed = false;
+        for package in packages {
+            let enabled = cargo_feature_closure(
+                &package.features,
+                active_seeds
+                    .get(&package.manifest_path)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+            let unknown = cargo_feature_closure(
+                &package.features,
+                unknown_seeds
+                    .get(&package.manifest_path)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+            let active_effects = cargo_feature_dependency_effects(package, &enabled);
+            let unknown_effects = cargo_feature_dependency_effects(package, &unknown);
+            for dependency in &package.dependencies {
+                if dependency.kind.as_deref() == Some("build")
+                    || (!include_tests && dependency.kind.as_deref() == Some("dev"))
+                {
+                    continue;
+                }
+                let Some(target) =
+                    cargo_local_dependency_target(dependency, packages, workspace_root)
+                else {
+                    continue;
+                };
+                let alias = dependency.rename.as_deref().unwrap_or(&dependency.name);
+                let edge_active = !dependency.optional || active_effects.active.contains(alias);
+                let edge_unknown = !edge_active && unknown_effects.active.contains(alias);
+                if !edge_active && !edge_unknown {
+                    continue;
+                }
+                let mut requested = dependency.features.iter().cloned().collect::<BTreeSet<_>>();
+                if dependency.uses_default_features && target.features.contains_key("default") {
+                    requested.insert("default".into());
+                }
+                if let Some(features) = active_effects.requested.get(alias) {
+                    requested.extend(features.iter().cloned());
+                }
+                let destination = if dependency.target.is_some() || edge_unknown {
+                    &mut unknown_seeds
+                } else {
+                    &mut active_seeds
+                };
+                let Some(destination_seeds) = destination.get_mut(&target.manifest_path) else {
+                    continue;
+                };
+                for feature in requested {
+                    changed |= destination_seeds.insert(feature);
+                }
+                if let Some(features) = unknown_effects.requested.get(alias) {
+                    let Some(destination_seeds) = unknown_seeds.get_mut(&target.manifest_path)
+                    else {
+                        continue;
+                    };
+                    for feature in features {
+                        changed |= destination_seeds.insert(feature.clone());
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    packages
+        .iter()
+        .map(|package| {
+            let enabled = cargo_feature_closure(
+                &package.features,
+                active_seeds
+                    .get(&package.manifest_path)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+            let unknown = cargo_feature_closure(
+                &package.features,
+                unknown_seeds
+                    .get(&package.manifest_path)
+                    .into_iter()
+                    .flatten()
+                    .filter(|feature| !enabled.contains(*feature))
+                    .cloned(),
+            );
+            (
+                package.manifest_path.clone(),
+                CargoFeatureState { enabled, unknown },
+            )
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct CargoFeatureDependencyEffects {
+    active: BTreeSet<String>,
+    requested: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn cargo_feature_dependency_effects(
+    package: &CargoPackage,
+    enabled: &BTreeSet<String>,
+) -> CargoFeatureDependencyEffects {
+    let mut effects = CargoFeatureDependencyEffects::default();
+    for feature in enabled {
+        for nested in package.features.get(feature).into_iter().flatten() {
+            if let Some(dependency) = nested.strip_prefix("dep:") {
+                effects.active.insert(dependency.into());
+            } else if let Some((dependency, feature)) = nested.split_once('/') {
+                let weak = dependency.ends_with('?');
+                let dependency = dependency.trim_end_matches('?');
+                if !weak {
+                    effects.active.insert(dependency.into());
+                }
+                effects
+                    .requested
+                    .entry(dependency.into())
+                    .or_default()
+                    .insert(feature.into());
+            }
+        }
+    }
+    effects
+}
+
+fn cargo_local_dependency_target<'a>(
+    dependency: &CargoPackageDependency,
+    packages: &'a [CargoPackage],
+    workspace_root: &Path,
+) -> Option<&'a CargoPackage> {
+    let path = dependency.path.as_ref()?;
+    let path = if path.is_absolute() {
+        path.clone()
+    } else {
+        workspace_root.join(path)
+    };
+    let path = path.canonicalize().unwrap_or(path);
+    packages.iter().find(|package| {
+        package
+            .manifest_path
+            .parent()
+            .map(|directory| {
+                directory
+                    .canonicalize()
+                    .unwrap_or_else(|_| directory.to_path_buf())
+            })
+            .is_some_and(|directory| directory == path)
+    })
 }
 
 fn cargo_metadata(
@@ -5061,7 +5425,7 @@ type RustTestContexts = BTreeMap<(Vec<String>, Option<String>), RustTestContext>
 
 #[derive(Clone)]
 struct RustTestContext {
-    active: bool,
+    active: Option<bool>,
     cfg: CfgContext,
 }
 
@@ -5105,13 +5469,6 @@ impl RustReachability<'_> {
         {
             return Ok(());
         }
-        if !module.cfg.values.contains("test")
-            && relative
-                .components()
-                .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "benches")))
-        {
-            return Ok(());
-        }
         if !self.stack.insert(canonical.clone()) {
             bail!("cyclic Rust module or include at {}", relative.display());
         }
@@ -5132,10 +5489,10 @@ impl RustReachability<'_> {
             .tests
             .entry((module.names.clone(), module.harness.clone()))
             .or_insert_with(|| RustTestContext {
-                active,
+                active: module.active,
                 cfg: module.cfg.clone(),
             });
-        test_context.active |= active;
+        test_context.active = or_cfg(test_context.active, module.active);
         test_context.cfg.values.extend(
             module
                 .cfg
@@ -5144,6 +5501,10 @@ impl RustReachability<'_> {
                 .filter(|value| value.starts_with("feature="))
                 .cloned(),
         );
+        test_context
+            .cfg
+            .unknown_features
+            .extend(module.cfg.unknown_features.iter().cloned());
         self.collect_items(&canonical, &syntax.items, &module)?;
         self.collect_support(&canonical, &source)?;
         self.stack.remove(&canonical);
@@ -5312,6 +5673,14 @@ fn and_cfg(left: Option<bool>, right: Option<bool>) -> Option<bool> {
     match (left, right) {
         (Some(false), _) | (_, Some(false)) => Some(false),
         (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+fn or_cfg(left: Option<bool>, right: Option<bool>) -> Option<bool> {
+    match (left, right) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
         _ => None,
     }
 }
@@ -6601,13 +6970,13 @@ mod tests {
             unit.native_test
                 .as_ref()
                 .is_some_and(|test| test.name == "enterprise_test")
-                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+                && unit.reachability == ArtifactReachability::Inactive
         }));
         assert!(units.iter().any(|unit| {
             unit.native_test
                 .as_ref()
                 .is_some_and(|test| test.name == "ignored_test")
-                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+                && unit.reachability == ArtifactReachability::Inactive
         }));
         assert!(units.iter().any(|unit| {
             unit.native_test
@@ -6637,7 +7006,7 @@ mod tests {
             unit.native_test
                 .as_ref()
                 .is_some_and(|test| test.name == "cfg_attr_ignored_test")
-                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+                && unit.reachability == ArtifactReachability::Inactive
         }));
 
         let disabled_feature_context = InventoryContext {
@@ -6753,6 +7122,7 @@ mod tests {
         let no_default = serde_yaml::from_str("no_default_features: true").unwrap();
         assert!(
             !cargo_enabled_features(
+                "feature-roots",
                 &BTreeMap::from([("default".into(), vec!["default_api".into()])]),
                 &no_default,
             )
@@ -6771,11 +7141,36 @@ mod tests {
             ("optional".into(), Vec::new()),
             ("weak".into(), Vec::new()),
         ]);
-        let enabled = cargo_enabled_features(&declared, &serde_yaml::Value::Null);
+        let enabled =
+            cargo_enabled_features("feature-fixture", &declared, &serde_yaml::Value::Null);
 
         assert!(enabled.contains("base"));
         assert!(enabled.contains("optional"));
         assert!(!enabled.contains("weak"));
+    }
+
+    #[test]
+    fn cargo_features_are_package_scoped_and_default_is_not_synthesized() {
+        let package_a = BTreeMap::from([
+            ("default".into(), vec!["base".into()]),
+            ("base".into(), Vec::new()),
+            ("enabled".into(), Vec::new()),
+        ]);
+        let package_b = BTreeMap::from([("enabled".into(), Vec::new())]);
+        let settings = serde_yaml::from_str::<serde_yaml::Value>(
+            "features: [a/enabled]\nno_default_features: true\n",
+        )
+        .unwrap();
+
+        let enabled_a = cargo_enabled_features("a", &package_a, &settings);
+        let enabled_b = cargo_enabled_features("b", &package_b, &settings);
+        assert!(enabled_a.contains("enabled"));
+        assert!(!enabled_a.contains("default"));
+        assert!(enabled_b.is_empty());
+
+        let empty_package = BTreeMap::new();
+        let defaults = cargo_enabled_features("empty", &empty_package, &serde_yaml::Value::Null);
+        assert!(defaults.is_empty());
     }
 
     #[test]
