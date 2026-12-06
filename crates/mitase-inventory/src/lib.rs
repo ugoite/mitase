@@ -3772,21 +3772,11 @@ fn discover_rust(
                     &context.excludes,
                     &mut source_files,
                 )?;
-                for source in source_files {
-                    let parent = source.parent().context("Rust source has no parent")?;
-                    reachability.collect_file(
-                        &source,
-                        RustModule {
-                            directory: parent.into(),
-                            path_base: parent.into(),
-                            names: vec![module_name(&source)],
-                            harness: None,
-                            public: true,
-                            active: Some(true),
-                            cfg: cfg.clone(),
-                        },
-                    )?;
-                }
+                anyhow::ensure!(
+                    source_files.is_empty(),
+                    "Rust inventory directory {} has Rust sources but no Cargo manifest to identify crate roots; configure explicit Rust source files",
+                    root.display()
+                );
                 continue;
             }
             let parent = root.parent().context("Rust target has no parent")?;
@@ -5117,6 +5107,25 @@ fn cargo_enabled_features(
     cargo_feature_closure(declared, requested)
 }
 
+fn cargo_package_enabled_features(
+    package: &CargoPackage,
+    packages: &[CargoPackage],
+    settings: &serde_yaml::Value,
+) -> BTreeSet<String> {
+    let mut requested = cargo_enabled_features(&package.name, &package.features, settings);
+    let dependency_effects = cargo_config_dependency_effects(package, packages, settings);
+    for alias in dependency_effects.active {
+        if package.features.get(&alias).is_some_and(|features| {
+            features
+                .iter()
+                .any(|feature| feature == &format!("dep:{alias}"))
+        }) {
+            requested.insert(alias);
+        }
+    }
+    cargo_feature_closure(&package.features, requested)
+}
+
 fn cargo_feature_closure(
     declared: &BTreeMap<String, Vec<String>>,
     requested: impl IntoIterator<Item = String>,
@@ -5179,7 +5188,7 @@ fn cargo_package_features(
         .map(|package| {
             (
                 package.manifest_path.clone(),
-                cargo_enabled_features(&package.name, &package.features, settings),
+                cargo_package_enabled_features(package, packages, settings),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -5207,7 +5216,16 @@ fn cargo_package_features(
                     .flatten()
                     .cloned(),
             );
-            let active_effects = cargo_feature_dependency_effects(package, &enabled);
+            let mut active_effects = cargo_feature_dependency_effects(package, &enabled);
+            let configured_effects = cargo_config_dependency_effects(package, packages, settings);
+            active_effects.active.extend(configured_effects.active);
+            for (alias, features) in configured_effects.requested {
+                active_effects
+                    .requested
+                    .entry(alias)
+                    .or_default()
+                    .extend(features);
+            }
             let unknown_effects = cargo_feature_dependency_effects(package, &unknown);
             for dependency in &package.dependencies {
                 if dependency.kind.as_deref() == Some("build")
@@ -5318,6 +5336,49 @@ fn cargo_feature_dependency_effects(
         }
     }
     effects
+}
+
+fn cargo_config_dependency_effects(
+    package: &CargoPackage,
+    packages: &[CargoPackage],
+    settings: &serde_yaml::Value,
+) -> CargoFeatureDependencyEffects {
+    let workspace_names = packages
+        .iter()
+        .map(|workspace_package| workspace_package.name.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut effects = CargoFeatureDependencyEffects::default();
+    for feature in settings
+        .get("features")
+        .and_then(serde_yaml::Value::as_sequence)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_yaml::Value::as_str)
+    {
+        let Some((selected, dependency_feature)) = feature.split_once('/') else {
+            continue;
+        };
+        if selected == package.name || workspace_names.contains(selected) {
+            continue;
+        }
+        if package
+            .dependencies
+            .iter()
+            .any(|dependency| cargo_dependency_alias(dependency) == selected)
+        {
+            effects.active.insert(selected.into());
+            effects
+                .requested
+                .entry(selected.into())
+                .or_default()
+                .insert(dependency_feature.into());
+        }
+    }
+    effects
+}
+
+fn cargo_dependency_alias(dependency: &CargoPackageDependency) -> &str {
+    dependency.rename.as_deref().unwrap_or(&dependency.name)
 }
 
 fn cargo_local_dependency_target<'a>(
