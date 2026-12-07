@@ -548,17 +548,21 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
             .collect(),
         overlays: BTreeMap::new(),
     };
-    let mut units = InventoryRegistry::discover(&context, profile)?;
+    let discovered = InventoryRegistry::discover(&context, profile)?;
+    let mut units = discovered.units;
+    let static_incomplete_scopes = discovered.incomplete_scopes;
     let required_scopes = required_external_inventory_scopes(&context, profile, &units)?;
-    let mut scopes = required_scopes
-        .iter()
-        .map(|required| InventoryScopeAssessment {
-            provider: required.provider.clone(),
-            scope: required.scope.clone(),
-            root: required.root.clone(),
-            status: InventoryScopeStatus::Missing,
-        })
-        .collect::<Vec<_>>();
+    let mut scopes = static_incomplete_scopes.clone();
+    scopes.extend(
+        required_scopes
+            .iter()
+            .map(|required| InventoryScopeAssessment {
+                provider: required.provider.clone(),
+                scope: required.scope.clone(),
+                root: required.root.clone(),
+                status: InventoryScopeStatus::Missing,
+            }),
+    );
     let mut checker_evidence = Vec::new();
     if let Some(external) = &workspace.external_test_inventory {
         let source_files = units
@@ -578,6 +582,7 @@ fn discover_workspace_inventory(workspace: &SpecWorkspace) -> Result<WorkspaceIn
             |path| workspace.path_is_excluded(path.as_path()),
         )?;
         scopes = resolved.scopes;
+        scopes.extend(static_incomplete_scopes);
         units = merge_inventory_units(units, resolved.units)?;
         validate_checker_evidence(&units, &resolved.checker_evidence)?;
         checker_evidence = resolved.checker_evidence;
@@ -4092,6 +4097,52 @@ mod tests {
             scope.provider == "playwright" && scope.status == InventoryScopeStatus::Missing
         }));
         assert!(missing_index.assessment_is_partial());
+    }
+
+    #[test]
+    fn custom_cargo_test_harness_marks_the_rust_scope_partial() {
+        let tempdir = tempdir().unwrap();
+        fs::create_dir_all(tempdir.path().join("docs/mitase")).unwrap();
+        fs::create_dir_all(tempdir.path().join("src")).unwrap();
+        fs::create_dir_all(tempdir.path().join("tests")).unwrap();
+        fs::write(
+            tempdir.path().join("mitase.yaml"),
+            concat!(
+                "schema: mitase/config/v2\n",
+                "workspace: { spec_roots: [docs/mitase], excludes: [] }\n",
+                "inventory:\n  active_profile: default\n  profiles:\n",
+                "    - id: default\n      providers: { rust: { mode: test } }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            tempdir.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"workspace-custom-harness\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[[test]]\nname = \"custom\"\npath = \"tests/custom.rs\"\nharness = false\n",
+            ),
+        )
+        .unwrap();
+        fs::write(tempdir.path().join("src/lib.rs"), "pub fn api() {}\n").unwrap();
+        fs::write(
+            tempdir.path().join("tests/custom.rs"),
+            "#[test]\nfn custom_test() {}\n",
+        )
+        .unwrap();
+
+        let workspace = SpecWorkspace::load(tempdir.path()).unwrap();
+        let index = workspace.index().unwrap();
+        assert!(index.assessment_is_partial());
+        assert!(index.inventory_scopes.iter().any(|scope| {
+            scope.provider == "rust"
+                && scope.scope == RepoPath::new("Cargo.toml").unwrap()
+                && scope.status == InventoryScopeStatus::Partial
+        }));
+        assert!(index.artifact_units.iter().any(|unit| {
+            unit.identity == "rust:src/lib.rs::lib::api"
+                && unit.exposure == mitase_inventory::ArtifactExposure::Public
+        }));
     }
 
     #[test]

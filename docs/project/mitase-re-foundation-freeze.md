@@ -22,7 +22,11 @@ for v0.3.1, and [ADR 0008](./adr-0008-native-test-ownership-audit.md)
 projects discovered test ownership without turning inventory into authored
 obligations. [ADR 0009](./adr-0009-strict-ownership-audit.md) refines the
 Strict and change-validation defaults for those derived ownership facts. The
-product boundary and the decisions in ADRs 0002 and 0003 remain in force.
+applicability limits are refined by [ADR
+0013](./adr-0013-static-cargo-test-harnesses.md) for custom Cargo test
+harnesses. [ADR 0012](./adr-0012-native-test-audit-roles.md) adds review roles
+without changing Proof ownership. The product boundary and the decisions in
+ADRs 0002 and 0003 remain in force.
 
 ## One-sentence definition
 

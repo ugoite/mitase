@@ -48,9 +48,11 @@ pub trait InventoryProvider: Send + Sync {
     fn discover(&self, context: &InventoryContext) -> Result<InventoryFragment>;
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct InventoryFragment {
     pub units: Vec<ArtifactUnit>,
+    /// Static repository scopes whose exact native-test inventory is unknown.
+    pub incomplete_scopes: Vec<InventoryScopeAssessment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2423,7 +2425,10 @@ impl InventoryProvider for FileInventoryProvider {
                 units.extend(markdown_headings(context, path)?);
             }
         }
-        Ok(InventoryFragment { units })
+        Ok(InventoryFragment {
+            units,
+            incomplete_scopes: Vec::new(),
+        })
     }
 }
 
@@ -2823,10 +2828,13 @@ pub fn literal_marker_spans(source: &str, marker: &str) -> Vec<(usize, usize, us
 pub fn union(
     context: &InventoryContext,
     providers: &[Box<dyn InventoryProvider>],
-) -> Result<Vec<ArtifactUnit>> {
+) -> Result<InventoryFragment> {
     let mut units = Vec::new();
+    let mut incomplete_scopes = BTreeSet::new();
     for provider in providers {
-        units.extend(provider.discover(context)?.units);
+        let fragment = provider.discover(context)?;
+        units.extend(fragment.units);
+        incomplete_scopes.extend(fragment.incomplete_scopes);
     }
     disambiguate_duplicate_native_tests(&mut units);
     units.sort_by(|a, b| {
@@ -2868,7 +2876,10 @@ pub fn union(
             unit.exposure = ArtifactExposure::Support;
         }
     }
-    Ok(units)
+    Ok(InventoryFragment {
+        units,
+        incomplete_scopes: incomplete_scopes.into_iter().collect(),
+    })
 }
 
 /// Keep repeated native labels distinct by declaration order after confirming
@@ -2924,7 +2935,7 @@ impl InventoryRegistry {
     pub fn discover(
         context: &InventoryContext,
         profile: &InventoryProfile,
-    ) -> Result<Vec<ArtifactUnit>> {
+    ) -> Result<InventoryFragment> {
         let mut excludes = context.excludes.clone();
         excludes.extend(
             profile
@@ -3073,7 +3084,10 @@ impl InventoryProvider for ExtensionInventoryProvider {
                 units.extend(html_marker_units(context, path)?);
             }
         }
-        Ok(InventoryFragment { units })
+        Ok(InventoryFragment {
+            units,
+            incomplete_scopes: Vec::new(),
+        })
     }
 }
 
@@ -3671,6 +3685,10 @@ fn discover_rust(
     let cargo_targets = cargo_target_harnesses(context, settings)?;
     let target_harnesses = cargo_targets.as_ref();
     let has_cargo_scope = target_harnesses.is_some();
+    let include_tests = settings
+        .get("include_tests")
+        .and_then(serde_yaml::Value::as_bool)
+        .unwrap_or(test_mode);
     let mut roots: Vec<_> = if configured_roots.is_empty() {
         target_harnesses
             .into_iter()
@@ -3696,6 +3714,34 @@ fn discover_rust(
     }
     roots.sort();
     roots.dedup();
+    let mut incomplete_scopes = BTreeSet::new();
+    if include_tests {
+        for (source, targets) in target_harnesses
+            .into_iter()
+            .flat_map(|targets| targets.iter())
+        {
+            let source = source.canonicalize().unwrap_or_else(|_| source.clone());
+            if !roots.iter().any(|root| {
+                let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+                source == root || (root.is_dir() && source.starts_with(root))
+            }) {
+                continue;
+            }
+            for target in targets.values() {
+                if matches!(
+                    target.native_test_discovery,
+                    CargoNativeTestDiscovery::Custom | CargoNativeTestDiscovery::Unknown
+                ) {
+                    incomplete_scopes.insert(InventoryScopeAssessment {
+                        provider: "rust".into(),
+                        scope: target.scope.clone(),
+                        root: None,
+                        status: InventoryScopeStatus::Partial,
+                    });
+                }
+            }
+        }
+    }
     if roots.is_empty() && !has_cargo_scope {
         let mut files = Vec::new();
         collect_matching(
@@ -3752,6 +3798,8 @@ fn discover_rust(
                                     harness: Some(harness.clone()),
                                     public: true,
                                     active: target.active,
+                                    collect_native_tests: target.native_test_discovery
+                                        == CargoNativeTestDiscovery::Libtest,
                                     cfg: cfg_context(
                                         settings,
                                         test_mode,
@@ -3795,12 +3843,13 @@ fn discover_rust(
                                     Some(&target.features),
                                 ),
                                 target.active,
+                                target.native_test_discovery == CargoNativeTestDiscovery::Libtest,
                             )
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true))]);
-            for (harness, target_cfg, target_active) in harnesses {
+                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), true)]);
+            for (harness, target_cfg, target_active, collect_native_tests) in harnesses {
                 reachability.collect_file(
                     &root,
                     RustModule {
@@ -3810,6 +3859,7 @@ fn discover_rust(
                         harness,
                         public: true,
                         active: target_active,
+                        collect_native_tests,
                         cfg: target_cfg,
                     },
                 )?;
@@ -3883,7 +3933,10 @@ fn discover_rust(
     for path in reachability.support {
         units.push(support_unit(context, path)?);
     }
-    Ok(InventoryFragment { units })
+    Ok(InventoryFragment {
+        units,
+        incomplete_scopes: incomplete_scopes.into_iter().collect(),
+    })
 }
 
 fn support_unit(context: &InventoryContext, path: PathBuf) -> Result<ArtifactUnit> {
@@ -4917,6 +4970,16 @@ struct CargoFeatureState {
 struct CargoTargetContext {
     features: CargoFeatureState,
     active: Option<bool>,
+    native_test_discovery: CargoNativeTestDiscovery,
+    scope: RepoPath,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CargoNativeTestDiscovery {
+    Disabled,
+    Libtest,
+    Custom,
+    Unknown,
 }
 
 type CargoTargetHarnesses = BTreeMap<PathBuf, BTreeMap<String, CargoTargetContext>>;
@@ -4942,6 +5005,12 @@ struct CargoPackageTarget {
     name: String,
     src_path: PathBuf,
     kind: Vec<String>,
+    #[serde(default)]
+    crate_types: Vec<String>,
+    #[serde(default)]
+    test: bool,
+    #[serde(default)]
+    bench: bool,
     #[serde(default, rename = "required-features")]
     required_features: Vec<String>,
 }
@@ -5017,6 +5086,18 @@ fn cargo_target_harnesses(
         let feature_states =
             cargo_package_features(&metadata.packages, settings, root, include_tests);
         for package in metadata.packages {
+            let manifest_bytes = read_bytes(context, &package.manifest_path)?;
+            let manifest_source =
+                std::str::from_utf8(&manifest_bytes).context("Cargo manifest is not UTF-8")?;
+            let manifest_value =
+                toml::from_str::<toml::Value>(manifest_source).with_context(|| {
+                    format!("parse Cargo manifest {}", package.manifest_path.display())
+                })?;
+            let manifest_snapshot_is_stale = cargo_manifest_overlay_differs_from_disk(
+                context,
+                &package.manifest_path,
+                &manifest_bytes,
+            );
             let features = feature_states
                 .get(&package.manifest_path)
                 .cloned()
@@ -5034,7 +5115,7 @@ fn cargo_target_harnesses(
                             .any(|kind| matches!(kind.as_str(), "test" | "bench")))
                     && cargo_required_features(&target.required_features, &features) != Some(false)
                 {
-                    let src_path = target.src_path;
+                    let src_path = target.src_path.clone();
                     let manifest = package.manifest_path.strip_prefix(root).with_context(|| {
                         format!(
                             "Cargo manifest {} is outside the inventory workspace",
@@ -5056,11 +5137,27 @@ fn cargo_target_harnesses(
                     } else {
                         format!("{}::{}", manifest.to_string_lossy(), target.name)
                     };
+                    let native_test_discovery = if !target.test && !target.bench {
+                        CargoNativeTestDiscovery::Disabled
+                    } else if !cargo_target_uses_libtest(
+                        &manifest_value,
+                        &target,
+                        &package.name,
+                        &package.manifest_path,
+                    ) {
+                        CargoNativeTestDiscovery::Custom
+                    } else if manifest_snapshot_is_stale {
+                        CargoNativeTestDiscovery::Unknown
+                    } else {
+                        CargoNativeTestDiscovery::Libtest
+                    };
                     harnesses.entry(src_path).or_default().insert(
                         harness_name,
                         CargoTargetContext {
                             features: features.clone(),
                             active: cargo_required_features(&target.required_features, &features),
+                            native_test_discovery,
+                            scope: manifest,
                         },
                     );
                 }
@@ -5068,6 +5165,107 @@ fn cargo_target_harnesses(
         }
     }
     Ok(Some(harnesses))
+}
+
+fn cargo_target_uses_libtest(
+    manifest: &toml::Value,
+    target: &CargoPackageTarget,
+    package_name: &str,
+    manifest_path: &Path,
+) -> bool {
+    let default_lib_name = package_name.replace('-', "_");
+    let is_library = target.kind.iter().chain(&target.crate_types).any(|kind| {
+        matches!(
+            kind.as_str(),
+            "lib" | "rlib" | "dylib" | "staticlib" | "cdylib" | "proc-macro"
+        )
+    });
+    if is_library
+        && let Some(declaration) = manifest.get("lib").and_then(toml::Value::as_table)
+        && declaration
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(default_lib_name.as_str())
+            == target.name
+    {
+        return declaration
+            .get("harness")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(true);
+    }
+    for kind in &target.kind {
+        if is_library {
+            continue;
+        }
+        let Some(declarations) = manifest.get(kind) else {
+            continue;
+        };
+        match declarations {
+            toml::Value::Table(_) => {}
+            toml::Value::Array(declarations) => {
+                if let Some(declaration) = declarations.iter().find_map(|value| {
+                    let declaration = value.as_table()?;
+                    cargo_manifest_target_matches(declaration, target, manifest_path)
+                        .then_some(declaration)
+                }) {
+                    return declaration
+                        .get("harness")
+                        .and_then(toml::Value::as_bool)
+                        .unwrap_or(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn cargo_manifest_target_matches(
+    declaration: &toml::map::Map<String, toml::Value>,
+    target: &CargoPackageTarget,
+    manifest_path: &Path,
+) -> bool {
+    let name_matches = declaration
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .is_none_or(|name| name == target.name);
+    let path_matches = declaration
+        .get("path")
+        .and_then(toml::Value::as_str)
+        .is_none_or(|path| {
+            let declared = manifest_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(path);
+            declared.canonicalize().unwrap_or(declared)
+                == target
+                    .src_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| target.src_path.clone())
+        });
+    name_matches && path_matches
+}
+
+fn cargo_manifest_overlay_differs_from_disk(
+    context: &InventoryContext,
+    manifest: &Path,
+    manifest_bytes: &[u8],
+) -> bool {
+    let canonical = manifest
+        .canonicalize()
+        .unwrap_or_else(|_| manifest.to_path_buf());
+    let Ok(relative) = canonical.strip_prefix(&context.workspace_root) else {
+        return false;
+    };
+    let has_overlay = context
+        .overlays
+        .get(&canonical)
+        .or_else(|| context.overlays.get(relative))
+        .is_some();
+    if !has_overlay {
+        return false;
+    }
+    fs::read(manifest).is_ok_and(|disk| disk != manifest_bytes)
 }
 
 fn cargo_enabled_features(
@@ -5509,6 +5707,7 @@ struct RustModule {
     harness: Option<String>,
     public: bool,
     active: Option<bool>,
+    collect_native_tests: bool,
     cfg: CfgContext,
 }
 
@@ -5542,26 +5741,28 @@ impl RustReachability<'_> {
         let active = module.active == Some(true);
         entry.active |= active;
         entry.public |= module.public;
-        let test_context = entry
-            .tests
-            .entry((module.names.clone(), module.harness.clone()))
-            .or_insert_with(|| RustTestContext {
-                active: module.active,
-                cfg: module.cfg.clone(),
-            });
-        test_context.active = or_cfg(test_context.active, module.active);
-        test_context.cfg.values.extend(
-            module
+        if module.collect_native_tests {
+            let test_context = entry
+                .tests
+                .entry((module.names.clone(), module.harness.clone()))
+                .or_insert_with(|| RustTestContext {
+                    active: module.active,
+                    cfg: module.cfg.clone(),
+                });
+            test_context.active = or_cfg(test_context.active, module.active);
+            test_context.cfg.values.extend(
+                module
+                    .cfg
+                    .values
+                    .iter()
+                    .filter(|value| value.starts_with("feature="))
+                    .cloned(),
+            );
+            test_context
                 .cfg
-                .values
-                .iter()
-                .filter(|value| value.starts_with("feature="))
-                .cloned(),
-        );
-        test_context
-            .cfg
-            .unknown_features
-            .extend(module.cfg.unknown_features.iter().cloned());
+                .unknown_features
+                .extend(module.cfg.unknown_features.iter().cloned());
+        }
         self.collect_items(&canonical, &syntax.items, &module)?;
         self.collect_support(&canonical, &source)?;
         self.stack.remove(&canonical);
@@ -5869,6 +6070,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         assert!(units.iter().any(|unit| unit.adapter == "rust"));
         assert!(units.iter().any(|unit| unit.adapter == "javascript"));
         assert!(units.iter().any(|unit| {
@@ -6830,7 +7032,7 @@ mod tests {
             )]),
         };
         let units = InventoryRegistry::discover(&context, &profile).unwrap();
-        let scopes = required_external_inventory_scopes(&context, &profile, &units).unwrap();
+        let scopes = required_external_inventory_scopes(&context, &profile, &units.units).unwrap();
         assert!(scopes.contains(&ExternalInventoryScope {
             provider: "deno".into(),
             scope: RepoPath::new("deno.jsonc").unwrap(),
@@ -7006,6 +7208,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         let enterprise = units
             .iter()
             .find(|unit| unit.identity.contains("enterprise"))
@@ -7058,7 +7261,8 @@ mod tests {
         };
         let selected_feature_units =
             InventoryRegistry::discover(&selected_feature_context, &selected_feature_profile)
-                .unwrap();
+                .unwrap()
+                .units;
         assert!(selected_feature_units.iter().any(|unit| {
             unit.native_test
                 .as_ref()
@@ -7082,7 +7286,8 @@ mod tests {
         };
         let disabled_feature_units =
             InventoryRegistry::discover(&disabled_feature_context, &disabled_feature_profile)
-                .unwrap();
+                .unwrap()
+                .units;
         assert!(disabled_feature_units.iter().any(|unit| {
             unit.native_test
                 .as_ref()
@@ -7277,6 +7482,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         let tests = units
             .iter()
             .filter(|unit| unit.path == RepoPath::new("src/shared.rs").unwrap())
@@ -7292,6 +7498,83 @@ mod tests {
             BTreeSet::from(["Cargo.toml::harness_sample", "Cargo.toml::integration"])
         );
         assert!(tests.iter().all(|test| test.name == "shared::same_test"));
+    }
+
+    #[test]
+    fn rust_inventory_marks_custom_cargo_harnesses_partial_without_inventing_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::create_dir_all(temp.path().join("tests")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"custom-harness-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[[test]]\nname = \"custom\"\npath = \"tests/custom.rs\"\nharness = true\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            "pub fn preserved_production_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("tests/custom.rs"),
+            "#[test]\nfn custom_test() {}\nfn local_harness_entrypoint() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+        let staged_manifest = concat!(
+            "[package]\nname = \"custom-harness-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            "[lib]\npath = \"src/lib.rs\"\n",
+            "[[test]]\nname = \"custom\"\npath = \"tests/custom.rs\"\nharness = false\n",
+        );
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::from([(
+                    PathBuf::from("Cargo.toml"),
+                    staged_manifest.as_bytes().to_vec(),
+                )]),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert_eq!(
+            inventory.incomplete_scopes,
+            vec![InventoryScopeAssessment {
+                provider: "rust".into(),
+                scope: RepoPath::new("Cargo.toml").unwrap(),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            }]
+        );
+        assert!(inventory.units.iter().any(|unit| {
+            unit.identity == "rust:src/lib.rs::lib::preserved_production_symbol"
+                && unit.exposure == ArtifactExposure::Public
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("tests/custom.rs").unwrap()
+                && unit.identity.ends_with("::custom_test")
+                && unit.native_test.is_none()
+                && unit.exposure == ArtifactExposure::Test
+        }));
+        assert!(!inventory.units.iter().any(|unit| {
+            unit.native_test
+                .as_ref()
+                .is_some_and(|test| test.name == "custom_test")
+        }));
     }
 
     #[test]
@@ -7360,6 +7643,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         for expected in [
             "rust:src/lib.rs::lib::rust_api",
             "javascript:web/app.js::javascriptApi",
@@ -7421,6 +7705,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         for expected in [
             "python:src/service.py::Service",
             "python:src/service.py::Service::submit",
@@ -7643,6 +7928,7 @@ mod tests {
             &profile,
         )
         .unwrap();
+        let units = units.units;
         assert!(units.iter().any(|unit| {
             unit.kind == ArtifactUnitKind::SchemaNode
                 && unit.identity == "json-schema:schema.json::pointer::/properties/user/type"
