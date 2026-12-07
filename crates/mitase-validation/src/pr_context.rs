@@ -1261,24 +1261,30 @@ fn compare_native_test_audit(
     head: &WorkspaceProfileEvaluation,
 ) -> Vec<NativeTestAuditChange> {
     let mut changes = Vec::new();
+    let Some(base) = base else {
+        return changes;
+    };
     for head_profile in &head.profiles {
-        let Some(base_profile) =
-            base.and_then(|evaluation| evaluation.profile(&head_profile.profile))
-        else {
+        let Some(head_assessment) = head_profile.proof_assessment.as_deref() else {
             continue;
         };
-        let (Some(base_assessment), Some(head_assessment)) = (
-            base_profile.proof_assessment.as_deref(),
-            head_profile.proof_assessment.as_deref(),
-        ) else {
-            continue;
+        let (base_tests, base_inventory_is_complete) = match base.profile(&head_profile.profile) {
+            Some(base_profile) => {
+                let Some(base_assessment) = base_profile.proof_assessment.as_deref() else {
+                    continue;
+                };
+                (
+                    base_assessment
+                        .native_tests
+                        .iter()
+                        .map(|test| (test.identity.as_str(), test))
+                        .collect::<BTreeMap<_, _>>(),
+                    inventory_assessment_complete(&base_profile.inventory),
+                )
+            }
+            // A profile absent from the selected base has no active native tests there.
+            None => (BTreeMap::new(), true),
         };
-        let base_inventory_is_complete = inventory_assessment_complete(&base_profile.inventory);
-        let base_tests = base_assessment
-            .native_tests
-            .iter()
-            .map(|test| (test.identity.as_str(), test))
-            .collect::<BTreeMap<_, _>>();
         for test in head_assessment.native_tests.iter().filter(|test| {
             test.applicability == mitase_inventory::InventoryTestApplicability::Active
         }) {
@@ -2425,6 +2431,22 @@ mod tests {
         assert_eq!(newly_active[0].before, None);
         assert_eq!(newly_active[0].after, Some(audit_assignment()));
         let gate = assess_pr_gate(&gate_report(newly_active[0].clone()));
+        assert_eq!(gate.review_required[0].code, "native-test-audit-changed");
+
+        let base_without_profile = WorkspaceProfileEvaluation {
+            active_profile: "default".into(),
+            profiles: vec![],
+        };
+        let mut head_with_new_profile = profile_with_audit(Some(audit_assignment()));
+        head_with_new_profile.profiles[0].profile = "new-profile".into();
+        head_with_new_profile.profiles[0].inventory.profile = "new-profile".into();
+        let added_profile =
+            compare_native_test_audit(Some(&base_without_profile), &head_with_new_profile);
+        assert_eq!(added_profile.len(), 1);
+        assert_eq!(added_profile[0].profile, "new-profile");
+        assert_eq!(added_profile[0].before, None);
+        assert_eq!(added_profile[0].after, Some(audit_assignment()));
+        let gate = assess_pr_gate(&gate_report(added_profile[0].clone()));
         assert_eq!(gate.review_required[0].code, "native-test-audit-changed");
     }
 }
