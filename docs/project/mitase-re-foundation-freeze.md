@@ -25,8 +25,10 @@ Strict and change-validation defaults for those derived ownership facts. The
 applicability limits are refined by [ADR
 0013](./adr-0013-static-cargo-test-harnesses.md) for custom Cargo test
 harnesses. [ADR 0012](./adr-0012-native-test-audit-roles.md) adds review roles
-without changing Proof ownership. The product boundary and the decisions in
-ADRs 0002 and 0003 remain in force.
+without changing Proof ownership. [ADR 0014](./adr-0014-static-rust-cfg-reachability.md)
+defines static reachability when Rust inventory depends on repository-defined
+cfg values. The product boundary and the decisions in ADRs 0002 and 0003 remain
+in force.
 
 ## One-sentence definition
 

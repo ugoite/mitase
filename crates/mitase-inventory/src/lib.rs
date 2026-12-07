@@ -515,6 +515,7 @@ fn resolve_test_from_tests_with_qualifiers(
     }
 }
 
+#[cfg(test)]
 fn has_test_attribute(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute
@@ -3681,6 +3682,7 @@ fn discover_rust(
         files: BTreeMap::new(),
         support: BTreeSet::new(),
         stack: BTreeSet::new(),
+        incomplete_scopes: BTreeSet::new(),
     };
     let cargo_targets = cargo_target_harnesses(context, settings)?;
     let target_harnesses = cargo_targets.as_ref();
@@ -3759,7 +3761,7 @@ fn discover_rust(
                 file,
                 RustFile {
                     public: true,
-                    active: true,
+                    symbol_contexts: BTreeMap::from([(cfg.clone(), Some(true))]),
                     tests: BTreeMap::from([(
                         (Vec::new(), None),
                         RustTestContext {
@@ -3801,6 +3803,7 @@ fn discover_rust(
                                     harness: Some(harness.clone()),
                                     public: true,
                                     active: target.active,
+                                    scope: Some(target.scope.clone()),
                                     collect_native_tests: target.native_test_discovery
                                         == CargoNativeTestDiscovery::Libtest,
                                     cfg: cfg_context(
@@ -3847,12 +3850,13 @@ fn discover_rust(
                                 ),
                                 target.active,
                                 target.native_test_discovery == CargoNativeTestDiscovery::Libtest,
+                                Some(target.scope.clone()),
                             )
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), !has_cargo_scope)]);
-            for (harness, target_cfg, target_active, collect_native_tests) in harnesses {
+                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), !has_cargo_scope, None)]);
+            for (harness, target_cfg, target_active, collect_native_tests, scope) in harnesses {
                 reachability.collect_file(
                     &root,
                     RustModule {
@@ -3862,6 +3866,7 @@ fn discover_rust(
                         harness,
                         public: true,
                         active: target_active,
+                        scope,
                         collect_native_tests,
                         cfg: target_cfg,
                     },
@@ -3884,29 +3889,47 @@ fn discover_rust(
         let is_test_file = relative.components().any(|component| {
             component.as_os_str() == "tests" || component.as_os_str() == "benches"
         });
-        let mut visitor = RustVisitor {
-            adapter: "rust".into(),
-            path: repo_path.clone(),
-            source: &source,
-            offsets: line_offsets(&source),
-            units: Vec::new(),
-            module_path: vec![module_name(&path)],
-            impl_type: None,
-            attributes: Vec::new(),
-            current_active: file.active,
-            inline_module_active: Some(true),
-            test_module_active: None,
-            test_file: is_test_file,
-            cfg: &cfg,
-            profile: &context.profile,
-            public_module: file.public,
-            trait_public: false,
-            test_harnesses: vec![None],
-            collect_native_tests: false,
-            native_test_modules: Vec::new(),
-        };
-        visitor.visit_file(&syntax);
-        units.extend(visitor.units);
+        let mut source_units = BTreeMap::<(String, usize, usize), ArtifactUnit>::new();
+        for (symbol_cfg, active) in &file.symbol_contexts {
+            let mut visitor = RustVisitor {
+                adapter: "rust".into(),
+                path: repo_path.clone(),
+                source: &source,
+                offsets: line_offsets(&source),
+                units: Vec::new(),
+                module_path: vec![module_name(&path)],
+                impl_type: None,
+                attributes: Vec::new(),
+                current_active: *active == Some(true),
+                inline_module_active: Some(true),
+                test_module_active: None,
+                test_file: is_test_file,
+                cfg: symbol_cfg,
+                profile: &context.profile,
+                public_module: file.public,
+                trait_public: false,
+                test_harnesses: vec![None],
+                collect_native_tests: false,
+                native_test_modules: Vec::new(),
+            };
+            visitor.visit_file(&syntax);
+            for unit in visitor.units {
+                let key = (
+                    unit.identity.clone(),
+                    unit.span.byte_start,
+                    unit.span.byte_end,
+                );
+                source_units
+                    .entry(key)
+                    .and_modify(|existing| {
+                        if unit.reachability == ArtifactReachability::Active {
+                            *existing = unit.clone();
+                        }
+                    })
+                    .or_insert(unit);
+            }
+        }
+        units.extend(source_units.into_values());
         for ((module_names, harness), test_context) in &file.tests {
             let mut test_visitor = RustVisitor {
                 adapter: "rust".into(),
@@ -3936,6 +3959,7 @@ fn discover_rust(
     for path in reachability.support {
         units.push(support_unit(context, path)?);
     }
+    incomplete_scopes.extend(reachability.incomplete_scopes);
     Ok(InventoryFragment {
         units,
         incomplete_scopes: incomplete_scopes.into_iter().collect(),
@@ -4000,7 +4024,9 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
         let active = previous_active && cfg_active(&item.attrs, self.cfg);
         self.current_active = active;
         self.add(&item.sig.ident.to_string(), &item.vis, item.span(), true);
-        if self.collect_native_tests && has_test_attribute(&item.attrs) {
+        if self.collect_native_tests
+            && rust_test_attribute_status(&item.attrs, self.cfg) == Some(true)
+        {
             let start = item.span().start();
             let end = item.span().end();
             let mut identity = self.native_test_modules.clone();
@@ -4352,28 +4378,13 @@ impl RustVisitor<'_> {
 }
 
 fn cfg_active(attributes: &[syn::Attribute], cfg: &CfgContext) -> bool {
-    attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg"))
-        .all(|attribute| match &attribute.meta {
-            Meta::List(list) => {
-                let nested = Punctuated::<Meta, Token![,]>::parse_terminated
-                    .parse2(list.tokens.clone())
-                    .unwrap_or_default();
-                cfg_eval_list(
-                    list.path.to_token_stream().to_string().as_str(),
-                    &nested,
-                    cfg,
-                )
-            }
-            Meta::Path(path) => cfg.values.contains(&path.to_token_stream().to_string()),
-            Meta::NameValue(_) => true,
-        })
+    rust_item_cfg(attributes, cfg) == Some(true)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct CfgContext {
     values: BTreeSet<String>,
+    target_arch_known: bool,
     features_known: bool,
     unknown_features: BTreeSet<String>,
 }
@@ -4400,19 +4411,34 @@ fn cfg_context(
     if !matches!(profile, "release" | "production") {
         values.insert("debug_assertions".into());
     }
-    let target = settings
+    let configured_target = settings
         .get("target")
         .and_then(serde_yaml::Value::as_str)
         .map(str::to_owned)
-        .or_else(|| std::env::var("TARGET").ok())
+        .or_else(|| std::env::var("TARGET").ok());
+    let target = configured_target
+        .clone()
         .unwrap_or_else(|| std::env::consts::ARCH.into())
         .to_ascii_lowercase();
-    let arch = target.split('-').next().unwrap_or(std::env::consts::ARCH);
-    values.insert(format!("target_arch={arch}"));
+    let triple_arch = target.split('-').next().unwrap_or(std::env::consts::ARCH);
+    let target_arch = rust_target_arch(triple_arch);
+    if let Some(arch) = target_arch {
+        values.insert(format!("target_arch={arch}"));
+    }
     let os = if target.contains("windows") {
         "windows"
-    } else if target.contains("darwin") || target.contains("apple") {
+    } else if target.contains("darwin") {
         "macos"
+    } else if target.contains("visionos") {
+        "visionos"
+    } else if target.contains("watchos") {
+        "watchos"
+    } else if target.contains("tvos") {
+        "tvos"
+    } else if target.contains("ios") {
+        "ios"
+    } else if target.contains("android") {
+        "android"
     } else if target.contains("linux") {
         "linux"
     } else if target.contains("freebsd") {
@@ -4421,7 +4447,29 @@ fn cfg_context(
         "openbsd"
     } else if target.contains("netbsd") {
         "netbsd"
+    } else if target.contains("dragonfly") {
+        "dragonfly"
+    } else if target.contains("solaris") {
+        "solaris"
+    } else if target.contains("illumos") {
+        "illumos"
+    } else if target.contains("haiku") {
+        "haiku"
+    } else if target.contains("aix") {
+        "aix"
+    } else if target.contains("hurd") {
+        "hurd"
+    } else if target.contains("fuchsia") {
+        "fuchsia"
+    } else if target.contains("emscripten") {
+        "emscripten"
+    } else if target.contains("wasi") {
+        "wasi"
     } else if target.contains("wasm") {
+        "unknown"
+    } else if target.split('-').any(|component| component == "none") {
+        "none"
+    } else if configured_target.is_some() {
         "unknown"
     } else {
         std::env::consts::OS
@@ -4431,8 +4479,33 @@ fn cfg_context(
         values.insert("windows".into());
         values.insert("target_family=windows".into());
     } else {
-        values.insert("unix".into());
-        values.insert("target_family=unix".into());
+        if target.starts_with("wasm") || matches!(os, "emscripten" | "wasi") {
+            values.insert("target_family=wasm".into());
+        }
+        if matches!(
+            os,
+            "linux"
+                | "macos"
+                | "ios"
+                | "tvos"
+                | "watchos"
+                | "visionos"
+                | "android"
+                | "freebsd"
+                | "openbsd"
+                | "netbsd"
+                | "dragonfly"
+                | "solaris"
+                | "illumos"
+                | "haiku"
+                | "aix"
+                | "hurd"
+                | "fuchsia"
+                | "emscripten"
+        ) {
+            values.insert("unix".into());
+            values.insert("target_family=unix".into());
+        }
     }
     let unknown_features = if let Some(features) = resolved_features {
         values.extend(
@@ -4456,47 +4529,34 @@ fn cfg_context(
     };
     CfgContext {
         values,
+        target_arch_known: target_arch.is_some(),
         features_known,
         unknown_features,
     }
 }
 
-fn cfg_eval_list<'a>(
-    name: &str,
-    nested: impl IntoIterator<Item = &'a Meta>,
-    cfg: &CfgContext,
-) -> bool {
-    let nested = nested.into_iter().collect::<Vec<_>>();
-    match name {
-        "all" => nested.iter().all(|meta| cfg_eval(meta, cfg)),
-        "any" => nested.iter().any(|meta| cfg_eval(meta, cfg)),
-        "not" => nested.first().is_some_and(|meta| !cfg_eval(meta, cfg)),
-        _ => nested.iter().all(|meta| cfg_eval(meta, cfg)),
-    }
-}
-
-fn cfg_eval(meta: &Meta, cfg: &CfgContext) -> bool {
-    match meta {
-        Meta::Path(path) => cfg.values.contains(&path.to_token_stream().to_string()),
-        Meta::NameValue(value) => {
-            let key = value.path.to_token_stream().to_string();
-            let value = match &value.value {
-                syn::Expr::Lit(expression) => expression.lit.to_token_stream().to_string(),
-                expression => expression.to_token_stream().to_string(),
-            };
-            cfg.values
-                .contains(&format!("{key}={}", value.trim_matches('"')))
+fn rust_target_arch(triple_arch: &str) -> Option<&str> {
+    match triple_arch {
+        "i386" | "i486" | "i586" | "i686" => Some("x86"),
+        "x86_64h" => Some("x86_64"),
+        "aarch64_be" => Some("aarch64"),
+        "armeb" => Some("arm"),
+        value if value.starts_with("armv") || value.starts_with("thumb") => Some("arm"),
+        "powerpc64le" => Some("powerpc64"),
+        "mipsel" => Some("mips"),
+        "mips64el" => Some("mips64"),
+        "mipsisa32r6" | "mipsisa32r6el" => Some("mips32r6"),
+        "mipsisa64r6" | "mipsisa64r6el" => Some("mips64r6"),
+        _ if triple_arch.starts_with("riscv32") => Some("riscv32"),
+        _ if triple_arch.starts_with("riscv64") => Some("riscv64"),
+        _ if triple_arch.starts_with("amdgcn") => Some("amdgpu"),
+        "aarch64" | "arm" | "arm64ec" | "avr" | "bpf" | "csky" | "hexagon" | "loongarch32"
+        | "loongarch64" | "m68k" | "mips" | "mips32r6" | "mips64" | "mips64r6" | "msp430"
+        | "nvptx64" | "powerpc" | "powerpc64" | "riscv32" | "riscv64" | "s390x" | "sparc"
+        | "sparc64" | "wasm32" | "wasm64" | "x86" | "x86_64" | "xcore" | "xtensa" => {
+            Some(triple_arch)
         }
-        Meta::List(list) => {
-            let nested = Punctuated::<Meta, Token![,]>::parse_terminated
-                .parse2(list.tokens.clone())
-                .unwrap_or_default();
-            cfg_eval_list(
-                list.path.to_token_stream().to_string().as_str(),
-                &nested,
-                cfg,
-            )
-        }
+        _ => None,
     }
 }
 
@@ -4531,6 +4591,8 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
                 } else {
                     Some(false)
                 }
+            } else if key == "target_arch" && !cfg.target_arch_known {
+                None
             } else {
                 Some(cfg.values.contains(&format!("{key}={value}")))
             }
@@ -4567,6 +4629,258 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
             }
         }
     }
+}
+
+fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
+    fn meta_status(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
+        if meta.path().is_ident("test") {
+            return Some(true);
+        }
+        let Meta::List(list) = meta else {
+            return Some(false);
+        };
+        if !list.path.is_ident("cfg_attr") {
+            return Some(false);
+        }
+        let args = cfg_attribute_args(list);
+        let (condition, nested) = args.split_first()?;
+        let nested_status = nested
+            .iter()
+            .map(|attribute| meta_status(attribute, cfg))
+            .fold(Some(false), or_cfg);
+        match cfg_eval_known(condition, cfg) {
+            Some(true) => nested_status,
+            Some(false) => Some(false),
+            None if nested_status == Some(false) => Some(false),
+            None => None,
+        }
+    }
+
+    attributes
+        .iter()
+        .map(|attribute| meta_status(&attribute.meta, cfg))
+        .fold(Some(false), or_cfg)
+}
+
+fn rust_meta_may_affect_inventory(meta: &Meta, cfg: &CfgContext) -> bool {
+    if meta.path().is_ident("test") || meta.path().is_ident("path") {
+        return true;
+    }
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    let args = cfg_attribute_args(list);
+    if list.path.is_ident("cfg") {
+        return args
+            .first()
+            .is_none_or(|condition| cfg_eval_known(condition, cfg) != Some(true));
+    }
+    if list.path.is_ident("cfg_attr") {
+        let Some((condition, nested)) = args.split_first() else {
+            return true;
+        };
+        return match cfg_eval_known(condition, cfg) {
+            Some(false) => false,
+            Some(true) | None => nested
+                .iter()
+                .any(|meta| rust_meta_may_affect_inventory(meta, cfg)),
+        };
+    }
+    false
+}
+
+fn rust_attribute_has_unknown_inventory_effect(
+    attribute: &syn::Attribute,
+    cfg: &CfgContext,
+) -> bool {
+    let Meta::List(list) = &attribute.meta else {
+        return false;
+    };
+    let args = cfg_attribute_args(list);
+    if list.path.is_ident("cfg") {
+        return args
+            .first()
+            .is_none_or(|condition| cfg_eval_known(condition, cfg).is_none());
+    }
+    if !list.path.is_ident("cfg_attr") {
+        return false;
+    }
+    let Some((condition, nested)) = args.split_first() else {
+        return true;
+    };
+    match cfg_eval_known(condition, cfg) {
+        Some(false) => false,
+        Some(true) => nested.iter().any(|meta| {
+            let nested_attribute = syn::Attribute {
+                pound_token: Default::default(),
+                style: syn::AttrStyle::Outer,
+                bracket_token: Default::default(),
+                meta: meta.clone(),
+            };
+            rust_attribute_has_unknown_inventory_effect(&nested_attribute, cfg)
+        }),
+        None => nested
+            .iter()
+            .any(|meta| rust_meta_may_affect_inventory(meta, cfg)),
+    }
+}
+
+struct RustCfgInventoryInspector<'a> {
+    cfg: &'a CfgContext,
+    incomplete: bool,
+    active: Option<bool>,
+}
+
+impl RustCfgInventoryInspector<'_> {
+    fn inspect_attributes(&mut self, attributes: &[syn::Attribute]) {
+        self.incomplete |= attributes
+            .iter()
+            .any(|attribute| rust_attribute_has_unknown_inventory_effect(attribute, self.cfg));
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for RustCfgInventoryInspector<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_impl_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_impl_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_trait_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_trait_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_foreign_item(&mut self, item: &'ast syn::ForeignItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_foreign_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_foreign_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
+
+    fn visit_impl_item_fn(&mut self, _: &'ast syn::ImplItemFn) {}
+
+    fn visit_trait_item_fn(&mut self, _: &'ast syn::TraitItemFn) {}
+
+    fn visit_foreign_item_fn(&mut self, _: &'ast syn::ForeignItemFn) {}
+}
+
+fn rust_item_attributes(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(item) => &item.attrs,
+        syn::Item::Enum(item) => &item.attrs,
+        syn::Item::ExternCrate(item) => &item.attrs,
+        syn::Item::Fn(item) => &item.attrs,
+        syn::Item::ForeignMod(item) => &item.attrs,
+        syn::Item::Impl(item) => &item.attrs,
+        syn::Item::Macro(item) => &item.attrs,
+        syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Static(item) => &item.attrs,
+        syn::Item::Struct(item) => &item.attrs,
+        syn::Item::Trait(item) => &item.attrs,
+        syn::Item::TraitAlias(item) => &item.attrs,
+        syn::Item::Type(item) => &item.attrs,
+        syn::Item::Union(item) => &item.attrs,
+        syn::Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
+    match item {
+        syn::ImplItem::Const(item) => &item.attrs,
+        syn::ImplItem::Fn(item) => &item.attrs,
+        syn::ImplItem::Macro(item) => &item.attrs,
+        syn::ImplItem::Type(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
+    match item {
+        syn::TraitItem::Const(item) => &item.attrs,
+        syn::TraitItem::Fn(item) => &item.attrs,
+        syn::TraitItem::Macro(item) => &item.attrs,
+        syn::TraitItem::Type(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_foreign_item_attributes(item: &syn::ForeignItem) -> &[syn::Attribute] {
+    match item {
+        syn::ForeignItem::Fn(item) => &item.attrs,
+        syn::ForeignItem::Static(item) => &item.attrs,
+        syn::ForeignItem::Type(item) => &item.attrs,
+        syn::ForeignItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_file_has_unknown_inventory_cfg(
+    file: &syn::File,
+    cfg: &CfgContext,
+    active: Option<bool>,
+) -> bool {
+    let mut inspector = RustCfgInventoryInspector {
+        cfg,
+        incomplete: false,
+        active: and_cfg(active, rust_item_cfg(&file.attrs, cfg)),
+    };
+    if inspector.active != Some(false) {
+        inspector.inspect_attributes(&file.attrs);
+        for item in &file.items {
+            syn::visit::Visit::visit_item(&mut inspector, item);
+        }
+    }
+    inspector.incomplete
 }
 
 fn attribute_keys(attributes: &[syn::Attribute]) -> Vec<String> {
@@ -5768,7 +6082,7 @@ struct RustTestContext {
 #[derive(Default)]
 struct RustFile {
     public: bool,
-    active: bool,
+    symbol_contexts: BTreeMap<CfgContext, Option<bool>>,
     tests: RustTestContexts,
 }
 
@@ -5777,6 +6091,7 @@ struct RustReachability<'a> {
     files: BTreeMap<PathBuf, RustFile>,
     support: BTreeSet<PathBuf>,
     stack: BTreeSet<PathBuf>,
+    incomplete_scopes: BTreeSet<InventoryScopeAssessment>,
 }
 
 #[derive(Clone)]
@@ -5788,11 +6103,33 @@ struct RustModule {
     harness: Option<String>,
     public: bool,
     active: Option<bool>,
+    scope: Option<RepoPath>,
     collect_native_tests: bool,
     cfg: CfgContext,
 }
 
 impl RustReachability<'_> {
+    fn mark_incomplete_scope(&mut self, file: &Path, module: &RustModule) -> Result<()> {
+        let scope = if let Some(scope) = &module.scope {
+            scope.clone()
+        } else {
+            let relative = file
+                .strip_prefix(&self.context.workspace_root)
+                .with_context(|| {
+                    format!("Rust source {} is outside the workspace", file.display())
+                })?;
+            RepoPath::from_path(relative)
+                .map_err(|error| anyhow::anyhow!("invalid Rust scope path: {error}"))?
+        };
+        self.incomplete_scopes.insert(InventoryScopeAssessment {
+            provider: "rust".into(),
+            scope,
+            root: None,
+            status: InventoryScopeStatus::Partial,
+        });
+        Ok(())
+    }
+
     fn collect_file(&mut self, file: &Path, module: RustModule) -> Result<()> {
         let canonical = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         let relative = canonical
@@ -5817,10 +6154,16 @@ impl RustReachability<'_> {
         let syntax = syn::parse_file(&source)
             .with_context(|| format!("parse Rust source {}", relative.display()))?;
         let mut module = module;
+        if rust_file_has_unknown_inventory_cfg(&syntax, &module.cfg, module.active) {
+            self.mark_incomplete_scope(&canonical, &module)?;
+        }
         module.active = and_cfg(module.active, rust_item_cfg(&syntax.attrs, &module.cfg));
         let entry = self.files.entry(canonical.clone()).or_default();
-        let active = module.active == Some(true);
-        entry.active |= active;
+        entry
+            .symbol_contexts
+            .entry(module.cfg.clone())
+            .and_modify(|active| *active = or_cfg(*active, module.active))
+            .or_insert(module.active);
         entry.public |= module.public;
         if module.collect_native_tests {
             let test_context = entry
@@ -5866,7 +6209,8 @@ impl RustReachability<'_> {
                         module.active,
                         rust_item_cfg(&declaration.attrs, &module.cfg),
                     );
-                    let override_path = rust_path_override(&declaration.attrs, &module.cfg)
+                    let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
+                    let path_result = rust_path_override(&declaration.attrs, &module.cfg)
                         .with_context(|| {
                             format!(
                                 "resolve Rust module {} declared in {}",
@@ -5874,12 +6218,27 @@ impl RustReachability<'_> {
                                 file.display()
                             )
                         });
-                    let override_path = match override_path {
-                        Ok(path) => path.map(|path| module.path_base.join(path)),
-                        Err(_) if child.active == Some(false) => continue,
-                        Err(error) => return Err(error),
+                    let (override_path, inactive_path_unresolved) = if child.active == Some(false) {
+                        match path_result {
+                            Ok(RustPathOverride::Known(path)) => {
+                                (path.map(|path| module.path_base.join(path)), false)
+                            }
+                            Ok(RustPathOverride::Unknown) | Err(_) => (None, true),
+                        }
+                    } else {
+                        let path = match path_result? {
+                            RustPathOverride::Known(path) => {
+                                path.map(|path| module.path_base.join(path))
+                            }
+                            RustPathOverride::Unknown => {
+                                if child.active.is_none() {
+                                    self.mark_incomplete_scope(file, &child)?;
+                                }
+                                continue;
+                            }
+                        };
+                        (path, false)
                     };
-                    let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
                     if let Some((_, items)) = &declaration.content {
                         child.directory =
                             override_path.unwrap_or_else(|| module.directory.join(&name));
@@ -5887,10 +6246,18 @@ impl RustReachability<'_> {
                         self.collect_items(file, items, &child)?;
                         continue;
                     }
+                    if inactive_path_unresolved {
+                        continue;
+                    }
                     let source = if let Some(path) = override_path {
-                        if child.active == Some(false) && !rust_source_exists(self.context, &path)?
-                        {
-                            continue;
+                        if !rust_source_exists(self.context, &path)? {
+                            if child.active == Some(false) {
+                                continue;
+                            }
+                            if child.active.is_none() {
+                                self.mark_incomplete_scope(file, &child)?;
+                                continue;
+                            }
                         }
                         child.directory = path
                             .parent()
@@ -5912,6 +6279,10 @@ impl RustReachability<'_> {
                                 nested
                             }
                             (true, true) | (false, false) if child.active == Some(false) => {
+                                continue;
+                            }
+                            (true, true) | (false, false) if child.active.is_none() => {
+                                self.mark_incomplete_scope(file, &child)?;
                                 continue;
                             }
                             (true, true) => bail!(
@@ -5943,14 +6314,26 @@ impl RustReachability<'_> {
                     if included.active == Some(false) {
                         continue;
                     }
-                    let literal = syn::parse2::<syn::LitStr>(item.mac.tokens.clone())
-                        .with_context(|| {
-                            format!("resolve nonliteral Rust include! in {}", file.display())
-                        })?;
+                    let literal = match syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                        Ok(literal) => literal,
+                        Err(_) if included.active.is_none() => {
+                            self.mark_incomplete_scope(file, &included)?;
+                            continue;
+                        }
+                        Err(error) => {
+                            return Err(error).with_context(|| {
+                                format!("resolve nonliteral Rust include! in {}", file.display())
+                            });
+                        }
+                    };
                     let path = file
                         .parent()
                         .context("Rust include! source has no parent")?
                         .join(literal.value());
+                    if !rust_source_exists(self.context, &path)? && included.active.is_none() {
+                        self.mark_incomplete_scope(file, &included)?;
+                        continue;
+                    }
                     let parent = path.parent().context("Rust include! path has no parent")?;
                     included.directory = parent.to_path_buf();
                     included.path_base = parent.to_path_buf();
@@ -6065,21 +6448,27 @@ fn rust_item_cfg(attrs: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
         .unwrap_or(Some(true))
 }
 
-fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<Option<PathBuf>> {
+enum RustPathOverride {
+    Known(Option<PathBuf>),
+    Unknown,
+}
+
+fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<RustPathOverride> {
     fn collect(
         meta: &Meta,
         cfg: &CfgContext,
         active: Option<bool>,
         path: &mut Option<PathBuf>,
+        unknown: &mut bool,
     ) -> Result<()> {
         if active == Some(false) {
             return Ok(());
         }
         if meta.path().is_ident("path") {
-            anyhow::ensure!(
-                active == Some(true),
-                "Rust #[path] depends on an unknown cfg"
-            );
+            if active.is_none() {
+                *unknown = true;
+                return Ok(());
+            }
             let Meta::NameValue(value) = meta else {
                 bail!("invalid Rust #[path]")
             };
@@ -6102,16 +6491,22 @@ fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<Opti
                     cfg,
                     and_cfg(active, cfg_eval_known(condition, cfg)),
                     path,
+                    unknown,
                 )?;
             }
         }
         Ok(())
     }
     let mut path = None;
+    let mut unknown = false;
     for attr in attrs {
-        collect(&attr.meta, cfg, Some(true), &mut path)?;
+        collect(&attr.meta, cfg, Some(true), &mut path, &mut unknown)?;
     }
-    Ok(path)
+    if unknown {
+        Ok(RustPathOverride::Unknown)
+    } else {
+        Ok(RustPathOverride::Known(path))
+    }
 }
 
 fn module_name(path: &Path) -> String {
@@ -7896,6 +8291,556 @@ mod tests {
                 .as_ref()
                 .is_some_and(|test| test.name == "workspace_member_test")
         }));
+    }
+
+    #[test]
+    fn rust_inventory_marks_unknown_build_script_cfg_incomplete_without_guessing_tests() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"build-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nbuild = \"build.rs\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("build.rs"),
+            "fn main() { std::fs::write(\"build-ran\", \"yes\").unwrap(); println!(\"cargo:rustc-cfg=project_cfg\"); }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(unix)]\n#[test]\nfn unix_test() {}\n",
+                "#[cfg(windows)]\n#[test]\nfn windows_test() {}\n",
+                "#[cfg_attr(unix, test)]\nfn unix_cfg_attr_test() {}\n",
+                "#[cfg_attr(windows, test)]\nfn windows_cfg_attr_test() {}\n",
+                "#[cfg_attr(project_cfg, test)]\nfn emitted_cfg_test() {}\n",
+                "#[cfg(project_cfg)]\nmod conditional { #[test] fn conditional_test() {} }\n",
+                "#[cfg(project_cfg)]\nmod possibly_missing;\n",
+                "#[cfg(project_cfg)]\n#[path = \"missing_generated.rs\"]\nmod generated_module;\n",
+                "#[cfg(project_cfg)]\ninclude!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
+                "#[cfg_attr(project_cfg, path = \"custom_path.rs\")]\nmod path_selected;\n",
+                "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
+                "#[cfg_attr(unix, cfg(windows))]\npub fn false_on_linux() {}\n",
+                "#[cfg(not(project_cfg))]\npub fn unknown_under_negation() {}\n",
+                "#[cfg(unix)]\npub fn active_on_linux() {}\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/conditional.rs"),
+            "#[test]\nfn external_conditional_test() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/unix_platform.rs"),
+            "pub fn unix_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/custom_path.rs"),
+            "pub fn custom_path_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/path_selected.rs"),
+            "pub fn default_path_symbol() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let native_tests = inventory
+            .units
+            .iter()
+            .filter_map(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .map(|test| (test.name.as_str(), &unit.reachability))
+            })
+            .collect::<Vec<_>>();
+        let active_names = native_tests
+            .iter()
+            .filter(|(_, reachability)| **reachability == ArtifactReachability::Active)
+            .map(|(name, _)| *name)
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(
+            inventory.incomplete_scopes,
+            vec![InventoryScopeAssessment {
+                provider: "rust".into(),
+                scope: RepoPath::new("Cargo.toml").unwrap(),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            }]
+        );
+        assert!(active_names.contains("unix_test"));
+        assert!(active_names.contains("unix_cfg_attr_test"));
+        assert!(!native_tests.iter().any(|(name, _)| {
+            matches!(*name, "emitted_cfg_test" | "external_conditional_test")
+        }));
+        assert!(native_tests.iter().any(|(name, reachability)| {
+            *name == "conditional::conditional_test"
+                && matches!(reachability, ArtifactReachability::Conditional { .. })
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/unix_platform.rs").unwrap()
+                && unit.identity.ends_with("::unix_platform_symbol")
+        }));
+        assert!(!inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/custom_path.rs").unwrap()
+                || unit.path == RepoPath::new("src/path_selected.rs").unwrap()
+        }));
+        for name in ["false_on_linux", "unknown_under_negation"] {
+            assert!(inventory.units.iter().any(|unit| {
+                unit.identity.contains(&format!("::{name}"))
+                    && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+            }));
+        }
+        assert!(inventory.units.iter().any(|unit| {
+            unit.identity.contains("::active_on_linux")
+                && unit.reachability == ArtifactReachability::Active
+        }));
+        assert!(!temp.path().join("build-ran").exists());
+    }
+
+    #[test]
+    fn known_build_cfg_conditions_resolve_without_partial_inventory() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"known-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(unix)]\n#[test]\nfn unix_test() {}\n",
+                "#[cfg(windows)]\n#[test]\nfn windows_test() {}\n",
+                "#[cfg_attr(unix, test)]\nfn unix_cfg_attr_test() {}\n",
+                "#[cfg_attr(windows, test)]\nfn windows_cfg_attr_test() {}\n",
+                "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
+                "#[cfg_attr(windows, path = \"windows_platform.rs\")]\nmod fallback;\n",
+                "#[cfg(windows)]\n#[cfg_attr(unix, path = \"unused.rs\")]\n",
+                "#[path = \"windows.rs\"]\nmod inactive_multi_path;\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/unix_platform.rs"),
+            "pub fn unix_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/fallback.rs"),
+            "pub fn fallback_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/windows_platform.rs"),
+            "pub fn windows_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/inactive_multi_path.rs"),
+            "this is deliberately not valid Rust\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let active_names = inventory
+            .units
+            .iter()
+            .filter(|unit| unit.reachability == ArtifactReachability::Active)
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(active_names.contains("unix_test"));
+        assert!(active_names.contains("unix_cfg_attr_test"));
+        assert!(!active_names.contains("windows_test"));
+        assert!(!active_names.contains("windows_cfg_attr_test"));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/unix_platform.rs").unwrap()
+                && unit.identity.ends_with("::unix_platform_symbol")
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/fallback.rs").unwrap()
+                && unit.identity.ends_with("::fallback_platform_symbol")
+        }));
+        assert!(
+            !inventory
+                .units
+                .iter()
+                .any(|unit| { unit.path == RepoPath::new("src/windows_platform.rs").unwrap() })
+        );
+    }
+
+    #[test]
+    fn target_cfg_families_and_architecture_aliases_follow_rustc() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"wasm-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg_attr(unix, test)]\nfn unix_test() {}\n",
+                "#[cfg_attr(target_family = \"wasm\", test)]\nfn wasm_test() {}\n",
+                "#[cfg(target_arch = \"x86\")]\npub fn x86_only() {}\n",
+                "#[cfg(target_arch = \"i686\")]\npub fn i686_only() {}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: wasm32-unknown-unknown").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let active_names = inventory
+            .units
+            .iter()
+            .filter(|unit| unit.reachability == ArtifactReachability::Active)
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(active_names.contains("wasm_test"));
+        assert!(!active_names.contains("unix_test"));
+
+        let emscripten_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: wasm32-unknown-emscripten").unwrap(),
+            )]),
+        };
+        let emscripten_inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &emscripten_profile,
+        )
+        .unwrap();
+        let emscripten_test_names = emscripten_inventory
+            .units
+            .iter()
+            .filter(|unit| unit.reachability == ArtifactReachability::Active)
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+        assert!(emscripten_inventory.incomplete_scopes.is_empty());
+        assert!(emscripten_test_names.contains("wasm_test"));
+        assert!(emscripten_test_names.contains("unix_test"));
+
+        let x86_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("target: i686-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let x86_inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &x86_profile,
+        )
+        .unwrap();
+        assert!(x86_inventory.incomplete_scopes.is_empty());
+        assert!(x86_inventory.units.iter().any(|unit| {
+            unit.identity.contains("::x86_only")
+                && unit.reachability == ArtifactReachability::Active
+        }));
+        assert!(x86_inventory.units.iter().any(|unit| {
+            unit.identity.contains("::i686_only")
+                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+        }));
+
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(target_arch = \"riscv32\")]\n#[test]\n",
+                "fn riscv32_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let riscv_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: riscv32imc-unknown-none-elf").unwrap(),
+            )]),
+        };
+        let riscv_inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &riscv_profile,
+        )
+        .unwrap();
+        assert!(riscv_inventory.incomplete_scopes.is_empty());
+        assert!(riscv_inventory.units.iter().any(|unit| {
+            unit.native_test
+                .as_ref()
+                .is_some_and(|test| test.name == "riscv32_test")
+                && unit.reachability == ArtifactReachability::Active
+        }));
+    }
+
+    #[test]
+    fn source_symbols_use_cargo_resolved_feature_cfg() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"resolved-feature-cfg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[features]\ndefault = [\"a\"]\na = []\nb = []\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(not(feature = \"a\"))]\npub fn excluded() {}\n",
+                "#[cfg_attr(feature = \"a\", test)]\nfn default_feature_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\nfeatures: [b]").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(inventory.units.iter().any(|unit| {
+            unit.identity.contains("::excluded")
+                && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+        }));
+        assert!(!inventory.units.iter().any(|unit| {
+            unit.identity.contains("::excluded")
+                && unit.reachability == ArtifactReachability::Active
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.native_test
+                .as_ref()
+                .is_some_and(|test| test.name == "default_feature_test")
+                && unit.reachability == ArtifactReachability::Active
+        }));
+    }
+
+    #[test]
+    fn unknown_target_architecture_cfg_remains_uncertain() {
+        let settings = serde_yaml::from_str("target: mystery64-unknown-none-elf").unwrap();
+        let cfg = cfg_context(&settings, false, "default", None);
+        let file =
+            syn::parse_file("#[cfg(target_arch = \"x86_64\")] pub fn arch_specific() {}").unwrap();
+
+        assert!(!cfg.target_arch_known);
+        assert_eq!(
+            cfg_eval_known(&syn::parse_quote!(target_arch = "x86_64"), &cfg),
+            None
+        );
+        assert!(rust_file_has_unknown_inventory_cfg(&file, &cfg, Some(true)));
+    }
+
+    #[test]
+    fn source_identity_merge_preserves_distinct_declarations() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"duplicate-source-identity\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            "pub type VALUE = u8;\npub const VALUE: VALUE = 7;\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([("rust".into(), serde_yaml::Value::Null)]),
+        };
+        let context = InventoryContext {
+            workspace_root: temp.path().into(),
+            profile: "default".into(),
+            settings: serde_yaml::Value::Null,
+            excludes: vec![],
+            overlays: BTreeMap::new(),
+        };
+        let fragment = discover_rust(&context, &[], &serde_yaml::Value::Null).unwrap();
+        let same_identity = fragment
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.kind == ArtifactUnitKind::Symbol
+                    && unit.path == RepoPath::new("src/lib.rs").unwrap()
+                    && unit.identity.ends_with("::VALUE")
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(same_identity.len(), 2);
+        assert_ne!(
+            same_identity[0].span.byte_start,
+            same_identity[1].span.byte_start
+        );
+        let error = InventoryRegistry::discover(&context, &profile).unwrap_err();
+        assert!(error.to_string().contains("duplicate identities"));
+        assert!(error.to_string().contains("rust:src/lib.rs::lib::VALUE"));
+    }
+
+    #[test]
+    fn build_script_without_inventory_relevant_cfg_does_not_make_scope_partial() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"build-script-only\"\nversion = \"0.1.0\"\nedition = \"2024\"\nbuild = \"build.rs\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("build.rs"),
+            "fn main() { std::fs::write(\"build-ran\", \"yes\").unwrap(); println!(\"cargo:rustc-cfg=unused_cfg\"); }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "pub fn api() {}\n",
+                "#[cfg(windows)]\n#[cfg(unused_cfg)]\n",
+                "mod inactive { #[cfg(unused_cfg)] #[test] fn inactive_test() {} }\n",
+                "#[cfg_attr(unused_cfg, cfg_attr(windows, test))]\n",
+                "fn windows_only_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(!temp.path().join("build-ran").exists());
+    }
+
+    #[test]
+    fn rust_native_test_discovery_requires_the_builtin_test_attribute() {
+        let cfg = CfgContext {
+            values: BTreeSet::new(),
+            target_arch_known: true,
+            features_known: true,
+            unknown_features: BTreeSet::new(),
+        };
+        let builtin: Vec<syn::Attribute> = syn::parse_quote!(#[test]);
+        let namespaced: Vec<syn::Attribute> = syn::parse_quote!(#[tokio::test]);
+
+        assert_eq!(rust_test_attribute_status(&builtin, &cfg), Some(true));
+        assert_eq!(rust_test_attribute_status(&namespaced, &cfg), Some(false));
     }
 
     #[test]
