@@ -198,6 +198,20 @@ pub(crate) fn render_markdown(report: &PrContextReport) -> String {
             }
         ));
     }
+    out.push_str("## Native Test Audit Changes\n\n");
+    if report.native_test_audit_changes.is_empty() {
+        out.push_str("No active native-test audit assignments changed.\n\n");
+    }
+    for change in &report.native_test_audit_changes {
+        let identity = serde_json::to_string(&change.identity).unwrap_or_default();
+        let before = serde_json::to_string(&change.before).unwrap_or_default();
+        let after = serde_json::to_string(&change.after).unwrap_or_default();
+        out.push_str(&format!(
+            "- Profile `{}` — native test {identity}: {before} → {after}\n",
+            change.profile
+        ));
+    }
+    out.push('\n');
     if report.profile_proof_changes.iter().any(|change| {
         matches!(
             change.after,
@@ -376,7 +390,7 @@ mod tests {
     #[test]
     fn markdown_sections_are_rendered_from_typed_report() {
         let mut report = PrContextReport {
-            contract_version: "mitase/pr-context-report/v6".into(),
+            contract_version: "mitase/pr-context-report/v7".into(),
             semantic_base: mitase_validation::pr_context::SemanticBase {
                 status: "complete".into(),
                 reason: None,
@@ -391,6 +405,17 @@ mod tests {
             verification_evidence: vec![],
             inventory_profiles: vec![],
             profile_proof_changes: vec![],
+            native_test_audit_changes: vec![mitase_validation::pr_context::NativeTestAuditChange {
+                profile: "default".into(),
+                identity: "rust:tests/proof.rs::test::proof`name".into(),
+                before: None,
+                after: Some(mitase_validation::NativeTestAuditAssignment {
+                    group: "regressions".into(),
+                    role: "regression".into(),
+                    proof: None,
+                    rationale: "Protects the parser boundary.".into(),
+                }),
+            }],
             scope_changes: vec![],
             evidence_gaps: vec![],
             gate: None,
@@ -424,10 +449,13 @@ mod tests {
             "Verification Evidence",
             "Inventory Profiles",
             "Profile Proof Changes",
+            "Native Test Audit Changes",
             "Effective Scope Changes",
             "Evidence Gaps",
         ] {
             assert!(markdown.contains(&format!("## {heading}")));
         }
+        assert!(markdown.contains("\"rust:tests/proof.rs::test::proof`name\""));
+        assert!(markdown.contains("\"role\":\"regression\""));
     }
 }

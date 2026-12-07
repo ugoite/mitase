@@ -202,7 +202,7 @@ fn graph_report_contains_the_canonical_proof_assessment() {
     assert_eq!(graph["schema_version"], "mitase/cli/v2");
     assert_eq!(graph["operation"], "report graph");
     assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v2");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v3");
     assert_eq!(graph["data"]["active_profile"], "default");
     assert_eq!(graph["data"]["profiles"].as_array().unwrap().len(), 1);
     let profile = &graph["data"]["profiles"][0];
@@ -659,7 +659,7 @@ fn ugoite_multirunner_fixture_uses_exact_inventory_without_per_test_requirements
     );
     let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
     assert_eq!(graph["status"], "complete");
-    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v2");
+    assert_eq!(graph["data"]["contract_version"], "mitase/graph-report/v3");
     assert_eq!(graph["data"]["active_profile"], "default");
     let profiles = graph["data"]["profiles"].as_array().unwrap();
     assert_eq!(profiles.len(), 2, "graph includes every configured profile");
@@ -2113,7 +2113,7 @@ fn pr_context_report_uses_explicit_commits_and_emits_json_and_markdown() {
     let gated_report: serde_json::Value = serde_json::from_slice(&gated_json.stdout).unwrap();
     assert_eq!(
         gated_report["data"]["contract_version"],
-        "mitase/pr-context-report/v6"
+        "mitase/pr-context-report/v7"
     );
     assert_eq!(gated_report["data"]["gate"]["outcome"], "incomplete");
     assert!(

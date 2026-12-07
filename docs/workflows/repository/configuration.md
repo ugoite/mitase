@@ -135,10 +135,17 @@ Key fields:
   `false` only when a repository intentionally wants to skip that ownership
   gate for change validation; ordinary support files and private helpers do
   not need individual specification entries.
+- `validation.native_test_audit`: optional repository-relative path to a
+  `mitase/native-test-audit/v1` manifest. Groups name exact test identities from
+  `report graph`, one configured inventory profile, and a rationale. A
+  `supports-proof` group names one existing exact Proof. A `regression` group
+  records tests that protect an implementation boundary. These assignments
+  are review metadata and never create Proof owners.
 - `validation.rules.MITASE-TEST-001`: optional `info` (default) or
   `warning` severity in Standard, `warning` by default in Strict, or `error`
-  for exact active native tests without a current Proof owner. Setting it to
-  `info` suppresses the Strict warning without changing ownership facts.
+  for exact active native tests without a current Proof owner or valid audit
+  assignment. Setting it to `info` suppresses the Strict warning without
+  changing ownership facts.
 - `validation.rules.MITASE-TEST-002`: optional `warning` in Standard and
   `error` in Strict by default for exact native tests with unresolved
   applicability. Use the native runner's collection facts to establish active
@@ -150,8 +157,43 @@ Key fields:
   distinct canonical Criterion, guaranteed Contract, or exact implementation
   boundaries; observation text alone does not split them.
 
-For example, repositories that want unclaimed tests to fail validation can
-promote the diagnostic:
+For example, a repository can record supporting and regression tests in one
+manifest while keeping the primary Proof owner in its existing Requirement:
+
+```yaml
+# mitase.yaml
+validation:
+  native_test_audit: docs/mitase/native-tests.yaml
+```
+
+```yaml
+# docs/mitase/native-tests.yaml
+schema: mitase/native-test-audit/v1
+groups:
+  - id: retry-regressions
+    profile: default
+    role:
+      kind: supports-proof
+      proof: REQ-SAVE-001#criterion.retry/proof.default
+    rationale: Covers recovery after a transient storage failure.
+    tests:
+      - 'rust:tests/save.rs::test::{"provider":"rust","name":"retries","suite":[],"harness":"Cargo.toml::save"}'
+  - id: parser-regressions
+    profile: default
+    role:
+      kind: regression
+    rationale: Protects malformed input rejection at the parser boundary.
+    tests:
+      - 'rust:tests/parser.rs::test::{"provider":"rust","name":"rejects_invalid_header","suite":[],"harness":"Cargo.toml::parser"}'
+```
+
+The graph report prints exact native identities for copying into the manifest.
+Every group member must resolve to one active exact test in the named profile.
+One test cannot appear in two groups in the same profile. A valid audit
+assignment does not change `proofs.native_tests[].status`, its `proofs`, or a
+Criterion's Proof assessment. Repositories that want tests without either a
+Proof owner or a reviewed audit role to fail validation can promote the
+diagnostic:
 
 ```yaml
 validation:
@@ -161,8 +203,9 @@ validation:
 
 This changes only the diagnostic severity. It does not change the discovered
 test states, make strict mode require a Requirement per test, or treat
-discovery as test execution. Standard reports the default finding as
-informational; Strict reports it as a warning.
+discovery as test execution. Invalid audit entries produce fixed
+`MITASE-TEST-003` errors and never exempt tests. Standard reports the default
+`MITASE-TEST-001` finding as informational; Strict reports it as a warning.
 
 Workspace validation evaluates every current obligation. Profile applicability filters which declared obligations are current, and the scope expansion limit prevents partial ownership results.
 

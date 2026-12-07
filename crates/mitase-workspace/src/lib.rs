@@ -10,7 +10,8 @@ use mitase_inventory::{
     required_external_inventory_scopes,
 };
 use mitase_project_model::{
-    CONFIG_SCHEMA, EffectiveProjectConfig, ProjectConfig, is_legacy_config_source,
+    CONFIG_SCHEMA, EffectiveProjectConfig, NATIVE_TEST_AUDIT_SCHEMA, NativeTestAuditManifest,
+    ProjectConfig, is_legacy_config_source,
 };
 use mitase_spec_model::format_sha256;
 use mitase_spec_model::*;
@@ -31,6 +32,11 @@ pub struct LoadedDocument {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthoringMetrics {
     pub nonblank_lines: usize,
+}
+
+struct LoadedNativeTestAudit {
+    manifest: NativeTestAuditManifest,
+    canonical_path: PathBuf,
 }
 
 impl AuthoringMetrics {
@@ -153,6 +159,7 @@ pub struct SpecWorkspace {
     /// These diagnostics are informational and are rendered alongside
     /// validation diagnostics by CLI and LSP consumers.
     pub frontend_diagnostics: Vec<FrontendDiagnostic>,
+    pub native_test_audit: Option<NativeTestAuditManifest>,
     external_test_inventory: Option<ExternalTestInventory>,
     external_test_inventory_revision: Option<String>,
     matcher: WorkspaceMatcher,
@@ -232,6 +239,9 @@ pub struct SpecIndex {
     /// Public governance targets mapped to the capability boundary they expose.
     pub exposes_by_target: BTreeMap<BoundTargetRef, BoundTargetRef>,
     pub inventory_error: Option<String>,
+    pub active_inventory_profile: String,
+    pub inventory_profile_ids: BTreeSet<String>,
+    pub native_test_audit: Option<NativeTestAuditManifest>,
 }
 
 impl SpecIndex {
@@ -319,10 +329,20 @@ impl SpecWorkspace {
         if effective_config.schema != CONFIG_SCHEMA {
             bail!("config schema must be {CONFIG_SCHEMA}");
         }
+        let loaded_native_test_audit = load_native_test_audit(
+            &root,
+            effective_config.validation.native_test_audit.as_ref(),
+        )?;
         let matcher = WorkspaceMatcher::build(&effective_config.config)?;
         let mut paths = Vec::new();
         for spec_root in &effective_config.workspace.spec_roots {
             collect_yaml(&root, spec_root.as_path(), &mut paths)?;
+        }
+        if let Some(audit) = &loaded_native_test_audit {
+            paths.retain(|path| match path.canonicalize() {
+                Ok(canonical_path) => canonical_path != audit.canonical_path,
+                Err(_) => true,
+            });
         }
         paths.sort();
         let mut authored = Vec::new();
@@ -363,6 +383,7 @@ impl SpecWorkspace {
             config: effective_config,
             documents,
             frontend_diagnostics,
+            native_test_audit: loaded_native_test_audit.map(|audit| audit.manifest),
             external_test_inventory: inventory,
             external_test_inventory_revision: revision,
             matcher,
@@ -836,6 +857,60 @@ fn frontend_error(diagnostic: FrontendDiagnostic) -> anyhow::Error {
     anyhow::Error::new(FrontendDiagnosticError { diagnostic })
 }
 
+fn load_native_test_audit(
+    root: &Path,
+    configured_path: Option<&RepoPath>,
+) -> Result<Option<LoadedNativeTestAudit>> {
+    let Some(configured_path) = configured_path else {
+        return Ok(None);
+    };
+    let root = root.canonicalize()?;
+    let path = root.join(configured_path.as_path());
+    let canonical_path = path.canonicalize().map_err(|error| {
+        frontend_error(native_test_audit_diagnostic(
+            &path,
+            &format!("could not read the configured audit manifest: {error}"),
+        ))
+    })?;
+    if !canonical_path.starts_with(&root) {
+        return Err(frontend_error(native_test_audit_diagnostic(
+            &path,
+            "the configured audit manifest resolves outside the workspace",
+        )));
+    }
+    let source = fs::read_to_string(&canonical_path).map_err(|error| {
+        frontend_error(native_test_audit_diagnostic(
+            &canonical_path,
+            &format!("could not read the configured audit manifest: {error}"),
+        ))
+    })?;
+    let manifest = serde_yaml::from_str::<NativeTestAuditManifest>(&source).map_err(|error| {
+        frontend_error(native_test_audit_diagnostic(
+            &canonical_path,
+            &format!("native test audit manifest is invalid: {error}"),
+        ))
+    })?;
+    if manifest.schema != NATIVE_TEST_AUDIT_SCHEMA {
+        return Err(frontend_error(native_test_audit_diagnostic(
+            &canonical_path,
+            &format!(
+                "native test audit schema must be {NATIVE_TEST_AUDIT_SCHEMA}, got {}",
+                manifest.schema
+            ),
+        )));
+    }
+    Ok(Some(LoadedNativeTestAudit {
+        manifest,
+        canonical_path,
+    }))
+}
+
+fn native_test_audit_diagnostic(path: &Path, message: &str) -> FrontendDiagnostic {
+    FrontendDiagnostic::error("MITASE-TEST-003", message, path.to_string_lossy())
+        .with_span(1, 1, 1, 1)
+        .with_help("fix the configured native test audit manifest or remove its configuration")
+}
+
 fn config_parse_diagnostic(path: &Path, source: &str, error: &str) -> FrontendDiagnostic {
     FrontendDiagnostic::error(
         "MITASE-CONFIG-002",
@@ -995,7 +1070,18 @@ impl SpecIndex {
         workspace: &SpecWorkspace,
         inventory: Option<Result<Vec<ArtifactUnit>>>,
     ) -> Result<Self> {
-        let mut out = Self::default();
+        let mut out = Self {
+            native_test_audit: workspace.native_test_audit.clone(),
+            inventory_profile_ids: workspace
+                .config
+                .inventory
+                .profiles
+                .iter()
+                .map(|profile| profile.id.clone())
+                .collect(),
+            active_inventory_profile: workspace.config.inventory.active_profile.clone(),
+            ..Self::default()
+        };
         let mut ids = BTreeSet::new();
         let profile_ids = workspace
             .config

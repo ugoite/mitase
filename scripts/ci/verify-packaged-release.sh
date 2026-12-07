@@ -133,7 +133,7 @@ data = graph.get("data", {})
 if (
     graph.get("schema_version") != "mitase/cli/v2"
     or graph.get("operation") != "report graph"
-    or data.get("contract_version") != "mitase/graph-report/v2"
+    or data.get("contract_version") != "mitase/graph-report/v3"
     or not data.get("items")
     or not data.get("profiles")
 ):

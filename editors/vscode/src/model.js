@@ -208,7 +208,7 @@ async function loadSpecModel(workspaceRoot, binaryPath = 'mitase') {
   const graph = envelope.data
   if (
     !graph ||
-    graph.contract_version !== 'mitase/graph-report/v2' ||
+    graph.contract_version !== 'mitase/graph-report/v3' ||
     !Array.isArray(graph.items) ||
     !Array.isArray(graph.profiles)
   ) {

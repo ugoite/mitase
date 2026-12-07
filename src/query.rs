@@ -360,7 +360,7 @@ pub fn graph(evaluation: &WorkspaceProfileEvaluation, snapshot_id: &str) -> Grap
         .map(graph_profile)
         .collect::<Vec<_>>();
     GraphResult {
-        contract_version: "mitase/graph-report/v2".into(),
+        contract_version: "mitase/graph-report/v3".into(),
         snapshot_id: snapshot_id.to_owned(),
         active_profile: evaluation.active_profile.clone(),
         items,
@@ -1543,7 +1543,7 @@ mod tests {
         let evaluation = WorkspaceProfileEvaluation::build(&workspace);
         let result = graph(&evaluation, "snapshot");
 
-        assert_eq!(result.contract_version, "mitase/graph-report/v2");
+        assert_eq!(result.contract_version, "mitase/graph-report/v3");
         assert_eq!(
             result.active_profile,
             workspace.config.inventory.active_profile

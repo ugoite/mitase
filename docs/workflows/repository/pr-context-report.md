@@ -16,7 +16,7 @@ mitase report pr --base origin/main --head HEAD --format json --gate
 ```
 
 JSON uses the `mitase/cli/v2` envelope and identifies its report payload with
-`mitase/pr-context-report/v6`. Verification evidence includes exact declared
+`mitase/pr-context-report/v7`. Verification evidence includes exact declared
 relations to current native test identities and their shared structural
 assessments; it carries no runner command or result. The report compares every
 configured inventory profile on base and head, includes each profile's
@@ -24,6 +24,8 @@ assessment completeness and collection scope states, and lists Criterion
 implementation-identity and Proof-state transitions with canonical boundaries
 and exact owner identities. Implementation aliases that resolve to the same
 artifact identity are reported once.
+Active native-test audit assignment additions and changes are review-required;
+removing an assignment from a test that remains active is a regression.
 It also exposes effective scope changes such as removed profiles, roots,
 inventory scopes, added exclusions, and weaker validation severity. The JSON
 envelope status is partial when a required base or head profile assessment is
