@@ -29,7 +29,9 @@ making architecture jargon the first thing a new user sees.
   metadata without reopening workspace mutation.
 - [Release candidate identity](./release-candidate-contract.md) — the
   reproducible source and artifact identity contract for release promotion.
-- [Release train acceptance](./release-acceptance.md) — the v0.3.4 candidate gates and historical v0.3.0–v0.3.3 profiles.
+- [Release train acceptance](./release-acceptance.md) — the v0.3.5 candidate gates and historical v0.3.0–v0.3.4 profiles.
+- [0.3.5 release notes](./release-notes-0.3.5.md) — Rust module inventory,
+  packaged native-test verification, and implementation-identity review output.
 - [0.3.4 release notes](./release-notes-0.3.4.md) — native test applicability,
   verification-scope regression gates, and release acceptance.
 - [0.3.3 release notes](./release-notes-0.3.3.md) — complete inventory scopes,
