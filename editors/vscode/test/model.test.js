@@ -26,7 +26,7 @@ const graph = {
   operation: 'report graph',
   status: 'complete',
   diagnostics: [],
-  data: { contract_version: 'mitase/graph-report/v2', active_profile: 'default', profiles: [], items: [
+  data: { contract_version: 'mitase/graph-report/v3', active_profile: 'default', profiles: [], items: [
     {
       id: 'PHIL-AUTH-001', kind: 'philosophy', title: 'Generic failures',
       source: 'spec/specification.yaml', criteria: [], bindings: [],

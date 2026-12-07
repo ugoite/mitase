@@ -33,7 +33,7 @@ Non-JSON text and YAML output keep their human-oriented forms.
 | `report facets` | Facet projection contract `mitase/facet-projection-report/v5`; lists each Proof once at its canonical boundary. |
 
 `report graph` is the one shared exchange projection for editors, docs, and
-coverage tooling. `data.contract_version` is `mitase/graph-report/v2`.
+coverage tooling. `data.contract_version` is `mitase/graph-report/v3`.
 `data.items` contains the shared specification, authored relations, and
 canonical target declarations. `data.profiles` contains one record for every
 configured inventory profile; `active_profile` only selects a local view and
@@ -47,7 +47,9 @@ owners to native runner identities within the same profile.
 `proofs.native_tests` reports each discovered native test identity once in a
 profile, its `owned`, `unclaimed`, `unknown`, or `inactive` status, exact source
 locations, its independent `applicability` (`active`, `inactive`, or `unknown`),
-and current Proof references when owned. A profile is partial when either a
+current Proof references when owned, and an optional exact-ID `audit`
+assignment. Audit roles identify supporting evidence for a current Proof or a
+regression test and never change ownership. A profile is partial when either a
 required collection scope is incomplete or an exact native test's applicability
 is unknown. `MITASE-TEST-002` diagnoses unresolved applicability for tests not
 already covered by a declared-owner diagnostic. `artifacts[].adapter` is

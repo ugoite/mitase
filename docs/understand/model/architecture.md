@@ -71,13 +71,15 @@ once, and associate exact Artifact-scoped evidence only with matching facets.
 The canonical proof assessment also projects each discovered native test as
 `owned`, `unclaimed`, `unknown`, or `inactive`, with applicability reported on
 a separate axis. Exact active tests without current Proof owners produce an
-informational `MITASE-TEST-001` finding in Standard and a warning in Strict;
-unresolved exact-test applicability produces `MITASE-TEST-002` as a warning in
-Standard and an error in Strict. Configuration can adjust these findings.
-This is a review signal, not a requirement to specify every test. The graph
-report keeps partial inventory scopes visible and never treats an incomplete
-collection as proof that no other tests exist. A checker is separate evidence
-and is not a native test.
+informational `MITASE-TEST-001` finding in Standard and a warning in Strict,
+unless they have a valid exact-ID audit role as supporting evidence for a
+current Proof or as a regression test. Audit roles remain separate from Proof
+ownership. Unresolved exact-test applicability produces `MITASE-TEST-002` as a
+warning in Standard and an error in Strict. Configuration can adjust these
+findings. This is a review signal, not a requirement to specify every test.
+The graph report keeps partial inventory scopes visible and never treats an
+incomplete collection as proof that no other tests exist. A checker is
+separate evidence and is not a native test.
 
 ## Evaluation and projections
 

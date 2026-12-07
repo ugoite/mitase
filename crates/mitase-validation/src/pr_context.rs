@@ -1,7 +1,8 @@
 use crate::ProofBoundary;
 use crate::{
-    InventoryCompleteness, InventoryProfileAssessment, ProfileEvaluation, ProofAssessment,
-    VerificationAssessment, VerificationAssessmentStatus, WorkspaceProfileEvaluation,
+    InventoryCompleteness, InventoryProfileAssessment, NativeTestAuditAssignment,
+    ProfileEvaluation, ProofAssessment, VerificationAssessment, VerificationAssessmentStatus,
+    WorkspaceProfileEvaluation,
 };
 use globset::{Glob, GlobSetBuilder};
 use mitase_diagnostics::Severity;
@@ -14,7 +15,7 @@ use mitase_workspace::{AnchorValue, SpecIndex, SpecWorkspace};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v6";
+pub const PR_CONTEXT_REPORT_VERSION: &str = "mitase/pr-context-report/v7";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -119,6 +120,15 @@ pub struct ProfileProofChange {
     pub after_proofs: Option<Vec<ProfileProofIdentity>>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestAuditChange {
+    pub profile: String,
+    pub identity: String,
+    pub before: Option<NativeTestAuditAssignment>,
+    pub after: Option<NativeTestAuditAssignment>,
+}
+
 /// Canonical proof boundary and exact owner identities for a Criterion in one
 /// profile. Proof names and Contract labels are omitted because they are
 /// provenance, not obligation identity.
@@ -221,6 +231,7 @@ pub struct PrContextReport {
     pub verification_evidence: Vec<VerificationEvidence>,
     pub inventory_profiles: Vec<ProfileInventoryComparison>,
     pub profile_proof_changes: Vec<ProfileProofChange>,
+    pub native_test_audit_changes: Vec<NativeTestAuditChange>,
     pub scope_changes: Vec<ScopeChange>,
     pub evidence_gaps: Vec<EvidenceGap>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,6 +484,28 @@ pub fn assess_pr_gate(report: &PrContextReport) -> PrGateAssessment {
         }
     }
 
+    for change in &report.native_test_audit_changes {
+        let finding = PrGateFinding {
+            code: if change.after.is_none() {
+                "native-test-audit-removed".into()
+            } else {
+                "native-test-audit-changed".into()
+            },
+            profile: Some(change.profile.clone()),
+            subject: change.identity.clone(),
+            message: if change.after.is_none() {
+                "an active native test lost its reviewed audit assignment".into()
+            } else {
+                "an active native test audit assignment was added or changed".into()
+            },
+        };
+        if change.after.is_none() {
+            regressions.insert(finding);
+        } else {
+            review_required.insert(finding);
+        }
+    }
+
     for change in &report.scope_changes {
         let finding = PrGateFinding {
             code: if change.impact == ScopeChangeImpact::Reduced {
@@ -701,6 +734,8 @@ pub fn build_pr_context_report(
         &head_evaluation,
         &mut gaps,
     );
+    let native_test_audit_changes =
+        compare_native_test_audit(base_evaluation.as_ref(), &head_evaluation);
     let mut scope_changes = compare_effective_scope(base_workspace, head, &inventory_profiles);
 
     for change in changes {
@@ -1214,10 +1249,70 @@ pub fn build_pr_context_report(
         verification_evidence: verifications.into_values().collect(),
         inventory_profiles,
         profile_proof_changes,
+        native_test_audit_changes,
         scope_changes,
         evidence_gaps: gaps,
         gate: None,
     }
+}
+
+fn compare_native_test_audit(
+    base: Option<&WorkspaceProfileEvaluation>,
+    head: &WorkspaceProfileEvaluation,
+) -> Vec<NativeTestAuditChange> {
+    let mut changes = Vec::new();
+    for head_profile in &head.profiles {
+        let Some(base_profile) =
+            base.and_then(|evaluation| evaluation.profile(&head_profile.profile))
+        else {
+            continue;
+        };
+        let (Some(base_assessment), Some(head_assessment)) = (
+            base_profile.proof_assessment.as_deref(),
+            head_profile.proof_assessment.as_deref(),
+        ) else {
+            continue;
+        };
+        let base_tests = base_assessment
+            .native_tests
+            .iter()
+            .filter(|test| {
+                test.applicability == mitase_inventory::InventoryTestApplicability::Active
+            })
+            .map(|test| (test.identity.as_str(), test.audit.as_ref()))
+            .collect::<BTreeMap<_, _>>();
+        let head_tests = head_assessment
+            .native_tests
+            .iter()
+            .filter(|test| {
+                test.applicability == mitase_inventory::InventoryTestApplicability::Active
+            })
+            .map(|test| (test.identity.as_str(), test.audit.as_ref()))
+            .collect::<BTreeMap<_, _>>();
+        for identity in base_tests
+            .keys()
+            .chain(head_tests.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            let before = base_tests.get(identity).copied().flatten();
+            let after = head_tests.get(identity).copied().flatten();
+            if before == after
+                || (!base_tests.contains_key(identity) || !head_tests.contains_key(identity))
+            {
+                continue;
+            }
+            changes.push(NativeTestAuditChange {
+                profile: head_profile.profile.clone(),
+                identity: (*identity).to_owned(),
+                before: before.cloned(),
+                after: after.cloned(),
+            });
+        }
+    }
+    changes.sort_by(|left, right| {
+        (&left.profile, &left.identity).cmp(&(&right.profile, &right.identity))
+    });
+    changes
 }
 
 fn compare_effective_scope(
@@ -2191,7 +2286,13 @@ fn item_entry(workspace: &SpecWorkspace, id: &str) -> Option<SpecEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProfileProofIdentity, proof_identities_changed};
+    use super::*;
+    use crate::{
+        NativeTestAssessment, NativeTestAuditAssignment, NativeTestOwnershipStatus,
+        ProfileEvaluation,
+    };
+    use mitase_inventory::InventoryTestApplicability;
+    use std::sync::Arc;
 
     fn identity(boundary: &str) -> ProfileProofIdentity {
         ProfileProofIdentity {
@@ -2217,5 +2318,101 @@ mod tests {
             owners: vec!["rust:tests/proof.rs::test::proof".into()],
         }]);
         assert!(!proof_identities_changed(&before, &unresolved));
+    }
+
+    fn audit_assignment() -> NativeTestAuditAssignment {
+        NativeTestAuditAssignment {
+            group: "regressions".into(),
+            role: "regression".into(),
+            proof: None,
+            rationale: "Protects the persistence boundary.".into(),
+        }
+    }
+
+    fn profile_with_audit(audit: Option<NativeTestAuditAssignment>) -> WorkspaceProfileEvaluation {
+        let mut assessment = ProofAssessment::default();
+        assessment.native_tests.push(NativeTestAssessment {
+            identity: "rust:tests/store.rs::test::store_recovers".into(),
+            native_test: None,
+            applicability: InventoryTestApplicability::Active,
+            has_declared_owner: false,
+            status: NativeTestOwnershipStatus::Unclaimed,
+            reason: None,
+            sources: vec![],
+            proofs: vec![],
+            audit,
+        });
+        WorkspaceProfileEvaluation {
+            active_profile: "default".into(),
+            profiles: vec![ProfileEvaluation {
+                profile: "default".into(),
+                workspace: None,
+                index: None,
+                proof_assessment: Some(Arc::new(assessment)),
+                inventory: InventoryProfileAssessment {
+                    profile: "default".into(),
+                    completeness: InventoryCompleteness::Complete,
+                    error: None,
+                    scopes: vec![],
+                },
+            }],
+        }
+    }
+
+    fn gate_report(change: NativeTestAuditChange) -> PrContextReport {
+        PrContextReport {
+            contract_version: PR_CONTEXT_REPORT_VERSION.into(),
+            semantic_base: SemanticBase {
+                status: "complete".into(),
+                reason: None,
+            },
+            revision: RevisionContext {
+                base_sha: "base".into(),
+                head_sha: "head".into(),
+                inventory_profile: "default".into(),
+            },
+            changed_artifacts: vec![],
+            related_specifications: vec![],
+            verification_evidence: vec![],
+            inventory_profiles: vec![ProfileInventoryComparison {
+                profile: "default".into(),
+                base: Some(InventoryProfileAssessment {
+                    profile: "default".into(),
+                    completeness: InventoryCompleteness::Complete,
+                    error: None,
+                    scopes: vec![],
+                }),
+                head: Some(InventoryProfileAssessment {
+                    profile: "default".into(),
+                    completeness: InventoryCompleteness::Complete,
+                    error: None,
+                    scopes: vec![],
+                }),
+            }],
+            profile_proof_changes: vec![],
+            native_test_audit_changes: vec![change],
+            scope_changes: vec![],
+            evidence_gaps: vec![],
+            gate: None,
+        }
+    }
+
+    #[test]
+    fn active_native_test_audit_changes_are_classified_by_the_pr_gate() {
+        let base = profile_with_audit(Some(audit_assignment()));
+        let removed = profile_with_audit(None);
+        let removed = compare_native_test_audit(Some(&base), &removed);
+        assert_eq!(removed.len(), 1);
+        let gate = assess_pr_gate(&gate_report(removed[0].clone()));
+        assert_eq!(gate.outcome, PrGateOutcome::Fail);
+        assert_eq!(gate.regressions[0].code, "native-test-audit-removed");
+
+        let before = profile_with_audit(None);
+        let after = profile_with_audit(Some(audit_assignment()));
+        let added = compare_native_test_audit(Some(&before), &after);
+        assert_eq!(added.len(), 1);
+        let gate = assess_pr_gate(&gate_report(added[0].clone()));
+        assert_eq!(gate.outcome, PrGateOutcome::Pass);
+        assert_eq!(gate.review_required[0].code, "native-test-audit-changed");
     }
 }

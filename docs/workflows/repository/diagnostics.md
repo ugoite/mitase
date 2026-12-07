@@ -64,15 +64,17 @@ evidence whose applicability is unknown, such as a conditionally reachable
 native test or externally collected checker. Unknown evidence is not counted
 as an owner.
 
-`MITASE-TEST-001` identifies one exact active native test identity that has no
-current Proof owner. Standard reports it as informational; Strict raises it to
-a warning. Repositories may set `validation.rules.MITASE-TEST-001` to `error`
-when the discovered inventory is complete enough for that gate. This helps
-review tests that may be redundant after a Proof link is removed, but it never
-requires a Requirement for each test. Conditional, inactive, ambiguous, or
-otherwise non-decisive identities are not reported as unclaimed. Incomplete
-inventory scopes remain visible in `report graph`, so discovered test records
-do not imply that the full test set was found.
+`MITASE-TEST-001` identifies one exact active native test identity that has
+neither a current Proof owner nor a valid native-test audit assignment.
+Standard reports it as informational; Strict raises it to a warning. Repositories may set
+`validation.rules.MITASE-TEST-001` to `error` when the discovered inventory is
+complete enough for that gate. An audit assignment records exact active tests
+as supporting evidence for one current Proof or as a regression test, with a
+rationale. It never creates an owner or requires a Requirement for each test.
+Conditional, inactive, ambiguous, or otherwise non-decisive identities are not
+reported as unclaimed. Incomplete inventory scopes remain visible in
+`report graph`, so discovered test records do not imply that the full test set
+was found.
 
 `MITASE-TEST-002` identifies an exact native test whose applicability could
 not be established. It is a warning in Standard and an error in Strict by
@@ -82,6 +84,11 @@ collection containing an applicability-unknown test uses `MITASE-TEST-002`.
 A test already linked to a Proof is covered by its existing invalid or
 unknown-owner diagnostic, so this finding does not duplicate that failure.
 The graph reports ownership status and applicability separately.
+
+`MITASE-TEST-003` is an error for an unreadable, malformed, or out-of-workspace
+audit manifest, and for a group that names an unknown profile, Proof, test
+identity, inactive test, or repeated membership. Invalid audit entries never
+exempt tests from `MITASE-TEST-001`.
 
 ## Specification quality diagnostics
 

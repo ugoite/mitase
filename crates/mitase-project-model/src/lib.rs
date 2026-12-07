@@ -114,6 +114,34 @@ pub struct ValidationConfigInput {
     pub limits: Option<ValidationLimitsInput>,
     #[serde(default)]
     pub changed: Option<ChangedConfigInput>,
+    #[serde(default)]
+    pub native_test_audit: Option<RepoPath>,
+}
+
+pub const NATIVE_TEST_AUDIT_SCHEMA: &str = "mitase/native-test-audit/v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestAuditManifest {
+    pub schema: String,
+    pub groups: Vec<NativeTestAuditGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestAuditGroup {
+    pub id: String,
+    pub profile: String,
+    pub role: NativeTestAuditRole,
+    pub rationale: String,
+    pub tests: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum NativeTestAuditRole {
+    SupportsProof { proof: String },
+    Regression,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -453,6 +481,7 @@ fn resolve_validation(
     Ok(ValidationConfig {
         preset,
         rules: input.rules,
+        native_test_audit: input.native_test_audit,
         authoring: AuthoringValidationConfig {
             limits: AuthoringLimits { max_nonblank_lines },
         },
@@ -586,6 +615,8 @@ pub struct ValidationConfig {
     pub preset: ValidationPreset,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rules: BTreeMap<String, ValidationSeverity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_test_audit: Option<RepoPath>,
     pub authoring: AuthoringValidationConfig,
     pub limits: ValidationLimits,
     pub changed: ChangedConfig,

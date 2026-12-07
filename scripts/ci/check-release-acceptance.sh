@@ -92,7 +92,7 @@ if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "
     raise SystemExit("canonical graph projection is missing or has the wrong envelope")
 if graph.get("status") not in {"complete", "partial", "unavailable"}:
     raise SystemExit("canonical graph projection omitted assessment completeness")
-if data.get("contract_version") != "mitase/graph-report/v2":
+if data.get("contract_version") != "mitase/graph-report/v3":
     raise SystemExit("canonical graph projection omitted its graph contract version")
 if not data.get("snapshot_id") or not data.get("items") or not data.get("profiles"):
     raise SystemExit("canonical graph projection is missing or has the wrong contract")
@@ -167,7 +167,7 @@ if graph.get("schema_version") != "mitase/cli/v2" or graph.get("operation") != "
 data = graph.get("data", {})
 if graph.get("status") != "complete" or data.get("active_profile") != "default":
     raise SystemExit("graph did not aggregate complete configured profile evidence")
-if data.get("contract_version") != "mitase/graph-report/v2":
+if data.get("contract_version") != "mitase/graph-report/v3":
     raise SystemExit("graph omitted the all-profile report contract version")
 profiles = {profile.get("profile"): profile for profile in data.get("profiles", [])}
 if set(profiles) != {"browser", "default"}:

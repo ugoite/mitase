@@ -60,7 +60,7 @@ def load_graph() -> dict[str, Any]:
         raise SystemExit("mitase report graph did not emit the expected v2 envelope")
     graph = envelope.get("data", {})
     if (
-        graph.get("contract_version") != "mitase/graph-report/v2"
+        graph.get("contract_version") != "mitase/graph-report/v3"
         or not isinstance(graph.get("items"), list)
         or not isinstance(graph.get("profiles"), list)
     ):

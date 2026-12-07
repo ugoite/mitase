@@ -108,7 +108,7 @@ def main() -> int:
         raise SystemExit("coverage summary requires the canonical v2 graph envelope")
     graph = envelope.get("data", {})
     if (
-        graph.get("contract_version") != "mitase/graph-report/v2"
+        graph.get("contract_version") != "mitase/graph-report/v3"
         or not isinstance(graph.get("profiles"), list)
     ):
         raise SystemExit("coverage summary requires the canonical all-profile graph projection")

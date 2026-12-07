@@ -17,8 +17,8 @@ use mitase_inventory::{
     SourceSpan,
 };
 use mitase_project_model::{
-    EffectiveProjectConfig, ProjectConfig, ValidationPreset, ValidationSeverity,
-    is_legacy_config_source,
+    EffectiveProjectConfig, NativeTestAuditRole, ProjectConfig, ValidationPreset,
+    ValidationSeverity, is_legacy_config_source,
 };
 use mitase_spec_model::{
     ArtifactTargetLifecycle, BindingRole, BoundTargetRef, ItemStatus, LocalAnchorKind,
@@ -196,6 +196,7 @@ impl CriterionProofAssessment {
 pub struct ProofAssessment {
     pub obligations: BTreeMap<SpecAnchor, CriterionProofAssessment>,
     pub native_tests: Vec<NativeTestAssessment>,
+    pub native_test_audit_issues: Vec<NativeTestAuditIssue>,
     claims: BTreeMap<mitase_spec_model::ProofRef, BTreeMap<BoundTargetRef, VerificationAssessment>>,
     contract_boundaries: BTreeMap<SpecAnchor, CriterionContractBoundaries>,
 }
@@ -225,6 +226,7 @@ pub enum NativeTestOwnershipReason {
     ConditionalReachability,
     MissingNativeIdentity,
     ConflictingInventoryRecords,
+    ConflictingProofOwners,
 }
 
 /// Exact source provenance for a discovered native test identity.
@@ -252,6 +254,25 @@ pub struct NativeTestAssessment {
     pub reason: Option<NativeTestOwnershipReason>,
     pub sources: Vec<NativeTestSource>,
     pub proofs: Vec<mitase_spec_model::ProofRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit: Option<NativeTestAuditAssignment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTestAuditAssignment {
+    pub group: String,
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
+    pub rationale: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeTestAuditIssue {
+    pub group: Option<String>,
+    pub identity: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -381,6 +402,12 @@ fn derive_native_test_assessments(
         .collect::<BTreeSet<_>>();
 
     let mut proofs_by_identity = BTreeMap::<String, BTreeSet<mitase_spec_model::ProofRef>>::new();
+    let conflicting_proof_owners = obligations
+        .values()
+        .flat_map(|obligation| obligation.proofs.iter())
+        .filter(|proof| proof.owners.len() > 1)
+        .flat_map(|proof| proof.owners.iter().map(|owner| owner.identity.clone()))
+        .collect::<BTreeSet<_>>();
     for proof in obligations
         .values()
         .flat_map(|obligation| obligation.proofs.iter())
@@ -502,6 +529,10 @@ fn derive_native_test_assessments(
                             NativeTestOwnershipStatus::Unknown,
                             Some(NativeTestOwnershipReason::MissingNativeIdentity),
                         ),
+                        Some(_) if conflicting_proof_owners.contains(&identity) => (
+                            NativeTestOwnershipStatus::Unknown,
+                            Some(NativeTestOwnershipReason::ConflictingProofOwners),
+                        ),
                         Some(_) => {
                             if proofs_by_identity
                                 .get(&identity)
@@ -537,9 +568,207 @@ fn derive_native_test_assessments(
                 reason,
                 sources,
                 proofs,
+                audit: None,
             })
         })
         .collect()
+}
+
+fn derive_native_test_audit(
+    index: &SpecIndex,
+    obligations: &BTreeMap<SpecAnchor, CriterionProofAssessment>,
+    native_tests: &mut [NativeTestAssessment],
+) -> Vec<NativeTestAuditIssue> {
+    let Some(manifest) = &index.native_test_audit else {
+        return Vec::new();
+    };
+
+    let mut issues = Vec::new();
+    let mut group_ids = BTreeSet::new();
+    let mut candidate_assignments = BTreeMap::<String, Vec<NativeTestAuditAssignment>>::new();
+    let inventory_is_complete = index.inventory_error.is_none()
+        && index
+            .inventory_scopes
+            .iter()
+            .all(|scope| scope.status == InventoryScopeStatus::Complete);
+    for group in &manifest.groups {
+        let group_is_unique = group_ids.insert(group.id.clone());
+        let group_has_identity = !group.id.trim().is_empty();
+        let group_has_rationale = !group.rationale.trim().is_empty();
+        let group_has_tests = !group.tests.is_empty();
+        let profile_exists = index.inventory_profile_ids.contains(&group.profile);
+        if !group_is_unique || !group_has_identity {
+            issues.push(NativeTestAuditIssue {
+                group: Some(group.id.clone()),
+                identity: None,
+                message: "native test audit group IDs must be non-empty and unique".into(),
+            });
+        }
+        if !profile_exists {
+            issues.push(NativeTestAuditIssue {
+                group: Some(group.id.clone()),
+                identity: None,
+                message: format!(
+                    "native test audit references unknown profile {:?}",
+                    group.profile
+                ),
+            });
+        }
+        if !group_has_rationale {
+            issues.push(NativeTestAuditIssue {
+                group: Some(group.id.clone()),
+                identity: None,
+                message: "native test audit rationale must not be empty".into(),
+            });
+        }
+        if !group_has_tests {
+            issues.push(NativeTestAuditIssue {
+                group: Some(group.id.clone()),
+                identity: None,
+                message: "native test audit groups must list at least one exact test identity"
+                    .into(),
+            });
+        }
+        if group.profile != index.active_inventory_profile || !profile_exists {
+            continue;
+        }
+
+        let (role, proof) = match &group.role {
+            NativeTestAuditRole::SupportsProof { proof } => {
+                let parsed = proof
+                    .rsplit_once("/proof.")
+                    .and_then(|(criterion, local_id)| {
+                        let criterion = criterion.parse::<SpecAnchor>().ok()?;
+                        if criterion.kind != LocalAnchorKind::Criterion {
+                            return None;
+                        }
+                        let obligation = obligations.get(&criterion)?;
+                        let proof_ref = obligation
+                            .proofs
+                            .iter()
+                            .find(|candidate| candidate.proof.id.0 == local_id)?;
+                        (proof_ref.proof.to_string() == *proof).then(|| proof_ref.proof.clone())
+                    });
+                if parsed.is_none() {
+                    issues.push(NativeTestAuditIssue {
+                        group: Some(group.id.clone()),
+                        identity: None,
+                        message: format!(
+                            "native test audit references unknown current Proof {proof:?}"
+                        ),
+                    });
+                }
+                ("supports-proof", parsed)
+            }
+            NativeTestAuditRole::Regression => ("regression", None),
+        };
+
+        let unique_tests = group.tests.iter().collect::<BTreeSet<_>>();
+        let mut group_valid = group_is_unique
+            && group_has_identity
+            && group_has_rationale
+            && group_has_tests
+            && unique_tests.len() == group.tests.len()
+            && profile_exists
+            && (!matches!(&group.role, NativeTestAuditRole::SupportsProof { .. })
+                || proof.is_some());
+        if unique_tests.len() != group.tests.len() {
+            issues.push(NativeTestAuditIssue {
+                group: Some(group.id.clone()),
+                identity: None,
+                message: "native test audit groups must not repeat an identity".into(),
+            });
+        }
+        let mut members = Vec::new();
+        for identity in &group.tests {
+            let Some(test) = native_tests.iter().find(|test| test.identity == *identity) else {
+                if inventory_is_complete {
+                    issues.push(NativeTestAuditIssue {
+                        group: Some(group.id.clone()),
+                        identity: Some(identity.clone()),
+                        message: "native test audit identity does not resolve in this complete profile inventory".into(),
+                    });
+                }
+                group_valid = false;
+                continue;
+            };
+            if test.native_test.is_none()
+                || test.applicability != InventoryTestApplicability::Active
+                || matches!(
+                    test.reason,
+                    Some(
+                        NativeTestOwnershipReason::ConditionalReachability
+                            | NativeTestOwnershipReason::MissingNativeIdentity
+                            | NativeTestOwnershipReason::ConflictingInventoryRecords
+                    )
+                )
+                || test.status == NativeTestOwnershipStatus::Inactive
+            {
+                issues.push(NativeTestAuditIssue {
+                    group: Some(group.id.clone()),
+                    identity: Some(identity.clone()),
+                    message:
+                        "native test audit identity must resolve to one active exact native test"
+                            .into(),
+                });
+                group_valid = false;
+                continue;
+            }
+            if let Some(proof) = &proof
+                && obligations
+                    .get(&proof.criterion)
+                    .and_then(|obligation| {
+                        obligation.proofs.iter().find(|entry| entry.proof == *proof)
+                    })
+                    .is_some_and(|entry| {
+                        entry.owners.iter().any(|owner| owner.identity == *identity)
+                    })
+            {
+                issues.push(NativeTestAuditIssue {
+                    group: Some(group.id.clone()),
+                    identity: Some(identity.clone()),
+                    message: "a Proof's primary owner cannot also be listed as supporting evidence for the same Proof".into(),
+                });
+                group_valid = false;
+                continue;
+            }
+            members.push(identity.clone());
+        }
+        if group_valid {
+            for identity in members {
+                candidate_assignments.entry(identity).or_default().push(
+                    NativeTestAuditAssignment {
+                        group: group.id.clone(),
+                        role: role.into(),
+                        proof: proof.as_ref().map(ToString::to_string),
+                        rationale: group.rationale.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    let mut assignments = BTreeMap::new();
+    for (identity, candidates) in candidate_assignments {
+        if candidates.len() != 1 {
+            issues.push(NativeTestAuditIssue {
+                group: None,
+                identity: Some(identity),
+                message:
+                    "an exact native test identity can belong to only one audit group per profile"
+                        .into(),
+            });
+            continue;
+        }
+        assignments.insert(
+            identity,
+            candidates.into_iter().next().expect("one assignment"),
+        );
+    }
+    for test in native_tests {
+        test.audit = assignments.remove(&test.identity);
+    }
+    issues
 }
 
 impl ProofAssessment {
@@ -756,10 +985,13 @@ impl ProofAssessment {
             })
             .collect();
 
-        let native_tests = derive_native_test_assessments(index, &obligations, &claims);
+        let mut native_tests = derive_native_test_assessments(index, &obligations, &claims);
+        let native_test_audit_issues =
+            derive_native_test_audit(index, &obligations, &mut native_tests);
         Self {
             obligations,
             native_tests,
+            native_test_audit_issues,
             claims,
             contract_boundaries,
         }
@@ -942,6 +1174,7 @@ pub static RULES: &[RuleMetadata] = &[
     graduated_metadata!("MITASE-PROOF-005"),
     strict_warning_metadata!("MITASE-TEST-001"),
     graduated_metadata!("MITASE-TEST-002"),
+    fixed_metadata!("MITASE-TEST-003"),
     advisory_metadata!("MITASE-QUALITY-001"),
     advisory_metadata!("MITASE-QUALITY-002"),
     advisory_metadata!("MITASE-QUALITY-003"),
@@ -1610,10 +1843,13 @@ fn validate_profile(
     validate_unclaimed_native_tests(proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
+    validate_native_test_audit(ctx, proof_assessment, &mut diagnostics);
+    set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
+    let start = diagnostics.len();
     validate_unknown_native_test_applicability(proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Targets);
     let start = diagnostics.len();
-    validate_changes(ctx, &mut diagnostics);
+    validate_changes(ctx, proof_assessment, &mut diagnostics);
     set_phase(&mut diagnostics[start..], ValidationPhase::Scope);
     let start = diagnostics.len();
     validate_scope_completeness(ctx, proof_assessment, &mut diagnostics);
@@ -1676,7 +1912,7 @@ fn validate_unclaimed_native_tests(assessment: &ProofAssessment, out: &mut Vec<D
     for test in assessment
         .native_tests
         .iter()
-        .filter(|test| test.status == NativeTestOwnershipStatus::Unclaimed)
+        .filter(|test| test.status == NativeTestOwnershipStatus::Unclaimed && test.audit.is_none())
     {
         let Some(source) = test.sources.first() else {
             continue;
@@ -1709,6 +1945,41 @@ fn validate_unclaimed_native_tests(assessment: &ProofAssessment, out: &mut Vec<D
             diagnostic.evidence.push(Evidence {
                 kind: "native-test-provider".into(),
                 value: native_test.provider.clone(),
+            });
+        }
+        out.push(diagnostic);
+    }
+}
+
+fn validate_native_test_audit(
+    ctx: &ValidationContext<'_>,
+    assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some(path) = ctx.config.validation.native_test_audit.as_ref() else {
+        return;
+    };
+    for issue in &assessment.native_test_audit_issues {
+        let mut diagnostic = Diagnostic::error(
+            "MITASE-TEST-003",
+            issue.message.clone(),
+            path.to_string_lossy(),
+        )
+        .with_label("invalid native test audit entry");
+        if let Some(group) = &issue.group {
+            diagnostic.evidence.push(Evidence {
+                kind: "native-test-audit-group".into(),
+                value: group.clone(),
+            });
+        }
+        if let Some(identity) = &issue.identity {
+            diagnostic.subject = Some(DiagnosticSubject {
+                kind: "native-test-identity".into(),
+                value: identity.clone(),
+            });
+            diagnostic.evidence.push(Evidence {
+                kind: "native-test-identity".into(),
+                value: identity.clone(),
             });
         }
         out.push(diagnostic);
@@ -2000,7 +2271,11 @@ fn target_applies_to_profile(
             .any(|criterion| index.criterion_applies_to_profile(criterion))
 }
 
-fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
+fn validate_changes(
+    ctx: &ValidationContext<'_>,
+    proof_assessment: &ProofAssessment,
+    out: &mut Vec<Diagnostic>,
+) {
     let Some(files) = ctx.changed_files else {
         return;
     };
@@ -2259,6 +2534,7 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
                 continue;
             }
             if ctx.config.validation.changed.require_owned_changes
+                && !is_audited_native_test(proof_assessment, &unit)
                 && owners.is_some_and(|owners| requires_change_ownership(&unit, owners))
             {
                 push(
@@ -2305,6 +2581,18 @@ fn validate_changes(ctx: &ValidationContext<'_>, out: &mut Vec<Diagnostic>) {
         }
     }
     validate_changed_spec_impact(ctx, &changed_spec_documents, files, baseline, out);
+}
+
+fn is_audited_native_test(assessment: &ProofAssessment, unit: &ArtifactUnit) -> bool {
+    unit.exposure == ArtifactExposure::Test
+        && assessment.native_tests.iter().any(|test| {
+            test.audit.is_some()
+                && (test.identity == unit.identity
+                    || test
+                        .sources
+                        .iter()
+                        .any(|source| source.path == unit.path && source.span == unit.span))
+        })
 }
 
 fn semantic_change_adapter(adapter: &str) -> bool {
@@ -6447,6 +6735,123 @@ edition = "2021"
     }
 
     #[test]
+    fn exact_native_test_audit_keeps_additional_evidence_out_of_proof_ownership() {
+        let source = concat!(
+            "#[test]\nfn primary() { assert!(true); }\n",
+            "#[test]\nfn supplemental() { assert!(true); }\n",
+            "#[test]\nfn unregistered() { assert!(true); }\n",
+        );
+        let (tempdir, _, initial_index, _) =
+            verification_fixture("current", &["tests/proof.rs#test=primary"], &[], source);
+        let initial_obligation_count = ProofAssessment::evaluate(&initial_index).obligations.len();
+        let supplemental = initial_index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|identity| identity.name == "supplemental")
+            })
+            .expect("supplemental native test")
+            .identity
+            .clone();
+        let encoded_identity = serde_yaml::to_string(&supplemental)
+            .expect("identity YAML")
+            .trim()
+            .to_owned();
+        let config_path = tempdir.path().join("mitase.yaml");
+        let config = fs::read_to_string(&config_path)
+            .expect("read fixture config")
+            .replace(
+                "  preset: standard\n",
+                "  preset: strict\n  rules:\n    MITASE-TEST-001: error\n  native_test_audit: test-audit.yaml\n",
+            );
+        fs::write(config_path, config).expect("enable strict test audit");
+        fs::write(
+            tempdir.path().join("test-audit.yaml"),
+            format!(
+                "schema: mitase/native-test-audit/v1\ngroups:\n  - id: save-regressions\n    profile: default\n    role:\n      kind: supports-proof\n      proof: REQ-TEST-001#criterion.acceptance/proof.default\n    rationale: Covers retry behavior after a transient storage failure.\n    tests:\n      - {encoded_identity}\n"
+            ),
+        )
+        .expect("write test audit");
+
+        let workspace = SpecWorkspace::load(tempdir.path()).expect("workspace");
+        let index = workspace.index().expect("index");
+        let assessment = ProofAssessment::evaluate(&index);
+        let test = assessment
+            .native_tests
+            .iter()
+            .find(|test| test.identity == supplemental)
+            .expect("supplemental test assessment");
+        assert_eq!(test.status, NativeTestOwnershipStatus::Unclaimed);
+        assert!(test.proofs.is_empty());
+        assert_eq!(
+            test.audit.as_ref().map(|audit| audit.role.as_str()),
+            Some("supports-proof")
+        );
+        assert_eq!(assessment.obligations.len(), initial_obligation_count);
+        let proof_report = build_proof_report_from_assessment(&workspace, &index, &assessment);
+        let proof_json = serde_json::to_value(proof_report).expect("serialize proof report");
+        let projected_test = proof_json["native_tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["identity"] == supplemental)
+            .expect("audited test appears in the public proof projection");
+        assert_eq!(projected_test["status"], "unclaimed");
+        assert_eq!(projected_test["proofs"], serde_json::json!([]));
+        assert_eq!(projected_test["audit"]["role"], "supports-proof");
+        assert_eq!(
+            projected_test["audit"]["proof"],
+            "REQ-TEST-001#criterion.acceptance/proof.default"
+        );
+        let result = validate_loaded_workspace(&workspace, &index);
+        assert!(!result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-TEST-001"
+                && diagnostic.severity == Severity::Error
+                && diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value == supplemental)
+        }));
+        assert!(result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.rule_id == "MITASE-TEST-001"
+                && diagnostic.severity == Severity::Error
+                && diagnostic
+                    .subject
+                    .as_ref()
+                    .is_some_and(|subject| subject.value.contains("unregistered"))
+        }));
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.rule_id == "MITASE-TEST-003")
+        );
+
+        let mut partial_index = index.clone();
+        partial_index
+            .inventory_scopes
+            .push(InventoryScopeAssessment {
+                provider: "vitest".into(),
+                scope: RepoPath::new("package.json").expect("repository path"),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            });
+        partial_index
+            .native_test_audit
+            .as_mut()
+            .expect("configured audit manifest")
+            .groups[0]
+            .tests[0] = "rust:tests/missing.rs::test::not_collected".into();
+        let partial_assessment = ProofAssessment::evaluate(&partial_index);
+        assert!(
+            partial_assessment.native_test_audit_issues.is_empty(),
+            "an incomplete inventory cannot prove that an exact audit identity is stale"
+        );
+    }
+
+    #[test]
     fn planned_proof_links_do_not_exempt_unknown_native_tests() {
         let source = "#[test]\nfn unclaimed() { assert!(true); }\n";
         let (tempdir, _, _, _) = verification_fixture("current", &[], &[], source);
@@ -7177,6 +7582,18 @@ fn second_proof() { assert!(true); }
                 .count(),
             1
         );
+        for owner in &obligation.proofs[0].owners {
+            let test = assessment
+                .native_tests
+                .iter()
+                .find(|test| test.identity == owner.identity)
+                .expect("conflicting candidate is in the reverse test view");
+            assert_eq!(test.status, NativeTestOwnershipStatus::Unknown);
+            assert_eq!(
+                test.reason,
+                Some(NativeTestOwnershipReason::ConflictingProofOwners)
+            );
+        }
     }
 
     #[test]
