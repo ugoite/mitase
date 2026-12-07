@@ -4360,23 +4360,7 @@ impl RustVisitor<'_> {
 }
 
 fn cfg_active(attributes: &[syn::Attribute], cfg: &CfgContext) -> bool {
-    attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg"))
-        .all(|attribute| match &attribute.meta {
-            Meta::List(list) => {
-                let nested = Punctuated::<Meta, Token![,]>::parse_terminated
-                    .parse2(list.tokens.clone())
-                    .unwrap_or_default();
-                cfg_eval_list(
-                    list.path.to_token_stream().to_string().as_str(),
-                    &nested,
-                    cfg,
-                )
-            }
-            Meta::Path(path) => cfg.values.contains(&path.to_token_stream().to_string()),
-            Meta::NameValue(_) => true,
-        })
+    rust_item_cfg(attributes, cfg) == Some(true)
 }
 
 #[derive(Debug, Clone)]
@@ -4408,19 +4392,31 @@ fn cfg_context(
     if !matches!(profile, "release" | "production") {
         values.insert("debug_assertions".into());
     }
-    let target = settings
+    let configured_target = settings
         .get("target")
         .and_then(serde_yaml::Value::as_str)
         .map(str::to_owned)
-        .or_else(|| std::env::var("TARGET").ok())
+        .or_else(|| std::env::var("TARGET").ok());
+    let target = configured_target
+        .clone()
         .unwrap_or_else(|| std::env::consts::ARCH.into())
         .to_ascii_lowercase();
     let arch = target.split('-').next().unwrap_or(std::env::consts::ARCH);
     values.insert(format!("target_arch={arch}"));
     let os = if target.contains("windows") {
         "windows"
-    } else if target.contains("darwin") || target.contains("apple") {
+    } else if target.contains("darwin") {
         "macos"
+    } else if target.contains("visionos") {
+        "visionos"
+    } else if target.contains("watchos") {
+        "watchos"
+    } else if target.contains("tvos") {
+        "tvos"
+    } else if target.contains("ios") {
+        "ios"
+    } else if target.contains("android") {
+        "android"
     } else if target.contains("linux") {
         "linux"
     } else if target.contains("freebsd") {
@@ -4429,7 +4425,29 @@ fn cfg_context(
         "openbsd"
     } else if target.contains("netbsd") {
         "netbsd"
+    } else if target.contains("dragonfly") {
+        "dragonfly"
+    } else if target.contains("solaris") {
+        "solaris"
+    } else if target.contains("illumos") {
+        "illumos"
+    } else if target.contains("haiku") {
+        "haiku"
+    } else if target.contains("aix") {
+        "aix"
+    } else if target.contains("hurd") {
+        "hurd"
+    } else if target.contains("fuchsia") {
+        "fuchsia"
+    } else if target.contains("emscripten") {
+        "emscripten"
+    } else if target.contains("wasi") {
+        "wasi"
     } else if target.contains("wasm") {
+        "unknown"
+    } else if target.split('-').any(|component| component == "none") {
+        "none"
+    } else if configured_target.is_some() {
         "unknown"
     } else {
         std::env::consts::OS
@@ -4438,7 +4456,28 @@ fn cfg_context(
     if os == "windows" {
         values.insert("windows".into());
         values.insert("target_family=windows".into());
-    } else {
+    } else if target.starts_with("wasm") || matches!(os, "emscripten" | "wasi") {
+        values.insert("target_family=wasm".into());
+    } else if matches!(
+        os,
+        "linux"
+            | "macos"
+            | "ios"
+            | "tvos"
+            | "watchos"
+            | "visionos"
+            | "android"
+            | "freebsd"
+            | "openbsd"
+            | "netbsd"
+            | "dragonfly"
+            | "solaris"
+            | "illumos"
+            | "haiku"
+            | "aix"
+            | "hurd"
+            | "fuchsia"
+    ) {
         values.insert("unix".into());
         values.insert("target_family=unix".into());
     }
@@ -4466,45 +4505,6 @@ fn cfg_context(
         values,
         features_known,
         unknown_features,
-    }
-}
-
-fn cfg_eval_list<'a>(
-    name: &str,
-    nested: impl IntoIterator<Item = &'a Meta>,
-    cfg: &CfgContext,
-) -> bool {
-    let nested = nested.into_iter().collect::<Vec<_>>();
-    match name {
-        "all" => nested.iter().all(|meta| cfg_eval(meta, cfg)),
-        "any" => nested.iter().any(|meta| cfg_eval(meta, cfg)),
-        "not" => nested.first().is_some_and(|meta| !cfg_eval(meta, cfg)),
-        _ => nested.iter().all(|meta| cfg_eval(meta, cfg)),
-    }
-}
-
-fn cfg_eval(meta: &Meta, cfg: &CfgContext) -> bool {
-    match meta {
-        Meta::Path(path) => cfg.values.contains(&path.to_token_stream().to_string()),
-        Meta::NameValue(value) => {
-            let key = value.path.to_token_stream().to_string();
-            let value = match &value.value {
-                syn::Expr::Lit(expression) => expression.lit.to_token_stream().to_string(),
-                expression => expression.to_token_stream().to_string(),
-            };
-            cfg.values
-                .contains(&format!("{key}={}", value.trim_matches('"')))
-        }
-        Meta::List(list) => {
-            let nested = Punctuated::<Meta, Token![,]>::parse_terminated
-                .parse2(list.tokens.clone())
-                .unwrap_or_default();
-            cfg_eval_list(
-                list.path.to_token_stream().to_string().as_str(),
-                &nested,
-                cfg,
-            )
-        }
     }
 }
 
@@ -6152,25 +6152,35 @@ impl RustReachability<'_> {
                         module.active,
                         rust_item_cfg(&declaration.attrs, &module.cfg),
                     );
-                    let override_path = match rust_path_override(&declaration.attrs, &module.cfg)
+                    let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
+                    let path_result = rust_path_override(&declaration.attrs, &module.cfg)
                         .with_context(|| {
                             format!(
                                 "resolve Rust module {} declared in {}",
                                 child.names.join("::"),
                                 file.display()
                             )
-                        })? {
-                        RustPathOverride::Known(path) => {
-                            path.map(|path| module.path_base.join(path))
-                        }
-                        RustPathOverride::Unknown => {
-                            if child.active.is_none() {
-                                self.mark_incomplete_scope(file, &child)?;
+                        });
+                    let override_path = if child.active == Some(false) {
+                        match path_result {
+                            Ok(RustPathOverride::Known(path)) => {
+                                path.map(|path| module.path_base.join(path))
                             }
-                            continue;
+                            Ok(RustPathOverride::Unknown) | Err(_) => None,
+                        }
+                    } else {
+                        match path_result? {
+                            RustPathOverride::Known(path) => {
+                                path.map(|path| module.path_base.join(path))
+                            }
+                            RustPathOverride::Unknown => {
+                                if child.active.is_none() {
+                                    self.mark_incomplete_scope(file, &child)?;
+                                }
+                                continue;
+                            }
                         }
                     };
-                    let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
                     if let Some((_, items)) = &declaration.content {
                         child.directory =
                             override_path.unwrap_or_else(|| module.directory.join(&name));
@@ -6179,9 +6189,14 @@ impl RustReachability<'_> {
                         continue;
                     }
                     let source = if let Some(path) = override_path {
-                        if child.active == Some(false) && !rust_source_exists(self.context, &path)?
-                        {
-                            continue;
+                        if !rust_source_exists(self.context, &path)? {
+                            if child.active == Some(false) {
+                                continue;
+                            }
+                            if child.active.is_none() {
+                                self.mark_incomplete_scope(file, &child)?;
+                                continue;
+                            }
                         }
                         child.directory = path
                             .parent()
@@ -6238,14 +6253,26 @@ impl RustReachability<'_> {
                     if included.active == Some(false) {
                         continue;
                     }
-                    let literal = syn::parse2::<syn::LitStr>(item.mac.tokens.clone())
-                        .with_context(|| {
-                            format!("resolve nonliteral Rust include! in {}", file.display())
-                        })?;
+                    let literal = match syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                        Ok(literal) => literal,
+                        Err(_) if included.active.is_none() => {
+                            self.mark_incomplete_scope(file, &included)?;
+                            continue;
+                        }
+                        Err(error) => {
+                            return Err(error).with_context(|| {
+                                format!("resolve nonliteral Rust include! in {}", file.display())
+                            });
+                        }
+                    };
                     let path = file
                         .parent()
                         .context("Rust include! source has no parent")?
                         .join(literal.value());
+                    if !rust_source_exists(self.context, &path)? && included.active.is_none() {
+                        self.mark_incomplete_scope(file, &included)?;
+                        continue;
+                    }
                     let parent = path.parent().context("Rust include! path has no parent")?;
                     included.directory = parent.to_path_buf();
                     included.path_base = parent.to_path_buf();
@@ -8232,8 +8259,13 @@ mod tests {
                 "#[cfg_attr(project_cfg, test)]\nfn emitted_cfg_test() {}\n",
                 "#[cfg(project_cfg)]\nmod conditional { #[test] fn conditional_test() {} }\n",
                 "#[cfg(project_cfg)]\nmod possibly_missing;\n",
+                "#[cfg(project_cfg)]\n#[path = \"missing_generated.rs\"]\nmod generated_module;\n",
+                "#[cfg(project_cfg)]\ninclude!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
                 "#[cfg_attr(project_cfg, path = \"custom_path.rs\")]\nmod path_selected;\n",
                 "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
+                "#[cfg_attr(unix, cfg(windows))]\npub fn false_on_linux() {}\n",
+                "#[cfg(not(project_cfg))]\npub fn unknown_under_negation() {}\n",
+                "#[cfg(unix)]\npub fn active_on_linux() {}\n",
             ),
         )
         .unwrap();
@@ -8316,6 +8348,16 @@ mod tests {
             unit.path == RepoPath::new("src/custom_path.rs").unwrap()
                 || unit.path == RepoPath::new("src/path_selected.rs").unwrap()
         }));
+        for name in ["false_on_linux", "unknown_under_negation"] {
+            assert!(inventory.units.iter().any(|unit| {
+                unit.identity.contains(&format!("::{name}"))
+                    && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
+            }));
+        }
+        assert!(inventory.units.iter().any(|unit| {
+            unit.identity.contains("::active_on_linux")
+                && unit.reachability == ArtifactReachability::Active
+        }));
         assert!(!temp.path().join("build-ran").exists());
     }
 
@@ -8340,6 +8382,8 @@ mod tests {
                 "#[cfg_attr(windows, test)]\nfn windows_cfg_attr_test() {}\n",
                 "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
                 "#[cfg_attr(windows, path = \"windows_platform.rs\")]\nmod fallback;\n",
+                "#[cfg(windows)]\n#[cfg_attr(unix, path = \"unused.rs\")]\n",
+                "#[path = \"windows.rs\"]\nmod inactive_multi_path;\n",
             ),
         )
         .unwrap();
@@ -8402,6 +8446,56 @@ mod tests {
                 .iter()
                 .any(|unit| { unit.path == RepoPath::new("src/windows_platform.rs").unwrap() })
         );
+    }
+
+    #[test]
+    fn wasm_target_cfg_does_not_claim_unix_and_discovers_wasm_tests() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"wasm-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg_attr(unix, test)]\nfn unix_test() {}\n",
+                "#[cfg_attr(target_family = \"wasm\", test)]\nfn wasm_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: wasm32-unknown-unknown").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let active_names = inventory
+            .units
+            .iter()
+            .filter(|unit| unit.reachability == ArtifactReachability::Active)
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(active_names.contains("wasm_test"));
+        assert!(!active_names.contains("unix_test"));
     }
 
     #[test]

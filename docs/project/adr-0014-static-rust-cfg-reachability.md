@@ -32,9 +32,10 @@ static inventory boundary and could run arbitrary repository code.
    partial.
 4. Continue collecting source items and native tests where their identity can
    be represented without guessing. Conditional native-test reachability
-   remains conditional. If an unknown module path or unresolved external
-   module cannot be located exactly, omit that branch and preserve the partial
-   scope instead of guessing a path or failing the whole inventory.
+   remains conditional. If an unknown module path, unresolved external module,
+   or conditional include cannot be located exactly, omit that branch and
+   preserve the partial scope instead of guessing a path or failing the whole
+   inventory.
 5. Surface the scope through existing inventory completeness contracts. Do
    not add a build-script protocol, generated-cfg cache, execution capability,
    or compatibility format.
