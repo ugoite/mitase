@@ -584,7 +584,13 @@ fn derive_native_test_audit(
     };
 
     let mut issues = Vec::new();
-    let mut group_ids = BTreeSet::new();
+    let group_id_counts = manifest
+        .groups
+        .iter()
+        .fold(BTreeMap::new(), |mut counts, group| {
+            *counts.entry(group.id.as_str()).or_insert(0usize) += 1;
+            counts
+        });
     let mut candidate_assignments = BTreeMap::<String, Vec<NativeTestAuditAssignment>>::new();
     let inventory_is_complete = index.inventory_error.is_none()
         && index
@@ -592,8 +598,8 @@ fn derive_native_test_audit(
             .iter()
             .all(|scope| scope.status == InventoryScopeStatus::Complete);
     for group in &manifest.groups {
-        let group_is_unique = group_ids.insert(group.id.clone());
         let group_has_identity = !group.id.trim().is_empty();
+        let group_is_unique = group_has_identity && group_id_counts[group.id.as_str()] == 1;
         let group_has_rationale = !group.rationale.trim().is_empty();
         let group_has_tests = !group.tests.is_empty();
         let profile_exists = index.inventory_profile_ids.contains(&group.profile);
@@ -688,8 +694,8 @@ fn derive_native_test_audit(
                         identity: Some(identity.clone()),
                         message: "native test audit identity does not resolve in this complete profile inventory".into(),
                     });
+                    group_valid = false;
                 }
-                group_valid = false;
                 continue;
             };
             if test.native_test.is_none()
@@ -2584,15 +2590,27 @@ fn validate_changes(
 }
 
 fn is_audited_native_test(assessment: &ProofAssessment, unit: &ArtifactUnit) -> bool {
-    unit.exposure == ArtifactExposure::Test
-        && assessment.native_tests.iter().any(|test| {
-            test.audit.is_some()
-                && (test.identity == unit.identity
-                    || test
-                        .sources
-                        .iter()
-                        .any(|source| source.path == unit.path && source.span == unit.span))
+    if unit.exposure != ArtifactExposure::Test {
+        return false;
+    }
+    if unit.native_test.is_some() {
+        return assessment
+            .native_tests
+            .iter()
+            .any(|test| test.identity == unit.identity && test.audit.is_some());
+    }
+    let matching = assessment
+        .native_tests
+        .iter()
+        .filter(|test| {
+            test.native_test.is_some()
+                && test
+                    .sources
+                    .iter()
+                    .any(|source| source.path == unit.path && source.span == unit.span)
         })
+        .collect::<Vec<_>>();
+    matches!(matching.as_slice(), [test] if test.audit.is_some())
 }
 
 fn semantic_change_adapter(adapter: &str) -> bool {
@@ -6755,6 +6773,17 @@ edition = "2021"
             .expect("supplemental native test")
             .identity
             .clone();
+        let unregistered = initial_index
+            .artifact_units
+            .iter()
+            .find(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .is_some_and(|identity| identity.name == "unregistered")
+            })
+            .expect("unregistered native test")
+            .identity
+            .clone();
         let encoded_identity = serde_yaml::to_string(&supplemental)
             .expect("identity YAML")
             .trim()
@@ -6764,11 +6793,11 @@ edition = "2021"
             .expect("read fixture config")
             .replace(
                 "  preset: standard\n",
-                "  preset: strict\n  rules:\n    MITASE-TEST-001: error\n  native_test_audit: test-audit.yaml\n",
+                "  preset: strict\n  rules:\n    MITASE-TEST-001: error\n  native_test_audit: spec/test-audit.yaml\n",
             );
         fs::write(config_path, config).expect("enable strict test audit");
         fs::write(
-            tempdir.path().join("test-audit.yaml"),
+            tempdir.path().join("spec/test-audit.yaml"),
             format!(
                 "schema: mitase/native-test-audit/v1\ngroups:\n  - id: save-regressions\n    profile: default\n    role:\n      kind: supports-proof\n      proof: REQ-TEST-001#criterion.acceptance/proof.default\n    rationale: Covers retry behavior after a transient storage failure.\n    tests:\n      - {encoded_identity}\n"
             ),
@@ -6843,12 +6872,127 @@ edition = "2021"
             .as_mut()
             .expect("configured audit manifest")
             .groups[0]
-            .tests[0] = "rust:tests/missing.rs::test::not_collected".into();
+            .tests
+            .push("rust:tests/missing.rs::test::not_collected".into());
         let partial_assessment = ProofAssessment::evaluate(&partial_index);
         assert!(
             partial_assessment.native_test_audit_issues.is_empty(),
             "an incomplete inventory cannot prove that an exact audit identity is stale"
         );
+        assert!(
+            partial_assessment
+                .native_tests
+                .iter()
+                .find(|test| test.identity == supplemental)
+                .expect("known active test remains visible")
+                .audit
+                .is_some()
+        );
+
+        let mut duplicate_index = index.clone();
+        let manifest = duplicate_index
+            .native_test_audit
+            .as_mut()
+            .expect("configured audit manifest");
+        let mut duplicate_group = manifest.groups[0].clone();
+        duplicate_group.role = NativeTestAuditRole::Regression;
+        duplicate_group.rationale = "Protects another regression boundary.".into();
+        duplicate_group.tests = vec![unregistered.clone()];
+        manifest.groups.push(duplicate_group);
+        let duplicate_assessment = ProofAssessment::evaluate(&duplicate_index);
+        assert_eq!(
+            duplicate_assessment
+                .native_test_audit_issues
+                .iter()
+                .filter(|issue| issue.message.contains("group IDs"))
+                .count(),
+            2,
+            "every group sharing a duplicate ID is invalid"
+        );
+        assert!(
+            duplicate_assessment
+                .native_tests
+                .iter()
+                .all(|test| test.audit.is_none())
+        );
+        duplicate_index
+            .native_test_audit
+            .as_mut()
+            .unwrap()
+            .groups
+            .reverse();
+        let reversed_assessment = ProofAssessment::evaluate(&duplicate_index);
+        let audit_assignments = |assessment: &ProofAssessment| {
+            assessment
+                .native_tests
+                .iter()
+                .map(|test| (test.identity.clone(), test.audit.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(
+            audit_assignments(&duplicate_assessment),
+            audit_assignments(&reversed_assessment),
+            "invalid group IDs cannot make audit exemptions order-dependent"
+        );
+    }
+
+    #[test]
+    fn changed_test_identity_does_not_inherit_audit_by_shared_source_span() {
+        let (_tempdir, _workspace, index, _) = verification_fixture(
+            "current",
+            &[],
+            &[],
+            "#[test]\nfn shared() { assert!(true); }\n",
+        );
+        let exact_unit = index
+            .artifact_units
+            .iter()
+            .find(|unit| unit.native_test.is_some())
+            .expect("exact native test unit")
+            .clone();
+        let exact_identity = exact_unit.identity.clone();
+        let mut assessment = ProofAssessment::evaluate(&index);
+        let audited_test = assessment
+            .native_tests
+            .iter_mut()
+            .find(|test| test.identity == exact_identity)
+            .expect("exact test assessment");
+        audited_test.audit = Some(NativeTestAuditAssignment {
+            group: "shared-regressions".into(),
+            role: "regression".into(),
+            proof: None,
+            rationale: "Protects the shared harness behavior.".into(),
+        });
+        let mut second_test = audited_test.clone();
+        let second_identity = format!("{exact_identity}:other-harness");
+        second_test.identity = second_identity.clone();
+        second_test
+            .native_test
+            .as_mut()
+            .expect("exact native test")
+            .harness = Some("Cargo.toml::other-harness".into());
+        second_test.audit = None;
+        assessment.native_tests.push(second_test);
+
+        let mut second_unit = exact_unit.clone();
+        second_unit.identity = second_identity;
+        second_unit
+            .native_test
+            .as_mut()
+            .expect("exact native test unit")
+            .harness = Some("Cargo.toml::other-harness".into());
+        assert!(!is_audited_native_test(&assessment, &second_unit));
+
+        let mut source_only_alias = exact_unit.clone();
+        source_only_alias.identity = "rust-source:test::shared".into();
+        source_only_alias.native_test = None;
+        assert!(
+            !is_audited_native_test(&assessment, &source_only_alias),
+            "a source-only alias is not unique when two exact test IDs share its span"
+        );
+
+        assessment.native_tests.pop();
+        assert!(is_audited_native_test(&assessment, &source_only_alias));
     }
 
     #[test]

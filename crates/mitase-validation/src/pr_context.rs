@@ -1273,37 +1273,33 @@ fn compare_native_test_audit(
         ) else {
             continue;
         };
+        let base_inventory_is_complete = inventory_assessment_complete(&base_profile.inventory);
         let base_tests = base_assessment
             .native_tests
             .iter()
-            .filter(|test| {
-                test.applicability == mitase_inventory::InventoryTestApplicability::Active
-            })
-            .map(|test| (test.identity.as_str(), test.audit.as_ref()))
+            .map(|test| (test.identity.as_str(), test))
             .collect::<BTreeMap<_, _>>();
-        let head_tests = head_assessment
-            .native_tests
-            .iter()
-            .filter(|test| {
-                test.applicability == mitase_inventory::InventoryTestApplicability::Active
-            })
-            .map(|test| (test.identity.as_str(), test.audit.as_ref()))
-            .collect::<BTreeMap<_, _>>();
-        for identity in base_tests
-            .keys()
-            .chain(head_tests.keys())
-            .collect::<BTreeSet<_>>()
-        {
-            let before = base_tests.get(identity).copied().flatten();
-            let after = head_tests.get(identity).copied().flatten();
-            if before == after
-                || (!base_tests.contains_key(identity) || !head_tests.contains_key(identity))
-            {
+        for test in head_assessment.native_tests.iter().filter(|test| {
+            test.applicability == mitase_inventory::InventoryTestApplicability::Active
+        }) {
+            let before = match base_tests.get(test.identity.as_str()) {
+                Some(base_test)
+                    if base_test.applicability
+                        == mitase_inventory::InventoryTestApplicability::Active =>
+                {
+                    base_test.audit.as_ref()
+                }
+                Some(_) => None,
+                None if base_inventory_is_complete => None,
+                None => continue,
+            };
+            let after = test.audit.as_ref();
+            if before == after {
                 continue;
             }
             changes.push(NativeTestAuditChange {
                 profile: head_profile.profile.clone(),
-                identity: (*identity).to_owned(),
+                identity: test.identity.clone(),
                 before: before.cloned(),
                 after: after.cloned(),
             });
@@ -2359,6 +2355,12 @@ mod tests {
         }
     }
 
+    fn profile_without_tests() -> WorkspaceProfileEvaluation {
+        let mut evaluation = profile_with_audit(None);
+        evaluation.profiles[0].proof_assessment = Some(Arc::new(ProofAssessment::default()));
+        evaluation
+    }
+
     fn gate_report(change: NativeTestAuditChange) -> PrContextReport {
         PrContextReport {
             contract_version: PR_CONTEXT_REPORT_VERSION.into(),
@@ -2413,6 +2415,16 @@ mod tests {
         assert_eq!(added.len(), 1);
         let gate = assess_pr_gate(&gate_report(added[0].clone()));
         assert_eq!(gate.outcome, PrGateOutcome::Pass);
+        assert_eq!(gate.review_required[0].code, "native-test-audit-changed");
+
+        let newly_active = compare_native_test_audit(
+            Some(&profile_without_tests()),
+            &profile_with_audit(Some(audit_assignment())),
+        );
+        assert_eq!(newly_active.len(), 1);
+        assert_eq!(newly_active[0].before, None);
+        assert_eq!(newly_active[0].after, Some(audit_assignment()));
+        let gate = assess_pr_gate(&gate_report(newly_active[0].clone()));
         assert_eq!(gate.review_required[0].code, "native-test-audit-changed");
     }
 }

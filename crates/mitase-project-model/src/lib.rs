@@ -137,11 +137,48 @@ pub struct NativeTestAuditGroup {
     pub tests: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeTestAuditRole {
     SupportsProof { proof: String },
     Regression,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeTestAuditRoleInput {
+    kind: String,
+    #[serde(default, deserialize_with = "deserialize_present_proof")]
+    proof: Option<String>,
+}
+
+fn deserialize_present_proof<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
+impl<'de> Deserialize<'de> for NativeTestAuditRole {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+
+        let input = NativeTestAuditRoleInput::deserialize(deserializer)?;
+        match (input.kind.as_str(), input.proof) {
+            ("supports-proof", Some(proof)) => Ok(Self::SupportsProof { proof }),
+            ("supports-proof", None) => Err(D::Error::missing_field("proof")),
+            ("regression", None) => Ok(Self::Regression),
+            ("regression", Some(_)) => Err(D::Error::custom(
+                "regression roles do not accept a proof field",
+            )),
+            (kind, _) => Err(D::Error::unknown_variant(
+                kind,
+                &["supports-proof", "regression"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -675,6 +712,38 @@ pub struct RepoPathPattern(pub String);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_test_audit_roles_reject_fields_that_do_not_belong_to_the_role() {
+        let valid_support: NativeTestAuditRole = serde_yaml::from_str(
+            "kind: supports-proof\nproof: REQ-TEST-001#criterion.save/proof.default\n",
+        )
+        .expect("supporting role with a current Proof field parses");
+        assert_eq!(
+            valid_support,
+            NativeTestAuditRole::SupportsProof {
+                proof: "REQ-TEST-001#criterion.save/proof.default".into()
+            }
+        );
+        assert_eq!(
+            serde_yaml::from_str::<NativeTestAuditRole>("kind: regression\n").unwrap(),
+            NativeTestAuditRole::Regression
+        );
+        assert!(
+            serde_yaml::from_str::<NativeTestAuditRole>(
+                "kind: regression\nproof: REQ-TEST-001#criterion.save/proof.default\n"
+            )
+            .is_err()
+        );
+        assert!(
+            serde_yaml::from_str::<NativeTestAuditRole>("kind: regression\nproof: null\n").is_err()
+        );
+        assert!(
+            serde_yaml::from_str::<NativeTestAuditRole>("kind: regression\nother: value\n")
+                .is_err()
+        );
+        assert!(serde_yaml::from_str::<NativeTestAuditRole>("kind: supports-proof\n").is_err());
+    }
 
     #[test]
     fn project_config_preserves_scope_limits_and_rejects_retired_readiness() {

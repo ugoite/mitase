@@ -34,6 +34,11 @@ pub struct AuthoringMetrics {
     pub nonblank_lines: usize,
 }
 
+struct LoadedNativeTestAudit {
+    manifest: NativeTestAuditManifest,
+    canonical_path: PathBuf,
+}
+
 impl AuthoringMetrics {
     fn from_source(source: &str) -> Self {
         let nonblank_lines = source
@@ -324,7 +329,7 @@ impl SpecWorkspace {
         if effective_config.schema != CONFIG_SCHEMA {
             bail!("config schema must be {CONFIG_SCHEMA}");
         }
-        let native_test_audit = load_native_test_audit(
+        let loaded_native_test_audit = load_native_test_audit(
             &root,
             effective_config.validation.native_test_audit.as_ref(),
         )?;
@@ -332,6 +337,12 @@ impl SpecWorkspace {
         let mut paths = Vec::new();
         for spec_root in &effective_config.workspace.spec_roots {
             collect_yaml(&root, spec_root.as_path(), &mut paths)?;
+        }
+        if let Some(audit) = &loaded_native_test_audit {
+            paths.retain(|path| match path.canonicalize() {
+                Ok(canonical_path) => canonical_path != audit.canonical_path,
+                Err(_) => true,
+            });
         }
         paths.sort();
         let mut authored = Vec::new();
@@ -372,7 +383,7 @@ impl SpecWorkspace {
             config: effective_config,
             documents,
             frontend_diagnostics,
-            native_test_audit,
+            native_test_audit: loaded_native_test_audit.map(|audit| audit.manifest),
             external_test_inventory: inventory,
             external_test_inventory_revision: revision,
             matcher,
@@ -849,7 +860,7 @@ fn frontend_error(diagnostic: FrontendDiagnostic) -> anyhow::Error {
 fn load_native_test_audit(
     root: &Path,
     configured_path: Option<&RepoPath>,
-) -> Result<Option<NativeTestAuditManifest>> {
+) -> Result<Option<LoadedNativeTestAudit>> {
     let Some(configured_path) = configured_path else {
         return Ok(None);
     };
@@ -888,7 +899,10 @@ fn load_native_test_audit(
             ),
         )));
     }
-    Ok(Some(manifest))
+    Ok(Some(LoadedNativeTestAudit {
+        manifest,
+        canonical_path,
+    }))
 }
 
 fn native_test_audit_diagnostic(path: &Path, message: &str) -> FrontendDiagnostic {
