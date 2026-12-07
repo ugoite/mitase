@@ -4579,12 +4579,7 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
 
 fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
     fn meta_status(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
-        if meta
-            .path()
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "test")
-        {
+        if meta.path().is_ident("test") {
             return Some(true);
         }
         let Meta::List(list) = meta else {
@@ -4614,12 +4609,7 @@ fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -
 }
 
 fn rust_meta_may_affect_inventory(meta: &Meta, cfg: &CfgContext) -> bool {
-    if meta
-        .path()
-        .segments
-        .last()
-        .is_some_and(|segment| matches!(segment.ident.to_string().as_str(), "test" | "path"))
-    {
+    if meta.path().is_ident("test") || meta.path().is_ident("path") {
         return true;
     }
     let Meta::List(list) = meta else {
@@ -8463,6 +8453,20 @@ mod tests {
 
         assert!(inventory.incomplete_scopes.is_empty());
         assert!(!temp.path().join("build-ran").exists());
+    }
+
+    #[test]
+    fn rust_native_test_discovery_requires_the_builtin_test_attribute() {
+        let cfg = CfgContext {
+            values: BTreeSet::new(),
+            features_known: true,
+            unknown_features: BTreeSet::new(),
+        };
+        let builtin: Vec<syn::Attribute> = syn::parse_quote!(#[test]);
+        let namespaced: Vec<syn::Attribute> = syn::parse_quote!(#[tokio::test]);
+
+        assert_eq!(rust_test_attribute_status(&builtin, &cfg), Some(true));
+        assert_eq!(rust_test_attribute_status(&namespaced, &cfg), Some(false));
     }
 
     #[test]
