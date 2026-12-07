@@ -3721,6 +3721,9 @@ fn discover_rust(
             .flat_map(|targets| targets.iter())
         {
             let source = source.canonicalize().unwrap_or_else(|_| source.clone());
+            if inventory_path_is_excluded(&context.workspace_root, &source, &context.excludes) {
+                continue;
+            }
             if !roots.iter().any(|root| {
                 let root = root.canonicalize().unwrap_or_else(|_| root.clone());
                 source == root || (root.is_dir() && source.starts_with(root))
@@ -3848,7 +3851,7 @@ fn discover_rust(
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), true)]);
+                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), !has_cargo_scope)]);
             for (harness, target_cfg, target_active, collect_native_tests) in harnesses {
                 reachability.collect_file(
                     &root,
@@ -4960,6 +4963,11 @@ fn glob_match(pattern: &str, path: &Path) -> bool {
     }
 }
 
+fn inventory_path_is_excluded(root: &Path, path: &Path, excludes: &[String]) -> bool {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    excludes.iter().any(|pattern| glob_match(pattern, relative))
+}
+
 #[derive(Clone, Default)]
 struct CargoFeatureState {
     enabled: BTreeSet<String>,
@@ -5005,8 +5013,6 @@ struct CargoPackageTarget {
     name: String,
     src_path: PathBuf,
     kind: Vec<String>,
-    #[serde(default)]
-    crate_types: Vec<String>,
     #[serde(default)]
     test: bool,
     #[serde(default)]
@@ -5083,6 +5089,9 @@ fn cargo_target_harnesses(
         );
         let metadata: CargoMetadata =
             serde_json::from_slice(&output.stdout).context("parse cargo metadata output")?;
+        let metadata_manifest_bytes = read_bytes(context, &manifest)?;
+        let metadata_manifest_is_stale =
+            cargo_manifest_overlay_differs_from_disk(context, &manifest, &metadata_manifest_bytes);
         let feature_states =
             cargo_package_features(&metadata.packages, settings, root, include_tests);
         for package in metadata.packages {
@@ -5116,13 +5125,14 @@ fn cargo_target_harnesses(
                     && cargo_required_features(&target.required_features, &features) != Some(false)
                 {
                     let src_path = target.src_path.clone();
-                    let manifest = package.manifest_path.strip_prefix(root).with_context(|| {
-                        format!(
-                            "Cargo manifest {} is outside the inventory workspace",
-                            package.manifest_path.display()
-                        )
-                    })?;
-                    let manifest = RepoPath::from_path(manifest)
+                    let package_manifest_relative =
+                        package.manifest_path.strip_prefix(root).with_context(|| {
+                            format!(
+                                "Cargo manifest {} is outside the inventory workspace",
+                                package.manifest_path.display()
+                            )
+                        })?;
+                    let package_manifest_scope = RepoPath::from_path(package_manifest_relative)
                         .map_err(|error| anyhow::anyhow!("invalid Cargo manifest path: {error}"))?;
                     let harness_name = if target_name_counts
                         .get(&target.name)
@@ -5130,14 +5140,23 @@ fn cargo_target_harnesses(
                     {
                         format!(
                             "{}::{}::{}",
-                            manifest.to_string_lossy(),
+                            package_manifest_scope.to_string_lossy(),
                             target.kind.join("+"),
                             target.name
                         )
                     } else {
-                        format!("{}::{}", manifest.to_string_lossy(), target.name)
+                        format!(
+                            "{}::{}",
+                            package_manifest_scope.to_string_lossy(),
+                            target.name
+                        )
                     };
-                    let native_test_discovery = if !target.test && !target.bench {
+                    let native_test_discovery = if !cargo_target_has_enabled_tests_or_bench(
+                        &manifest_value,
+                        &target,
+                        &package.name,
+                        &package.manifest_path,
+                    ) {
                         CargoNativeTestDiscovery::Disabled
                     } else if !cargo_target_uses_libtest(
                         &manifest_value,
@@ -5146,18 +5165,30 @@ fn cargo_target_harnesses(
                         &package.manifest_path,
                     ) {
                         CargoNativeTestDiscovery::Custom
-                    } else if manifest_snapshot_is_stale {
+                    } else if metadata_manifest_is_stale || manifest_snapshot_is_stale {
                         CargoNativeTestDiscovery::Unknown
                     } else {
                         CargoNativeTestDiscovery::Libtest
                     };
+                    let scope = if metadata_manifest_is_stale {
+                        manifest.strip_prefix(root).with_context(|| {
+                            format!(
+                                "Cargo manifest {} is outside the inventory workspace",
+                                manifest.display()
+                            )
+                        })?
+                    } else {
+                        package_manifest_relative
+                    };
+                    let scope = RepoPath::from_path(scope)
+                        .map_err(|error| anyhow::anyhow!("invalid Cargo manifest path: {error}"))?;
                     harnesses.entry(src_path).or_default().insert(
                         harness_name,
                         CargoTargetContext {
                             features: features.clone(),
                             active: cargo_required_features(&target.required_features, &features),
                             native_test_discovery,
-                            scope: manifest,
+                            scope,
                         },
                     );
                 }
@@ -5173,51 +5204,77 @@ fn cargo_target_uses_libtest(
     package_name: &str,
     manifest_path: &Path,
 ) -> bool {
-    let default_lib_name = package_name.replace('-', "_");
-    let is_library = target.kind.iter().chain(&target.crate_types).any(|kind| {
-        matches!(
-            kind.as_str(),
-            "lib" | "rlib" | "dylib" | "staticlib" | "cdylib" | "proc-macro"
-        )
-    });
-    if is_library
-        && let Some(declaration) = manifest.get("lib").and_then(toml::Value::as_table)
-        && declaration
-            .get("name")
-            .and_then(toml::Value::as_str)
-            .unwrap_or(default_lib_name.as_str())
-            == target.name
-    {
-        return declaration
-            .get("harness")
-            .and_then(toml::Value::as_bool)
+    cargo_target_manifest_declaration(manifest, target, package_name, manifest_path)
+        .and_then(|declaration| declaration.get("harness"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true)
+}
+
+fn cargo_target_has_enabled_tests_or_bench(
+    manifest: &toml::Value,
+    target: &CargoPackageTarget,
+    package_name: &str,
+    manifest_path: &Path,
+) -> bool {
+    if target.kind.iter().any(|kind| kind == "bench") {
+        return cargo_target_manifest_declaration(manifest, target, package_name, manifest_path)
+            .map(|declaration| {
+                declaration
+                    .get("test")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(true)
+                    || declaration
+                        .get("bench")
+                        .and_then(toml::Value::as_bool)
+                        .unwrap_or(true)
+            })
             .unwrap_or(true);
     }
+    target.test || target.bench
+}
+
+fn cargo_target_manifest_declaration<'a>(
+    manifest: &'a toml::Value,
+    target: &CargoPackageTarget,
+    package_name: &str,
+    manifest_path: &Path,
+) -> Option<&'a toml::map::Map<String, toml::Value>> {
+    let default_lib_name = package_name.replace('-', "_");
     for kind in &target.kind {
-        if is_library {
+        if matches!(kind.as_str(), "lib" | "proc-macro") {
+            if let Some(declaration) = manifest.get("lib").and_then(toml::Value::as_table)
+                && declaration
+                    .get("name")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(default_lib_name.as_str())
+                    == target.name
+            {
+                return Some(declaration);
+            }
             continue;
         }
         let Some(declarations) = manifest.get(kind) else {
             continue;
         };
         match declarations {
-            toml::Value::Table(_) => {}
+            toml::Value::Table(declaration)
+                if cargo_manifest_target_matches(declaration, target, manifest_path) =>
+            {
+                return Some(declaration);
+            }
             toml::Value::Array(declarations) => {
                 if let Some(declaration) = declarations.iter().find_map(|value| {
                     let declaration = value.as_table()?;
                     cargo_manifest_target_matches(declaration, target, manifest_path)
                         .then_some(declaration)
                 }) {
-                    return declaration
-                        .get("harness")
-                        .and_then(toml::Value::as_bool)
-                        .unwrap_or(true);
+                    return Some(declaration);
                 }
             }
             _ => {}
         }
     }
-    true
+    None
 }
 
 fn cargo_manifest_target_matches(
@@ -7521,14 +7578,19 @@ mod tests {
         .unwrap();
         fs::write(
             temp.path().join("tests/custom.rs"),
-            "#[test]\nfn custom_test() {}\nfn local_harness_entrypoint() {}\n",
+            "mod cases;\n#[test]\nfn custom_test() {}\nfn local_harness_entrypoint() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("tests/cases.rs"),
+            "#[test]\nfn imported_case_test() {}\n",
         )
         .unwrap();
         let profile = InventoryProfile {
             id: "default".into(),
             providers: BTreeMap::from([(
                 "rust".into(),
-                serde_yaml::from_str("mode: test").unwrap(),
+                serde_yaml::from_str("mode: test\nadditional_roots: [tests/cases.rs]").unwrap(),
             )]),
         };
         let staged_manifest = concat!(
@@ -7571,9 +7633,194 @@ mod tests {
                 && unit.exposure == ArtifactExposure::Test
         }));
         assert!(!inventory.units.iter().any(|unit| {
+            unit.native_test.as_ref().is_some_and(|test| {
+                matches!(test.name.as_str(), "custom_test" | "imported_case_test")
+            })
+        }));
+    }
+
+    #[test]
+    fn rust_inventory_classifies_benches_and_examples_by_target_kind() {
+        let temp = tempfile::tempdir().unwrap();
+        for directory in ["src", "tests", "benches", "examples"] {
+            fs::create_dir_all(temp.path().join(directory)).unwrap();
+        }
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"harness-target-kinds\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+                "[[test]]\nname = \"custom-test\"\npath = \"tests/custom.rs\"\nharness = false\n",
+                "[[bench]]\nname = \"standard-bench\"\npath = \"benches/standard.rs\"\n",
+                "[[bench]]\nname = \"custom-bench\"\npath = \"benches/custom.rs\"\nharness = false\n",
+                "[[example]]\nname = \"library-format-example\"\npath = \"examples/library_format.rs\"\ncrate-type = [\"rlib\"]\ntest = true\nharness = false\n",
+            ),
+        )
+        .unwrap();
+        fs::write(temp.path().join("src/lib.rs"), "pub fn api() {}\n").unwrap();
+        fs::write(
+            temp.path().join("tests/custom.rs"),
+            "#[test]\nfn custom_test_case() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("benches/standard.rs"),
+            "#[test]\nfn standard_bench_case() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("benches/custom.rs"),
+            "#[test]\nfn custom_bench_case() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("examples/library_format.rs"),
+            "#[test]\nfn custom_example_case() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let test_names = inventory
+            .units
+            .iter()
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+
+        assert!(test_names.contains("standard_bench_case"));
+        assert!(!test_names.contains("custom_test_case"));
+        assert!(!test_names.contains("custom_bench_case"));
+        assert!(!test_names.contains("custom_example_case"));
+        assert_eq!(
+            inventory.incomplete_scopes,
+            vec![InventoryScopeAssessment {
+                provider: "rust".into(),
+                scope: RepoPath::new("Cargo.toml").unwrap(),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            }]
+        );
+    }
+
+    #[test]
+    fn excluded_custom_cargo_target_does_not_make_inventory_partial() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("tests")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"excluded-custom-harness\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[[test]]\nname = \"custom\"\npath = \"tests/custom.rs\"\nharness = false\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("tests/custom.rs"),
+            "#[test]\nfn unavailable_case() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec!["tests/custom.rs".into()],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(
+            !inventory
+                .units
+                .iter()
+                .any(|unit| unit.path == RepoPath::new("tests/custom.rs").unwrap())
+        );
+    }
+
+    #[test]
+    fn virtual_workspace_manifest_overlay_marks_native_tests_unknown() {
+        let temp = tempfile::tempdir().unwrap();
+        let member = temp.path().join("member");
+        fs::create_dir_all(member.join("tests")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"member\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"workspace-member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[[test]]\nname = \"integration\"\npath = \"tests/integration.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            member.join("tests/integration.rs"),
+            "#[test]\nfn workspace_member_test() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+        let staged_workspace_manifest = "[workspace]\nmembers = []\nresolver = \"2\"\n";
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::from([(
+                    PathBuf::from("Cargo.toml"),
+                    staged_workspace_manifest.as_bytes().to_vec(),
+                )]),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert_eq!(
+            inventory.incomplete_scopes,
+            vec![InventoryScopeAssessment {
+                provider: "rust".into(),
+                scope: RepoPath::new("Cargo.toml").unwrap(),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            }]
+        );
+        assert!(!inventory.units.iter().any(|unit| {
             unit.native_test
                 .as_ref()
-                .is_some_and(|test| test.name == "custom_test")
+                .is_some_and(|test| test.name == "workspace_member_test")
         }));
     }
 

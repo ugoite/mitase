@@ -22,18 +22,23 @@ semantics.
 ## Decision
 
 1. Use Cargo target metadata and the workspace snapshot's manifest to determine
-   whether a test or bench target uses Cargo's standard libtest harness.
+   whether a test or bench target uses Cargo's standard libtest harness. Match
+   the manifest declaration by Cargo target kind; a library crate type does not
+   make an example a library target.
 2. Emit exact native-test identities only for targets whose test harness is
    known to be standard libtest. Do not infer the IDs emitted by a custom
    harness or assign Proof ownership to source functions without those IDs.
 3. For an active test or bench target with `harness = false`, preserve source
    and product-symbol inventory, omit guessed native-test IDs, and report the
-   Cargo manifest scope as partial. A target disabled for test or bench does
-   not create a custom-harness scope.
+   Cargo manifest scope as partial. Cargo bench targets remain eligible under
+   their target-kind defaults even when metadata does not set `test = true`.
+   A target disabled for both test and bench does not create a custom-harness
+   scope.
 4. When the manifest in a candidate snapshot differs from the manifest read by
    Cargo metadata, mark the Rust native-test scope partial and suppress
-   potentially stale native-test IDs. Continue to inspect source from the
-   selected snapshot.
+   potentially stale native-test IDs. This includes a virtual workspace
+   manifest that controls Cargo's package membership. Continue to inspect
+   source from the selected snapshot.
 5. Surface incomplete Rust scopes through the existing inventory profile and
    graph contracts. Do not add runner execution, a custom test protocol, or a
    repository-tooling capability.
