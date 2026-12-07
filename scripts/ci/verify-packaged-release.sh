@@ -254,6 +254,11 @@ if payload.get("provenance", {}).get("source_schema") != "mitase/authoring/v3":
 if not isinstance(payload.get("semantic"), list) or not payload["semantic"]:
     raise SystemExit("package smoke normalize output has no derived graph")
 PY
+    if [[ "$version" == "v0.3.6" ]]; then
+      bash "${repo_root}/scripts/ci/check-native-test-audit-release-smoke.sh" \
+        "$binary" \
+        "${repo_root}/fixtures/acceptance/native-test-audit-v036"
+    fi
     ;;
   *)
     echo "unsupported release line for package smoke: $version" >&2

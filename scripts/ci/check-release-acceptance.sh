@@ -422,6 +422,11 @@ case "$version" in
       --output "$tmp_dir/ugoite-native-inventory.json"
     run_mitase check .
     run_mitase check fixtures/acceptance/ugoite-current-ops-v3
+    if [[ "$version" == "0.3.6" ]]; then
+      bash scripts/ci/check-native-test-audit-release-smoke.sh \
+        "$repo_root/target/rust/debug/mitase" \
+        fixtures/acceptance/native-test-audit-v036
+    fi
     multirunner_fixture="$tmp_dir/ugoite-multirunner-fixture"
     cp -R fixtures/acceptance/ugoite-multirunner-v3 "$multirunner_fixture"
     git -C "$multirunner_fixture" init --quiet

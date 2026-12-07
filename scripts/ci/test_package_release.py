@@ -55,7 +55,7 @@ import os
 import sys
 
 if sys.argv[1:] == ["--version"]:
-    print("mitase 0.3.5")
+    print("mitase 0.3.6")
     raise SystemExit(0)
 if sys.argv[1] in {"check", "validate"}:
     if "authoring-v2" in " ".join(sys.argv):
@@ -67,8 +67,55 @@ if sys.argv[1] in {"check", "validate"}:
             }]
         }))
         raise SystemExit(1)
+    if sys.argv[1] == "check" and "unregistered-c" in " ".join(sys.argv):
+        print(json.dumps({
+            "status": "complete",
+            "diagnostics": [{
+                "code": "MITASE-TEST-001",
+                "severity": "error",
+                "primary": {"path": "tests/audit.rs"},
+                "subject": {
+                    "kind": "native-test-identity",
+                    "value": 'rust:tests/audit.rs::test::{"provider":"rust","name":"unregistered_c","harness":"Cargo.toml::audit"}',
+                },
+            }],
+        }))
+        raise SystemExit(1)
     raise SystemExit(0)
 if sys.argv[1:3] == ["report", "graph"]:
+    if "native-test-audit-v036" in sys.argv[3]:
+        print(json.dumps({
+            "schema_version": "mitase/cli/v2",
+            "operation": "report graph",
+            "status": "complete",
+            "data": {
+                "profiles": [{
+                    "inventory": {"completeness": "complete"},
+                    "proofs": {"native_tests": [
+                        {
+                            "native_test": {"provider": "rust", "name": "primary_a"},
+                            "identity": 'rust:tests/audit.rs::test::{"provider":"rust","name":"primary_a"}',
+                            "status": "owned",
+                            "proofs": [{"criterion": "REQ-TEST-001#criterion.acceptance", "id": "default"}],
+                            "audit": None,
+                        },
+                        {
+                            "native_test": {"provider": "rust", "name": "supporting_b"},
+                            "identity": 'rust:tests/audit.rs::test::{"provider":"rust","name":"supporting_b"}',
+                            "status": "unclaimed",
+                            "proofs": [],
+                            "audit": {
+                                "group": "supporting-evidence",
+                                "role": "supports-proof",
+                                "proof": "REQ-TEST-001#criterion.acceptance/proof.default",
+                            },
+                        },
+                    ]},
+                }],
+            },
+            "diagnostics": [],
+        }))
+        raise SystemExit(0)
     projection = {
         "native_tests": [
             {
@@ -169,17 +216,17 @@ raise SystemExit(2)
                     "x86_64-unknown-linux-gnu",
                     str(binary),
                     str(output),
-                    "v0.3.5",
+                    "v0.3.6",
                 ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            archive = output / "mitase-v0.3.5-x86_64-unknown-linux-gnu.tar.gz"
+            archive = output / "mitase-v0.3.6-x86_64-unknown-linux-gnu.tar.gz"
             smoke_command = [
                 str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                "v0.3.5",
+                "v0.3.6",
                 "x86_64-unknown-linux-gnu",
                 str(archive),
                 str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),

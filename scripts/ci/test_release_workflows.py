@@ -32,13 +32,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertFalse((ROOT / ".release-please-manifest.json").exists())
         self.assertFalse((ROOT / "release-please-config.json").exists())
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.5"', installer)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.6"', installer)
         self.assertNotIn("__MITASE_RELEASE_TAG__", installer)
         candidate = CANDIDATE.read_text(encoding="utf-8")
         self.assertIn('Path("Cargo.toml")', candidate)
         self.assertIn(r"\[workspace\.package\]", candidate)
 
-    def test_v035_is_the_authoritative_stable_release(self) -> None:
+    def test_v036_is_the_authoritative_stable_release(self) -> None:
         cargo = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
         lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         installer = (ROOT / "scripts/install-mitase.sh").read_text(encoding="utf-8")
@@ -48,24 +48,24 @@ class ReleaseWorkflowTests(unittest.TestCase):
         release_notes = (ROOT / "docs/project/release-notes-0.2.0.md").read_text(
             encoding="utf-8"
         )
-        current_release_notes = (ROOT / "docs/project/release-notes-0.3.5.md").read_text(
+        current_release_notes = (ROOT / "docs/project/release-notes-0.3.6.md").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn('version = "0.3.5"', cargo)
+        self.assertIn('version = "0.3.6"', cargo)
         workspace_versions = re.findall(
-            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.5"$', lock
+            r'(?m)^name = "mitase(?:-[^"]+)?"\nversion = "0.3.6"$', lock
         )
         # The migration crate was removed by the v0.3 breaking authoring cutover.
         self.assertEqual(len(workspace_versions), 9)
-        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.5"', installer)
-        self.assertIn("# Mitase 0.3.5 release notes", current_release_notes)
-        self.assertIn("`v0.3.5`", current_release_notes)
-        self.assertIn("## v0.3.5 candidate gates", acceptance)
+        self.assertIn('DEFAULT_VERSION_SELECTOR="v0.3.6"', installer)
+        self.assertIn("# Mitase 0.3.6 release notes", current_release_notes)
+        self.assertIn("`v0.3.6`", current_release_notes)
+        self.assertIn("## v0.3.6 candidate gates", acceptance)
         candidate_contract = (
             ROOT / "docs/project/release-candidate-contract.md"
         ).read_text(encoding="utf-8")
-        self.assertIn("release line is v0.3.5", candidate_contract)
+        self.assertIn("release line is v0.3.6", candidate_contract)
         self.assertIn(
             "Earlier release tags remain immutable historical artifacts",
             " ".join(acceptance.split()),
@@ -86,7 +86,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             environment = dict(os.environ)
             environment.update(
                 {
-                    "VERSION": "v0.3.5",
+                    "VERSION": "v0.3.6",
                     "SOURCE_SHA": "a" * 40,
                     "candidate_id": "sha256:" + "b" * 64,
                     "GITHUB_STEP_SUMMARY": str(summary_path),
@@ -104,7 +104,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 summary_path.read_text(encoding="utf-8"),
                 "### Mitase release candidate\n"
-                "- version: `v0.3.5`\n"
+                "- version: `v0.3.6`\n"
                 f"- source SHA: `{environment['SOURCE_SHA']}`\n"
                 f"- candidate ID: `{environment['candidate_id']}`\n",
             )
@@ -176,6 +176,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_v3_smoke_paths_use_the_v3_fixture_and_reject_authoring_v2(self) -> None:
         workflow = CANDIDATE.read_text(encoding="utf-8")
         package_smoke = PACKAGE_SMOKE.read_text(encoding="utf-8")
+        release_acceptance = ACCEPTANCE.read_text(encoding="utf-8")
         installed_smoke = (ROOT / "scripts/ci/installed-binary-smoke.sh").read_text(
             encoding="utf-8"
         )
@@ -194,6 +195,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn('payload = payload.get("data", {})', source)
         self.assertIn("0.3.*", package_smoke)
         self.assertIn("0.3.*", installed_smoke)
+        self.assertIn("check-native-test-audit-release-smoke.sh", package_smoke)
+        self.assertIn("check-native-test-audit-release-smoke.sh", installed_smoke)
+        self.assertTrue(
+            (ROOT / "scripts/ci/check-native-test-audit-release-smoke.sh").is_file()
+        )
+        self.assertIn("native-test-audit-v036", release_acceptance)
 
     def test_v3_release_acceptance_requires_the_cutover_debt_audit(self) -> None:
         acceptance = ACCEPTANCE.read_text(encoding="utf-8")
@@ -215,6 +222,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(RELEASE_MANIFEST.is_file())
         self.assertTrue(PACKAGE.stat().st_mode & 0o111)
         self.assertTrue(PACKAGE_SMOKE.stat().st_mode & 0o111)
+        self.assertTrue(
+            (ROOT / "scripts/ci/check-native-test-audit-release-smoke.sh").stat().st_mode
+            & 0o111
+        )
         self.assertTrue(RELEASE_MANIFEST.stat().st_mode & 0o111)
         self.assertNotIn("windows", PACKAGE.read_text(encoding="utf-8"))
         self.assertNotIn("zip", PACKAGE.read_text(encoding="utf-8"))

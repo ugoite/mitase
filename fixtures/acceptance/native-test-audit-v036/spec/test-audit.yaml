@@ -1,0 +1,10 @@
+schema: mitase/native-test-audit/v1
+groups:
+  - id: supporting-evidence
+    profile: default
+    role:
+      kind: supports-proof
+      proof: REQ-TEST-001#criterion.acceptance/proof.default
+    rationale: Records an independent regression test as supporting evidence.
+    tests:
+      - 'rust:tests/audit.rs::test::{"provider":"rust","name":"supporting_b","harness":"Cargo.toml::audit"}'

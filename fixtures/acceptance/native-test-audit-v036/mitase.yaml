@@ -1,0 +1,14 @@
+schema: mitase/config/v2
+workspace:
+  spec_roots: [spec]
+inventory:
+  active_profile: default
+  profiles:
+    - id: default
+      providers:
+        rust: { mode: test, include_tests: true }
+validation:
+  preset: strict
+  rules:
+    MITASE-TEST-001: error
+  native_test_audit: spec/test-audit.yaml
