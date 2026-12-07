@@ -23,6 +23,7 @@ making architecture jargon the first thing a new user sees.
 - [ADR 0009: Strict ownership audit defaults](./adr-0009-strict-ownership-audit.md) — make unclaimed tests visible in Strict and require changed-artifact ownership by default.
 - [ADR 0010: Canonical Contract identity](./adr-0010-canonical-contract-identity.md) — share resolved Contract identity between Proof assessment and deterministic duplicate checks.
 - [ADR 0012: Native test audit roles](./adr-0012-native-test-audit-roles.md) — record exact supporting and regression tests while preserving one primary owner per Proof.
+- [ADR 0014: Static Rust cfg reachability](./adr-0014-static-rust-cfg-reachability.md) — keep Rust inventory static and partial when unknown cfg values can change reachability.
 - [External test inventory](./external-test-inventory.md) — the snapshot contract for exact runner-collected tests and trusted checkers.
 - [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md) — the authoring, proof, cutover, and release contract.
 - [ADR 0003: Bounded bootstrap initialization](./adr-0003-bounded-bootstrap-initialization.md) —

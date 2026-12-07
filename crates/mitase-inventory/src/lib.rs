@@ -515,6 +515,7 @@ fn resolve_test_from_tests_with_qualifiers(
     }
 }
 
+#[cfg(test)]
 fn has_test_attribute(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute
@@ -3681,6 +3682,7 @@ fn discover_rust(
         files: BTreeMap::new(),
         support: BTreeSet::new(),
         stack: BTreeSet::new(),
+        incomplete_scopes: BTreeSet::new(),
     };
     let cargo_targets = cargo_target_harnesses(context, settings)?;
     let target_harnesses = cargo_targets.as_ref();
@@ -3801,6 +3803,7 @@ fn discover_rust(
                                     harness: Some(harness.clone()),
                                     public: true,
                                     active: target.active,
+                                    scope: Some(target.scope.clone()),
                                     collect_native_tests: target.native_test_discovery
                                         == CargoNativeTestDiscovery::Libtest,
                                     cfg: cfg_context(
@@ -3847,12 +3850,13 @@ fn discover_rust(
                                 ),
                                 target.active,
                                 target.native_test_discovery == CargoNativeTestDiscovery::Libtest,
+                                Some(target.scope.clone()),
                             )
                         })
                         .collect()
                 })
-                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), !has_cargo_scope)]);
-            for (harness, target_cfg, target_active, collect_native_tests) in harnesses {
+                .unwrap_or_else(|| vec![(None, cfg.clone(), Some(true), !has_cargo_scope, None)]);
+            for (harness, target_cfg, target_active, collect_native_tests, scope) in harnesses {
                 reachability.collect_file(
                     &root,
                     RustModule {
@@ -3862,6 +3866,7 @@ fn discover_rust(
                         harness,
                         public: true,
                         active: target_active,
+                        scope,
                         collect_native_tests,
                         cfg: target_cfg,
                     },
@@ -3936,6 +3941,7 @@ fn discover_rust(
     for path in reachability.support {
         units.push(support_unit(context, path)?);
     }
+    incomplete_scopes.extend(reachability.incomplete_scopes);
     Ok(InventoryFragment {
         units,
         incomplete_scopes: incomplete_scopes.into_iter().collect(),
@@ -4000,7 +4006,9 @@ impl<'ast> syn::visit::Visit<'ast> for RustVisitor<'_> {
         let active = previous_active && cfg_active(&item.attrs, self.cfg);
         self.current_active = active;
         self.add(&item.sig.ident.to_string(), &item.vis, item.span(), true);
-        if self.collect_native_tests && has_test_attribute(&item.attrs) {
+        if self.collect_native_tests
+            && rust_test_attribute_status(&item.attrs, self.cfg) == Some(true)
+        {
             let start = item.span().start();
             let end = item.span().end();
             let mut identity = self.native_test_modules.clone();
@@ -4567,6 +4575,268 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
             }
         }
     }
+}
+
+fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
+    fn meta_status(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
+        if meta
+            .path()
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "test")
+        {
+            return Some(true);
+        }
+        let Meta::List(list) = meta else {
+            return Some(false);
+        };
+        if !list.path.is_ident("cfg_attr") {
+            return Some(false);
+        }
+        let args = cfg_attribute_args(list);
+        let (condition, nested) = args.split_first()?;
+        let nested_status = nested
+            .iter()
+            .map(|attribute| meta_status(attribute, cfg))
+            .fold(Some(false), or_cfg);
+        match cfg_eval_known(condition, cfg) {
+            Some(true) => nested_status,
+            Some(false) => Some(false),
+            None if nested_status == Some(false) => Some(false),
+            None => None,
+        }
+    }
+
+    attributes
+        .iter()
+        .map(|attribute| meta_status(&attribute.meta, cfg))
+        .fold(Some(false), or_cfg)
+}
+
+fn rust_meta_may_affect_inventory(meta: &Meta, cfg: &CfgContext) -> bool {
+    if meta
+        .path()
+        .segments
+        .last()
+        .is_some_and(|segment| matches!(segment.ident.to_string().as_str(), "test" | "path"))
+    {
+        return true;
+    }
+    let Meta::List(list) = meta else {
+        return false;
+    };
+    let args = cfg_attribute_args(list);
+    if list.path.is_ident("cfg") {
+        return args
+            .first()
+            .is_none_or(|condition| cfg_eval_known(condition, cfg) != Some(true));
+    }
+    if list.path.is_ident("cfg_attr") {
+        let Some((condition, nested)) = args.split_first() else {
+            return true;
+        };
+        return match cfg_eval_known(condition, cfg) {
+            Some(false) => false,
+            Some(true) | None => nested
+                .iter()
+                .any(|meta| rust_meta_may_affect_inventory(meta, cfg)),
+        };
+    }
+    false
+}
+
+fn rust_attribute_has_unknown_inventory_effect(
+    attribute: &syn::Attribute,
+    cfg: &CfgContext,
+) -> bool {
+    let Meta::List(list) = &attribute.meta else {
+        return false;
+    };
+    let args = cfg_attribute_args(list);
+    if list.path.is_ident("cfg") {
+        return args
+            .first()
+            .is_none_or(|condition| cfg_eval_known(condition, cfg).is_none());
+    }
+    if !list.path.is_ident("cfg_attr") {
+        return false;
+    }
+    let Some((condition, nested)) = args.split_first() else {
+        return true;
+    };
+    match cfg_eval_known(condition, cfg) {
+        Some(false) => false,
+        Some(true) => nested.iter().any(|meta| {
+            let nested_attribute = syn::Attribute {
+                pound_token: Default::default(),
+                style: syn::AttrStyle::Outer,
+                bracket_token: Default::default(),
+                meta: meta.clone(),
+            };
+            rust_attribute_has_unknown_inventory_effect(&nested_attribute, cfg)
+        }),
+        None => nested
+            .iter()
+            .any(|meta| rust_meta_may_affect_inventory(meta, cfg)),
+    }
+}
+
+struct RustCfgInventoryInspector<'a> {
+    cfg: &'a CfgContext,
+    incomplete: bool,
+    active: Option<bool>,
+}
+
+impl RustCfgInventoryInspector<'_> {
+    fn inspect_attributes(&mut self, attributes: &[syn::Attribute]) {
+        self.incomplete |= attributes
+            .iter()
+            .any(|attribute| rust_attribute_has_unknown_inventory_effect(attribute, self.cfg));
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for RustCfgInventoryInspector<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_impl_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_impl_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_trait_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_trait_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_foreign_item(&mut self, item: &'ast syn::ForeignItem) {
+        if self.active == Some(false) {
+            return;
+        }
+        let attributes = rust_foreign_item_attributes(item);
+        let item_active = and_cfg(self.active, rust_item_cfg(attributes, self.cfg));
+        if item_active == Some(false) {
+            return;
+        }
+        self.inspect_attributes(attributes);
+        let previous_active = self.active;
+        self.active = item_active;
+        syn::visit::visit_foreign_item(self, item);
+        self.active = previous_active;
+    }
+
+    fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
+
+    fn visit_impl_item_fn(&mut self, _: &'ast syn::ImplItemFn) {}
+
+    fn visit_trait_item_fn(&mut self, _: &'ast syn::TraitItemFn) {}
+
+    fn visit_foreign_item_fn(&mut self, _: &'ast syn::ForeignItemFn) {}
+}
+
+fn rust_item_attributes(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(item) => &item.attrs,
+        syn::Item::Enum(item) => &item.attrs,
+        syn::Item::ExternCrate(item) => &item.attrs,
+        syn::Item::Fn(item) => &item.attrs,
+        syn::Item::ForeignMod(item) => &item.attrs,
+        syn::Item::Impl(item) => &item.attrs,
+        syn::Item::Macro(item) => &item.attrs,
+        syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Static(item) => &item.attrs,
+        syn::Item::Struct(item) => &item.attrs,
+        syn::Item::Trait(item) => &item.attrs,
+        syn::Item::TraitAlias(item) => &item.attrs,
+        syn::Item::Type(item) => &item.attrs,
+        syn::Item::Union(item) => &item.attrs,
+        syn::Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
+    match item {
+        syn::ImplItem::Const(item) => &item.attrs,
+        syn::ImplItem::Fn(item) => &item.attrs,
+        syn::ImplItem::Macro(item) => &item.attrs,
+        syn::ImplItem::Type(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
+    match item {
+        syn::TraitItem::Const(item) => &item.attrs,
+        syn::TraitItem::Fn(item) => &item.attrs,
+        syn::TraitItem::Macro(item) => &item.attrs,
+        syn::TraitItem::Type(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_foreign_item_attributes(item: &syn::ForeignItem) -> &[syn::Attribute] {
+    match item {
+        syn::ForeignItem::Fn(item) => &item.attrs,
+        syn::ForeignItem::Static(item) => &item.attrs,
+        syn::ForeignItem::Type(item) => &item.attrs,
+        syn::ForeignItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn rust_file_has_unknown_inventory_cfg(
+    file: &syn::File,
+    cfg: &CfgContext,
+    active: Option<bool>,
+) -> bool {
+    let mut inspector = RustCfgInventoryInspector {
+        cfg,
+        incomplete: false,
+        active: and_cfg(active, rust_item_cfg(&file.attrs, cfg)),
+    };
+    if inspector.active != Some(false) {
+        inspector.inspect_attributes(&file.attrs);
+        for item in &file.items {
+            syn::visit::Visit::visit_item(&mut inspector, item);
+        }
+    }
+    inspector.incomplete
 }
 
 fn attribute_keys(attributes: &[syn::Attribute]) -> Vec<String> {
@@ -5777,6 +6047,7 @@ struct RustReachability<'a> {
     files: BTreeMap<PathBuf, RustFile>,
     support: BTreeSet<PathBuf>,
     stack: BTreeSet<PathBuf>,
+    incomplete_scopes: BTreeSet<InventoryScopeAssessment>,
 }
 
 #[derive(Clone)]
@@ -5788,11 +6059,33 @@ struct RustModule {
     harness: Option<String>,
     public: bool,
     active: Option<bool>,
+    scope: Option<RepoPath>,
     collect_native_tests: bool,
     cfg: CfgContext,
 }
 
 impl RustReachability<'_> {
+    fn mark_incomplete_scope(&mut self, file: &Path, module: &RustModule) -> Result<()> {
+        let scope = if let Some(scope) = &module.scope {
+            scope.clone()
+        } else {
+            let relative = file
+                .strip_prefix(&self.context.workspace_root)
+                .with_context(|| {
+                    format!("Rust source {} is outside the workspace", file.display())
+                })?;
+            RepoPath::from_path(relative)
+                .map_err(|error| anyhow::anyhow!("invalid Rust scope path: {error}"))?
+        };
+        self.incomplete_scopes.insert(InventoryScopeAssessment {
+            provider: "rust".into(),
+            scope,
+            root: None,
+            status: InventoryScopeStatus::Partial,
+        });
+        Ok(())
+    }
+
     fn collect_file(&mut self, file: &Path, module: RustModule) -> Result<()> {
         let canonical = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         let relative = canonical
@@ -5817,6 +6110,9 @@ impl RustReachability<'_> {
         let syntax = syn::parse_file(&source)
             .with_context(|| format!("parse Rust source {}", relative.display()))?;
         let mut module = module;
+        if rust_file_has_unknown_inventory_cfg(&syntax, &module.cfg, module.active) {
+            self.mark_incomplete_scope(&canonical, &module)?;
+        }
         module.active = and_cfg(module.active, rust_item_cfg(&syntax.attrs, &module.cfg));
         let entry = self.files.entry(canonical.clone()).or_default();
         let active = module.active == Some(true);
@@ -5866,18 +6162,23 @@ impl RustReachability<'_> {
                         module.active,
                         rust_item_cfg(&declaration.attrs, &module.cfg),
                     );
-                    let override_path = rust_path_override(&declaration.attrs, &module.cfg)
+                    let override_path = match rust_path_override(&declaration.attrs, &module.cfg)
                         .with_context(|| {
                             format!(
                                 "resolve Rust module {} declared in {}",
                                 child.names.join("::"),
                                 file.display()
                             )
-                        });
-                    let override_path = match override_path {
-                        Ok(path) => path.map(|path| module.path_base.join(path)),
-                        Err(_) if child.active == Some(false) => continue,
-                        Err(error) => return Err(error),
+                        })? {
+                        RustPathOverride::Known(path) => {
+                            path.map(|path| module.path_base.join(path))
+                        }
+                        RustPathOverride::Unknown => {
+                            if child.active.is_none() {
+                                self.mark_incomplete_scope(file, &child)?;
+                            }
+                            continue;
+                        }
                     };
                     let name = syn::ext::IdentExt::unraw(&declaration.ident).to_string();
                     if let Some((_, items)) = &declaration.content {
@@ -5912,6 +6213,10 @@ impl RustReachability<'_> {
                                 nested
                             }
                             (true, true) | (false, false) if child.active == Some(false) => {
+                                continue;
+                            }
+                            (true, true) | (false, false) if child.active.is_none() => {
+                                self.mark_incomplete_scope(file, &child)?;
                                 continue;
                             }
                             (true, true) => bail!(
@@ -6065,21 +6370,27 @@ fn rust_item_cfg(attrs: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
         .unwrap_or(Some(true))
 }
 
-fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<Option<PathBuf>> {
+enum RustPathOverride {
+    Known(Option<PathBuf>),
+    Unknown,
+}
+
+fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<RustPathOverride> {
     fn collect(
         meta: &Meta,
         cfg: &CfgContext,
         active: Option<bool>,
         path: &mut Option<PathBuf>,
+        unknown: &mut bool,
     ) -> Result<()> {
         if active == Some(false) {
             return Ok(());
         }
         if meta.path().is_ident("path") {
-            anyhow::ensure!(
-                active == Some(true),
-                "Rust #[path] depends on an unknown cfg"
-            );
+            if active.is_none() {
+                *unknown = true;
+                return Ok(());
+            }
             let Meta::NameValue(value) = meta else {
                 bail!("invalid Rust #[path]")
             };
@@ -6102,16 +6413,22 @@ fn rust_path_override(attrs: &[syn::Attribute], cfg: &CfgContext) -> Result<Opti
                     cfg,
                     and_cfg(active, cfg_eval_known(condition, cfg)),
                     path,
+                    unknown,
                 )?;
             }
         }
         Ok(())
     }
     let mut path = None;
+    let mut unknown = false;
     for attr in attrs {
-        collect(&attr.meta, cfg, Some(true), &mut path)?;
+        collect(&attr.meta, cfg, Some(true), &mut path, &mut unknown)?;
     }
-    Ok(path)
+    if unknown {
+        Ok(RustPathOverride::Unknown)
+    } else {
+        Ok(RustPathOverride::Known(path))
+    }
 }
 
 fn module_name(path: &Path) -> String {
@@ -7896,6 +8213,256 @@ mod tests {
                 .as_ref()
                 .is_some_and(|test| test.name == "workspace_member_test")
         }));
+    }
+
+    #[test]
+    fn rust_inventory_marks_unknown_build_script_cfg_incomplete_without_guessing_tests() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"build-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\nbuild = \"build.rs\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("build.rs"),
+            "fn main() { std::fs::write(\"build-ran\", \"yes\").unwrap(); println!(\"cargo:rustc-cfg=project_cfg\"); }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(unix)]\n#[test]\nfn unix_test() {}\n",
+                "#[cfg(windows)]\n#[test]\nfn windows_test() {}\n",
+                "#[cfg_attr(unix, test)]\nfn unix_cfg_attr_test() {}\n",
+                "#[cfg_attr(windows, test)]\nfn windows_cfg_attr_test() {}\n",
+                "#[cfg_attr(project_cfg, test)]\nfn emitted_cfg_test() {}\n",
+                "#[cfg(project_cfg)]\nmod conditional { #[test] fn conditional_test() {} }\n",
+                "#[cfg(project_cfg)]\nmod possibly_missing;\n",
+                "#[cfg_attr(project_cfg, path = \"custom_path.rs\")]\nmod path_selected;\n",
+                "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/conditional.rs"),
+            "#[test]\nfn external_conditional_test() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/unix_platform.rs"),
+            "pub fn unix_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/custom_path.rs"),
+            "pub fn custom_path_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/path_selected.rs"),
+            "pub fn default_path_symbol() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let native_tests = inventory
+            .units
+            .iter()
+            .filter_map(|unit| {
+                unit.native_test
+                    .as_ref()
+                    .map(|test| (test.name.as_str(), &unit.reachability))
+            })
+            .collect::<Vec<_>>();
+        let active_names = native_tests
+            .iter()
+            .filter(|(_, reachability)| **reachability == ArtifactReachability::Active)
+            .map(|(name, _)| *name)
+            .collect::<BTreeSet<_>>();
+
+        assert_eq!(
+            inventory.incomplete_scopes,
+            vec![InventoryScopeAssessment {
+                provider: "rust".into(),
+                scope: RepoPath::new("Cargo.toml").unwrap(),
+                root: None,
+                status: InventoryScopeStatus::Partial,
+            }]
+        );
+        assert!(active_names.contains("unix_test"));
+        assert!(active_names.contains("unix_cfg_attr_test"));
+        assert!(!native_tests.iter().any(|(name, _)| {
+            matches!(*name, "emitted_cfg_test" | "external_conditional_test")
+        }));
+        assert!(native_tests.iter().any(|(name, reachability)| {
+            *name == "conditional::conditional_test"
+                && matches!(reachability, ArtifactReachability::Conditional { .. })
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/unix_platform.rs").unwrap()
+                && unit.identity.ends_with("::unix_platform_symbol")
+        }));
+        assert!(!inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/custom_path.rs").unwrap()
+                || unit.path == RepoPath::new("src/path_selected.rs").unwrap()
+        }));
+        assert!(!temp.path().join("build-ran").exists());
+    }
+
+    #[test]
+    fn known_build_cfg_conditions_resolve_without_partial_inventory() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"known-cfg-sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(unix)]\n#[test]\nfn unix_test() {}\n",
+                "#[cfg(windows)]\n#[test]\nfn windows_test() {}\n",
+                "#[cfg_attr(unix, test)]\nfn unix_cfg_attr_test() {}\n",
+                "#[cfg_attr(windows, test)]\nfn windows_cfg_attr_test() {}\n",
+                "#[cfg_attr(unix, path = \"unix_platform.rs\")]\nmod platform;\n",
+                "#[cfg_attr(windows, path = \"windows_platform.rs\")]\nmod fallback;\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/unix_platform.rs"),
+            "pub fn unix_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/fallback.rs"),
+            "pub fn fallback_platform_symbol() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/windows_platform.rs"),
+            "pub fn windows_platform_symbol() {}\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+        let active_names = inventory
+            .units
+            .iter()
+            .filter(|unit| unit.reachability == ArtifactReachability::Active)
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| test.name.as_str()))
+            .collect::<BTreeSet<_>>();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(active_names.contains("unix_test"));
+        assert!(active_names.contains("unix_cfg_attr_test"));
+        assert!(!active_names.contains("windows_test"));
+        assert!(!active_names.contains("windows_cfg_attr_test"));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/unix_platform.rs").unwrap()
+                && unit.identity.ends_with("::unix_platform_symbol")
+        }));
+        assert!(inventory.units.iter().any(|unit| {
+            unit.path == RepoPath::new("src/fallback.rs").unwrap()
+                && unit.identity.ends_with("::fallback_platform_symbol")
+        }));
+        assert!(
+            !inventory
+                .units
+                .iter()
+                .any(|unit| { unit.path == RepoPath::new("src/windows_platform.rs").unwrap() })
+        );
+    }
+
+    #[test]
+    fn build_script_without_inventory_relevant_cfg_does_not_make_scope_partial() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"build-script-only\"\nversion = \"0.1.0\"\nedition = \"2024\"\nbuild = \"build.rs\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("build.rs"),
+            "fn main() { std::fs::write(\"build-ran\", \"yes\").unwrap(); println!(\"cargo:rustc-cfg=unused_cfg\"); }\n",
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "pub fn api() {}\n",
+                "#[cfg(windows)]\n#[cfg(unused_cfg)]\n",
+                "mod inactive { #[cfg(unused_cfg)] #[test] fn inactive_test() {} }\n",
+                "#[cfg_attr(unused_cfg, cfg_attr(windows, test))]\n",
+                "fn windows_only_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: x86_64-unknown-linux-gnu").unwrap(),
+            )]),
+        };
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        assert!(!temp.path().join("build-ran").exists());
     }
 
     #[test]
