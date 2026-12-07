@@ -164,6 +164,7 @@ fn discover_rust_tests(root: &Path) -> Result<Vec<ArtifactUnit>> {
         overlays: BTreeMap::new(),
     };
     let mut units = InventoryRegistry::discover(&context, &profile)?
+        .units
         .into_iter()
         .filter(|unit| {
             unit.native_test.as_ref().is_some_and(|test| {
