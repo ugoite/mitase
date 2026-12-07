@@ -3889,7 +3889,7 @@ fn discover_rust(
         let is_test_file = relative.components().any(|component| {
             component.as_os_str() == "tests" || component.as_os_str() == "benches"
         });
-        let mut source_units = BTreeMap::<String, ArtifactUnit>::new();
+        let mut source_units = BTreeMap::<(String, usize, usize), ArtifactUnit>::new();
         for (symbol_cfg, active) in &file.symbol_contexts {
             let mut visitor = RustVisitor {
                 adapter: "rust".into(),
@@ -3914,8 +3914,13 @@ fn discover_rust(
             };
             visitor.visit_file(&syntax);
             for unit in visitor.units {
+                let key = (
+                    unit.identity.clone(),
+                    unit.span.byte_start,
+                    unit.span.byte_end,
+                );
                 source_units
-                    .entry(unit.identity.clone())
+                    .entry(key)
                     .and_modify(|existing| {
                         if unit.reachability == ArtifactReachability::Active {
                             *existing = unit.clone();
@@ -4379,6 +4384,7 @@ fn cfg_active(attributes: &[syn::Attribute], cfg: &CfgContext) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct CfgContext {
     values: BTreeSet<String>,
+    target_arch_known: bool,
     features_known: bool,
     unknown_features: BTreeSet<String>,
 }
@@ -4414,24 +4420,11 @@ fn cfg_context(
         .clone()
         .unwrap_or_else(|| std::env::consts::ARCH.into())
         .to_ascii_lowercase();
-    let arch = target.split('-').next().unwrap_or(std::env::consts::ARCH);
-    let arch = match arch {
-        "i386" | "i486" | "i586" | "i686" | "x86_64h" => {
-            if arch == "x86_64h" {
-                "x86_64"
-            } else {
-                "x86"
-            }
-        }
-        value if value.starts_with("armv") || value.starts_with("thumb") => "arm",
-        "powerpc64le" => "powerpc64",
-        "mipsel" => "mips",
-        "mips64el" => "mips64",
-        "riscv32gc" | "riscv32imac" => "riscv32",
-        "riscv64gc" | "riscv64imac" => "riscv64",
-        value => value,
-    };
-    values.insert(format!("target_arch={arch}"));
+    let triple_arch = target.split('-').next().unwrap_or(std::env::consts::ARCH);
+    let target_arch = rust_target_arch(triple_arch);
+    if let Some(arch) = target_arch {
+        values.insert(format!("target_arch={arch}"));
+    }
     let os = if target.contains("windows") {
         "windows"
     } else if target.contains("darwin") {
@@ -4536,8 +4529,34 @@ fn cfg_context(
     };
     CfgContext {
         values,
+        target_arch_known: target_arch.is_some(),
         features_known,
         unknown_features,
+    }
+}
+
+fn rust_target_arch(triple_arch: &str) -> Option<&str> {
+    match triple_arch {
+        "i386" | "i486" | "i586" | "i686" => Some("x86"),
+        "x86_64h" => Some("x86_64"),
+        "aarch64_be" => Some("aarch64"),
+        "armeb" => Some("arm"),
+        value if value.starts_with("armv") || value.starts_with("thumb") => Some("arm"),
+        "powerpc64le" => Some("powerpc64"),
+        "mipsel" => Some("mips"),
+        "mips64el" => Some("mips64"),
+        "mipsisa32r6" | "mipsisa32r6el" => Some("mips32r6"),
+        "mipsisa64r6" | "mipsisa64r6el" => Some("mips64r6"),
+        _ if triple_arch.starts_with("riscv32") => Some("riscv32"),
+        _ if triple_arch.starts_with("riscv64") => Some("riscv64"),
+        _ if triple_arch.starts_with("amdgcn") => Some("amdgpu"),
+        "aarch64" | "arm" | "arm64ec" | "avr" | "bpf" | "csky" | "hexagon" | "loongarch32"
+        | "loongarch64" | "m68k" | "mips" | "mips32r6" | "mips64" | "mips64r6" | "msp430"
+        | "nvptx64" | "powerpc" | "powerpc64" | "riscv32" | "riscv64" | "s390x" | "sparc"
+        | "sparc64" | "wasm32" | "wasm64" | "x86" | "x86_64" | "xcore" | "xtensa" => {
+            Some(triple_arch)
+        }
+        _ => None,
     }
 }
 
@@ -4572,6 +4591,8 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
                 } else {
                     Some(false)
                 }
+            } else if key == "target_arch" && !cfg.target_arch_known {
+                None
             } else {
                 Some(cfg.values.contains(&format!("{key}={value}")))
             }
@@ -8599,6 +8620,40 @@ mod tests {
             unit.identity.contains("::i686_only")
                 && matches!(unit.reachability, ArtifactReachability::Conditional { .. })
         }));
+
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "#[cfg(target_arch = \"riscv32\")]\n#[test]\n",
+                "fn riscv32_test() {}\n",
+            ),
+        )
+        .unwrap();
+        let riscv_profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test\ntarget: riscv32imc-unknown-none-elf").unwrap(),
+            )]),
+        };
+        let riscv_inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &riscv_profile,
+        )
+        .unwrap();
+        assert!(riscv_inventory.incomplete_scopes.is_empty());
+        assert!(riscv_inventory.units.iter().any(|unit| {
+            unit.native_test
+                .as_ref()
+                .is_some_and(|test| test.name == "riscv32_test")
+                && unit.reachability == ArtifactReachability::Active
+        }));
     }
 
     #[test]
@@ -8659,6 +8714,70 @@ mod tests {
     }
 
     #[test]
+    fn unknown_target_architecture_cfg_remains_uncertain() {
+        let settings = serde_yaml::from_str("target: mystery64-unknown-none-elf").unwrap();
+        let cfg = cfg_context(&settings, false, "default", None);
+        let file =
+            syn::parse_file("#[cfg(target_arch = \"x86_64\")] pub fn arch_specific() {}").unwrap();
+
+        assert!(!cfg.target_arch_known);
+        assert_eq!(
+            cfg_eval_known(&syn::parse_quote!(target_arch = "x86_64"), &cfg),
+            None
+        );
+        assert!(rust_file_has_unknown_inventory_cfg(&file, &cfg, Some(true)));
+    }
+
+    #[test]
+    fn source_identity_merge_preserves_distinct_declarations() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"duplicate-source-identity\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[lib]\npath = \"src/lib.rs\"\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            "pub type VALUE = u8;\npub const VALUE: VALUE = 7;\n",
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([("rust".into(), serde_yaml::Value::Null)]),
+        };
+        let context = InventoryContext {
+            workspace_root: temp.path().into(),
+            profile: "default".into(),
+            settings: serde_yaml::Value::Null,
+            excludes: vec![],
+            overlays: BTreeMap::new(),
+        };
+        let fragment = discover_rust(&context, &[], &serde_yaml::Value::Null).unwrap();
+        let same_identity = fragment
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.kind == ArtifactUnitKind::Symbol
+                    && unit.path == RepoPath::new("src/lib.rs").unwrap()
+                    && unit.identity.ends_with("::VALUE")
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(same_identity.len(), 2);
+        assert_ne!(
+            same_identity[0].span.byte_start,
+            same_identity[1].span.byte_start
+        );
+        let error = InventoryRegistry::discover(&context, &profile).unwrap_err();
+        assert!(error.to_string().contains("duplicate identities"));
+        assert!(error.to_string().contains("rust:src/lib.rs::lib::VALUE"));
+    }
+
+    #[test]
     fn build_script_without_inventory_relevant_cfg_does_not_make_scope_partial() {
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir_all(temp.path().join("src")).unwrap();
@@ -8713,6 +8832,7 @@ mod tests {
     fn rust_native_test_discovery_requires_the_builtin_test_attribute() {
         let cfg = CfgContext {
             values: BTreeSet::new(),
+            target_arch_known: true,
             features_known: true,
             unknown_features: BTreeSet::new(),
         };
