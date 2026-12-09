@@ -54,8 +54,10 @@ import json
 import os
 import sys
 
+audit_failure = os.environ.get("MITASE_AUDIT_SMOKE_FAILURE")
+
 if sys.argv[1:] == ["--version"]:
-    print("mitase 0.3.5")
+    print("mitase 0.3.6")
     raise SystemExit(0)
 if sys.argv[1] in {"check", "validate"}:
     if "authoring-v2" in " ".join(sys.argv):
@@ -67,8 +69,93 @@ if sys.argv[1] in {"check", "validate"}:
             }]
         }))
         raise SystemExit(1)
+    if sys.argv[1] == "check" and "unregistered-c" in " ".join(sys.argv):
+        diagnostic = {
+            "code": "MITASE-TEST-001",
+            "severity": "error",
+            "primary": {"path": "tests/audit.rs"},
+            "subject": {
+                "kind": "native-test-identity",
+                "value": 'rust:tests/audit.rs::test::{"provider":"rust","name":"unregistered_c","harness":"Cargo.toml::audit"}',
+            },
+        }
+        if audit_failure == "wrong-c-identity":
+            diagnostic["subject"]["value"] = "not_an_exact_unregistered_c_identity"
+        elif audit_failure == "wrong-c-subject-kind":
+            diagnostic["subject"]["kind"] = "other"
+        elif audit_failure == "wrong-c-path":
+            diagnostic["primary"]["path"] = "unrelated/tests/audit.rs"
+        print(json.dumps({
+            "status": "complete",
+            "diagnostics": [diagnostic],
+        }))
+        raise SystemExit(1)
     raise SystemExit(0)
 if sys.argv[1:3] == ["report", "graph"]:
+    if "native-test-audit-v036" in sys.argv[3]:
+        graph = {
+            "schema_version": "mitase/cli/v2",
+            "operation": "report graph",
+            "status": "complete",
+            "data": {
+                "profiles": [{
+                    "inventory": {"completeness": "complete"},
+                "proofs": {
+                    "native_tests": [
+                        {
+                            "native_test": {"provider": "rust", "name": "primary_a"},
+                            "identity": 'rust:tests/audit.rs::test::{"provider":"rust","name":"primary_a","harness":"Cargo.toml::audit"}',
+                            "status": "owned",
+                            "proofs": [{"criterion": "REQ-TEST-001#criterion.acceptance", "id": "default"}],
+                            "audit": None,
+                            },
+                        {
+                            "native_test": {"provider": "rust", "name": "supporting_b"},
+                            "identity": 'rust:tests/audit.rs::test::{"provider":"rust","name":"supporting_b","harness":"Cargo.toml::audit"}',
+                            "status": "unclaimed",
+                            "proofs": [],
+                            "audit": {
+                                "group": "supporting-evidence",
+                                "role": "supports-proof",
+                                "proof": "REQ-TEST-001#criterion.acceptance/proof.default",
+                            },
+                        },
+                    ],
+                    "obligations": [{
+                        "assessment": {
+                            "proofs": [{
+                                "proof": {
+                                    "criterion": "REQ-TEST-001#criterion.acceptance",
+                                    "id": "default",
+                                },
+                                "owners": [{
+                                    "identity": 'rust:tests/audit.rs::test::{"provider":"rust","name":"primary_a","harness":"Cargo.toml::audit"}',
+                                    "proof": {
+                                        "criterion": "REQ-TEST-001#criterion.acceptance",
+                                        "id": "default",
+                                    },
+                                }],
+                            }],
+                        },
+                    }],
+                },
+                }],
+            },
+            "diagnostics": [],
+        }
+        tests = graph["data"]["profiles"][0]["proofs"]["native_tests"]
+        if audit_failure == "wrong-primary-identity":
+            tests[0]["identity"] = "different-primary-identity"
+        elif audit_failure == "wrong-supporting-identity":
+            tests[1]["identity"] = "different-supporting-identity"
+        elif audit_failure == "missing-acceptance-owner":
+            tests[0]["proofs"] = [{
+                "criterion": "REQ-TEST-001#criterion.regression",
+                "id": "default",
+            }]
+            graph["data"]["profiles"][0]["proofs"]["obligations"][0]["assessment"]["proofs"][0]["owners"] = []
+        print(json.dumps(graph))
+        raise SystemExit(0)
     projection = {
         "native_tests": [
             {
@@ -169,17 +256,17 @@ raise SystemExit(2)
                     "x86_64-unknown-linux-gnu",
                     str(binary),
                     str(output),
-                    "v0.3.5",
+                    "v0.3.6",
                 ],
                 capture_output=True,
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
-            archive = output / "mitase-v0.3.5-x86_64-unknown-linux-gnu.tar.gz"
+            archive = output / "mitase-v0.3.6-x86_64-unknown-linux-gnu.tar.gz"
             smoke_command = [
                 str(ROOT / "scripts/ci/verify-packaged-release.sh"),
-                "v0.3.5",
+                "v0.3.6",
                 "x86_64-unknown-linux-gnu",
                 str(archive),
                 str(ROOT / "fixtures/acceptance/ugoite-current-ops-v3"),
@@ -200,6 +287,23 @@ raise SystemExit(2)
                     smoke = subprocess.run(
                         smoke_command,
                         env={**os.environ, "MITASE_SMOKE_TEST_FAILURE": failure},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(smoke.returncode, 0)
+                    self.assertIn(diagnostic, smoke.stderr)
+            for failure, diagnostic in [
+                ("wrong-primary-identity", "native test A does not have the expected exact identity"),
+                ("wrong-supporting-identity", "native test B does not have the expected exact identity"),
+                ("missing-acceptance-owner", "acceptance Proof must have native test A as its only exact owner"),
+                ("wrong-c-identity", "unregistered native-test C finding has the wrong exact identity"),
+                ("wrong-c-subject-kind", "unregistered native-test C finding has the wrong exact identity"),
+                ("wrong-c-path", "unregistered native-test C finding has the wrong exact source path"),
+            ]:
+                with self.subTest(audit_failure=failure):
+                    smoke = subprocess.run(
+                        smoke_command,
+                        env={**os.environ, "MITASE_AUDIT_SMOKE_FAILURE": failure},
                         capture_output=True,
                         text=True,
                     )

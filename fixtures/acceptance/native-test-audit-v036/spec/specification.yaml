@@ -1,0 +1,17 @@
+requirements:
+  REQ-TEST-001:
+    criteria:
+      acceptance:
+        statement: The implementation satisfies its declared behavior.
+        implements: spec:FEAT-TEST-001#target.implementation
+        verifies:
+          - tests/audit.rs#test=primary_a
+      regression:
+        statement: The implementation remains stable under the declared regression scenario.
+        implements: spec:FEAT-TEST-001#target.implementation
+        verifies:
+          - tests/audit.rs#test=primary_a
+features:
+  FEAT-TEST-001:
+    targets:
+      implementation: src/lib.rs#symbol=implementation

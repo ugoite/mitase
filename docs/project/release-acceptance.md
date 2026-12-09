@@ -15,7 +15,9 @@ all-profile scope reporting. The v0.3.4 candidate added strict native-test
 applicability assessment and the opt-in PR regression gate. The v0.3.5
 candidate adds exact Rust module discovery, validates the packaged native-test
 ownership projection, and includes implementation identity changes in PR
-review output.
+review output. The v0.3.6 candidate adds exact native-test audit acceptance,
+reports custom harness and build-script cfg limits, and checks that supporting
+tests remain separate from Proof ownership.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
@@ -484,3 +486,37 @@ The Rust inventory does not infer custom test harness representations or
 questions remain tracked in [#1192](https://github.com/ugoite/mitase/issues/1192)
 and [#1193](https://github.com/ugoite/mitase/issues/1193). They do not make the
 supported target and declaration forms above appear complete when unresolved.
+
+## v0.3.6 candidate gates
+
+The v0.3.6 release retains sparse authoring v3, the single-owner Proof model,
+and the static inventory boundary. It adds no compatibility adapter for the
+pre-v1 report contracts and no migration path. Candidate acceptance includes
+the earlier v0.3 gates plus these checks:
+
+- `MITASE-TEST-001:error` accepts test A as the primary Proof owner and test B
+  as exact supporting evidence in the configured audit manifest. The graph
+  preserves B as unclaimed with no Proof reference while projecting its audit
+  group and role.
+- The packaged smoke adds active test C to a temporary copy of the fixture.
+  The exact archive must report C's `MITASE-TEST-001:error` with its exact
+  identity and source path. It does not execute A, B, or C.
+- The same A/B success and C failure are checked on all four native archive
+  targets. The release acceptance also runs the focused check against the
+  locally built executable.
+- Native-test audit assignments remain review metadata. They do not create
+  Proof owners, obligations, inventory completeness, runner scope, or test
+  results. Exact identities and profile applicability remain required.
+- Standard Rust targets resolve Cargo features and built-in target cfg values.
+  Custom or unreadable test harnesses and unresolved build-script cfg values
+  retain incomplete inventory when they could change test reachability or
+  identity. Mitase does not run Cargo tests, build scripts, or custom
+  harnesses.
+- ADR 0013 records custom Cargo harness treatment and ADR 0014 records static
+  Rust cfg reachability. The release notes, workspace versions, lockfile,
+  installer default, registry fixture, and candidate contract identify
+  v0.3.6.
+
+The native-test audit fixture is repository release tooling. It validates the
+product's static graph and diagnostics without adding test execution or
+repository tooling capabilities to Mitase.
