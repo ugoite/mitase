@@ -46,7 +46,17 @@ primary = by_name.get("primary_a")
 supporting = by_name.get("supporting_b")
 if primary is None or supporting is None or len(tests) != 2:
     raise SystemExit("registered native-test audit fixture did not discover exact A/B identities")
-if primary.get("status") != "owned" or not primary.get("proofs") or primary.get("audit") is not None:
+primary_identity = (
+    'rust:tests/audit.rs::test::{"provider":"rust","name":"primary_a","harness":"Cargo.toml::audit"}'
+)
+supporting_identity = (
+    'rust:tests/audit.rs::test::{"provider":"rust","name":"supporting_b","harness":"Cargo.toml::audit"}'
+)
+if primary.get("identity") != primary_identity:
+    raise SystemExit("native test A does not have the expected exact identity")
+if supporting.get("identity") != supporting_identity:
+    raise SystemExit("native test B does not have the expected exact identity")
+if primary.get("status") != "owned" or primary.get("audit") is not None:
     raise SystemExit("native test A is not the sole primary Proof owner")
 if (
     supporting.get("status") != "unclaimed"
@@ -56,6 +66,26 @@ if (
     or supporting.get("audit", {}).get("proof") != "REQ-TEST-001#criterion.acceptance/proof.default"
 ):
     raise SystemExit("native test B is not registered as non-owning supporting evidence")
+
+obligations = profiles[0].get("proofs", {}).get("obligations", [])
+acceptance = [
+    proof
+    for obligation in obligations
+    for proof in obligation.get("assessment", {}).get("proofs", [])
+    if proof.get("proof") == {
+        "criterion": "REQ-TEST-001#criterion.acceptance",
+        "id": "default",
+    }
+]
+if len(acceptance) != 1:
+    raise SystemExit("acceptance Proof is missing or ambiguous in the graph")
+owners = acceptance[0].get("owners", [])
+if (
+    len(owners) != 1
+    or owners[0].get("identity") != primary_identity
+    or owners[0].get("proof") != acceptance[0].get("proof")
+):
+    raise SystemExit("acceptance Proof must have native test A as its only exact owner")
 PY
 
 negative_fixture="$temp_dir/unregistered-c"
@@ -96,12 +126,17 @@ matches = [
     if diagnostic.get("code") == "MITASE-TEST-001"
     and diagnostic.get("severity") == "error"
 ]
-if not matches:
-    raise SystemExit("unregistered native-test C did not fail MITASE-TEST-001")
-if not any(
-    diagnostic.get("primary", {}).get("path", "").endswith("tests/audit.rs")
-    and "unregistered_c" in diagnostic.get("subject", {}).get("value", "")
-    for diagnostic in matches
-):
-    raise SystemExit("unregistered native-test C finding lacks its exact identity and source path")
+if len(matches) != 1:
+    raise SystemExit("unregistered native-test C did not produce one MITASE-TEST-001 error")
+diagnostic = matches[0]
+expected_identity = (
+    'rust:tests/audit.rs::test::{"provider":"rust","name":"unregistered_c","harness":"Cargo.toml::audit"}'
+)
+if diagnostic.get("subject") != {
+    "kind": "native-test-identity",
+    "value": expected_identity,
+}:
+    raise SystemExit("unregistered native-test C finding has the wrong exact identity")
+if diagnostic.get("primary", {}).get("path") != "tests/audit.rs":
+    raise SystemExit("unregistered native-test C finding has the wrong exact source path")
 PY
