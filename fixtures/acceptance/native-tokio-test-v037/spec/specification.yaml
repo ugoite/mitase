@@ -1,0 +1,5 @@
+requirements:
+  REQ-TOKIO-TEST-001:
+    statement: A Tokio test is discoverable by its exact native Rust identity.
+    implements: src/lib.rs#symbol=add
+    verifies: src/lib.rs#test=tests::tokio_add

@@ -1,0 +1,13 @@
+schema: mitase/config/v2
+workspace:
+  spec_roots: [spec]
+inventory:
+  active_profile: default
+  profiles:
+    - id: default
+      providers:
+        rust: { mode: test }
+validation:
+  preset: strict
+  rules:
+    MITASE-TEST-001: error
