@@ -427,6 +427,11 @@ case "$version" in
         "$repo_root/target/rust/debug/mitase" \
         fixtures/acceptance/native-test-audit-v036
     fi
+    if [[ "$version" == "0.3.7" ]]; then
+      bash scripts/ci/check-tokio-test-inventory-release-smoke.sh \
+        "$repo_root/target/rust/debug/mitase" \
+        fixtures/acceptance/native-tokio-test-v037
+    fi
     multirunner_fixture="$tmp_dir/ugoite-multirunner-fixture"
     cp -R fixtures/acceptance/ugoite-multirunner-v3 "$multirunner_fixture"
     git -C "$multirunner_fixture" init --quiet

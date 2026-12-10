@@ -17,7 +17,9 @@ candidate adds exact Rust module discovery, validates the packaged native-test
 ownership projection, and includes implementation identity changes in PR
 review output. The v0.3.6 candidate adds exact native-test audit acceptance,
 reports custom harness and build-script cfg limits, and checks that supporting
-tests remain separate from Proof ownership.
+tests remain separate from Proof ownership. The v0.3.7 candidate recognizes
+Tokio native tests in standard libtest targets without expanding macros or
+executing tests.
 
 The release candidate workflow runs
 [`check-release-acceptance.sh`](../../scripts/ci/check-release-acceptance.sh)
@@ -520,3 +522,25 @@ the earlier v0.3 gates plus these checks:
 The native-test audit fixture is repository release tooling. It validates the
 product's static graph and diagnostics without adding test execution or
 repository tooling capabilities to Mitase.
+
+## v0.3.7 candidate gates
+
+The v0.3.7 release retains the v0.3.6 authoring, Proof ownership, audit, and
+static inventory contracts. Candidate acceptance adds the Tokio native-test
+fixture:
+
+- A sparse v3 Requirement resolves `src/lib.rs#test=tests::tokio_add` from a
+  standard Cargo libtest target containing `#[tokio::test]`.
+- The graph reports one exact Rust identity, one owned Proof, and a complete
+  inventory profile. The fixture sets `MITASE-TEST-001:error`, so omission of
+  the Tokio identity fails the release check.
+- The same exact identity and scope checks run against each packaged archive
+  on its native Unix target.
+- A custom harness remains partial and does not receive guessed test
+  identities. Unknown cfg conditions remain subject to ADR 0014.
+- Release smoke inspects source and Cargo metadata only. It does not invoke
+  Cargo tests, expand the Tokio macro, or execute the fixture test body.
+
+ADR 0015 records the exact supported attribute and the continued static
+inventory boundary. The workspace version, lockfile, installer default,
+registry fixture, release notes, and candidate contract identify v0.3.7.

@@ -259,6 +259,11 @@ PY
         "$binary" \
         "${repo_root}/fixtures/acceptance/native-test-audit-v036"
     fi
+    if [[ "$version" == "v0.3.7" ]]; then
+      bash "${repo_root}/scripts/ci/check-tokio-test-inventory-release-smoke.sh" \
+        "$binary" \
+        "${repo_root}/fixtures/acceptance/native-tokio-test-v037"
+    fi
     ;;
   *)
     echo "unsupported release line for package smoke: $version" >&2

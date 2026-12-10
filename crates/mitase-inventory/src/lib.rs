@@ -517,13 +517,9 @@ fn resolve_test_from_tests_with_qualifiers(
 
 #[cfg(test)]
 fn has_test_attribute(attributes: &[syn::Attribute]) -> bool {
-    attributes.iter().any(|attribute| {
-        attribute
-            .path()
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "test")
-    })
+    attributes
+        .iter()
+        .any(|attribute| is_known_rust_test_attribute(attribute.path()))
 }
 
 /// Whether a test is definitely ignored under the inspected cfg context.
@@ -4633,7 +4629,7 @@ fn cfg_eval_known(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
 
 fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -> Option<bool> {
     fn meta_status(meta: &Meta, cfg: &CfgContext) -> Option<bool> {
-        if meta.path().is_ident("test") {
+        if is_known_rust_test_attribute(meta.path()) {
             return Some(true);
         }
         let Meta::List(list) = meta else {
@@ -4662,8 +4658,20 @@ fn rust_test_attribute_status(attributes: &[syn::Attribute], cfg: &CfgContext) -
         .fold(Some(false), or_cfg)
 }
 
+/// Return whether a Rust attribute is known to register a standard libtest test.
+///
+/// Tokio's `#[tokio::test]` macro expands to a built-in `#[test]` function. Do
+/// not infer native tests from arbitrary namespaced `::test` attributes: their
+/// expansion and runner identity are not known to static inventory.
+fn is_known_rust_test_attribute(path: &syn::Path) -> bool {
+    path.is_ident("test")
+        || (path.segments.len() == 2
+            && path.segments[0].ident == "tokio"
+            && path.segments[1].ident == "test")
+}
+
 fn rust_meta_may_affect_inventory(meta: &Meta, cfg: &CfgContext) -> bool {
-    if meta.path().is_ident("test") || meta.path().is_ident("path") {
+    if is_known_rust_test_attribute(meta.path()) || meta.path().is_ident("path") {
         return true;
     }
     let Meta::List(list) = meta else {
@@ -8001,7 +8009,12 @@ mod tests {
         .unwrap();
         fs::write(
             temp.path().join("tests/custom.rs"),
-            "mod cases;\n#[test]\nfn custom_test() {}\nfn local_harness_entrypoint() {}\n",
+            concat!(
+                "mod cases;\n",
+                "#[test]\nfn custom_test() {}\n",
+                "#[tokio::test]\nasync fn custom_tokio_test() {}\n",
+                "fn local_harness_entrypoint() {}\n",
+            ),
         )
         .unwrap();
         fs::write(
@@ -8057,9 +8070,75 @@ mod tests {
         }));
         assert!(!inventory.units.iter().any(|unit| {
             unit.native_test.as_ref().is_some_and(|test| {
-                matches!(test.name.as_str(), "custom_test" | "imported_case_test")
+                matches!(
+                    test.name.as_str(),
+                    "custom_test" | "custom_tokio_test" | "imported_case_test"
+                )
             })
         }));
+    }
+
+    #[test]
+    fn rust_inventory_discovers_tokio_tests_in_standard_libtest_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src")).unwrap();
+        fs::write(
+            temp.path().join("Cargo.toml"),
+            concat!(
+                "[package]\nname = \"tokio-test-inventory\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+                "[workspace]\n",
+                "[dev-dependencies]\ntokio = { version = \"1\", features = [\"macros\", \"rt\"] }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            temp.path().join("src/lib.rs"),
+            concat!(
+                "pub fn add(a: u32, b: u32) -> u32 { a + b }\n",
+                "#[cfg(test)]\n",
+                "mod tests {\n",
+                "    #[tokio::test]\n",
+                "    async fn tokio_add() { assert_eq!(super::add(2, 3), 5); }\n",
+                "}\n",
+            ),
+        )
+        .unwrap();
+        let profile = InventoryProfile {
+            id: "default".into(),
+            providers: BTreeMap::from([(
+                "rust".into(),
+                serde_yaml::from_str("mode: test").unwrap(),
+            )]),
+        };
+
+        let inventory = InventoryRegistry::discover(
+            &InventoryContext {
+                workspace_root: temp.path().into(),
+                profile: "default".into(),
+                settings: serde_yaml::Value::Null,
+                excludes: vec![],
+                overlays: BTreeMap::new(),
+            },
+            &profile,
+        )
+        .unwrap();
+
+        assert!(inventory.incomplete_scopes.is_empty());
+        let tokio_tests = inventory
+            .units
+            .iter()
+            .filter_map(|unit| unit.native_test.as_ref().map(|test| (unit, test)))
+            .filter(|(_, test)| test.name == "tests::tokio_add")
+            .collect::<Vec<_>>();
+        assert_eq!(tokio_tests.len(), 1);
+        let (unit, test) = tokio_tests[0];
+        assert_eq!(unit.path, RepoPath::new("src/lib.rs").unwrap());
+        assert_eq!(test.provider, "rust");
+        assert_eq!(
+            test.harness.as_deref(),
+            Some("Cargo.toml::tokio_test_inventory")
+        );
+        assert_eq!(unit.reachability, ArtifactReachability::Active);
     }
 
     #[test]
@@ -8829,18 +8908,37 @@ mod tests {
     }
 
     #[test]
-    fn rust_native_test_discovery_requires_the_builtin_test_attribute() {
+    fn rust_native_test_discovery_recognizes_builtin_and_tokio_test_attributes() {
         let cfg = CfgContext {
-            values: BTreeSet::new(),
+            values: BTreeSet::from(["unix".into()]),
             target_arch_known: true,
             features_known: true,
             unknown_features: BTreeSet::new(),
         };
         let builtin: Vec<syn::Attribute> = syn::parse_quote!(#[test]);
-        let namespaced: Vec<syn::Attribute> = syn::parse_quote!(#[tokio::test]);
+        let tokio: Vec<syn::Attribute> = syn::parse_quote!(#[tokio::test]);
+        let tokio_with_args: Vec<syn::Attribute> =
+            syn::parse_quote!(#[tokio::test(flavor = "current_thread")]);
+        let unrelated: Vec<syn::Attribute> = syn::parse_quote!(#[other::test]);
+        let known_cfg_attr: Vec<syn::Attribute> = syn::parse_quote!(#[cfg_attr(unix, tokio::test)]);
+        let unknown_cfg_attr: Vec<syn::Attribute> =
+            syn::parse_quote!(#[cfg_attr(repository_test, tokio::test)]);
 
         assert_eq!(rust_test_attribute_status(&builtin, &cfg), Some(true));
-        assert_eq!(rust_test_attribute_status(&namespaced, &cfg), Some(false));
+        assert_eq!(rust_test_attribute_status(&tokio, &cfg), Some(true));
+        assert_eq!(
+            rust_test_attribute_status(&tokio_with_args, &cfg),
+            Some(true)
+        );
+        assert_eq!(rust_test_attribute_status(&unrelated, &cfg), Some(false));
+        assert_eq!(
+            rust_test_attribute_status(&known_cfg_attr, &cfg),
+            Some(true)
+        );
+        assert_eq!(rust_test_attribute_status(&unknown_cfg_attr, &cfg), None);
+
+        let unknown_meta = &unknown_cfg_attr[0].meta;
+        assert!(rust_meta_may_affect_inventory(unknown_meta, &cfg));
     }
 
     #[test]

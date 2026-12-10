@@ -129,6 +129,11 @@ main() {
         "$installed_binary" \
         "${repo_root}/fixtures/acceptance/native-test-audit-v036"
     fi
+    if [[ "$expected_version" == "0.3.7" ]]; then
+      bash "${repo_root}/scripts/ci/check-tokio-test-inventory-release-smoke.sh" \
+        "$installed_binary" \
+        "${repo_root}/fixtures/acceptance/native-tokio-test-v037"
+    fi
     v2_workspace="${temp_root}/v2-workspace"
     setup_workspace "${repo_root}/fixtures/rejected/authoring-v2" "$v2_workspace"
     assert_authoring_v2_rejected \

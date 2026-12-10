@@ -24,6 +24,7 @@ making architecture jargon the first thing a new user sees.
 - [ADR 0010: Canonical Contract identity](./adr-0010-canonical-contract-identity.md) — share resolved Contract identity between Proof assessment and deterministic duplicate checks.
 - [ADR 0012: Native test audit roles](./adr-0012-native-test-audit-roles.md) — record exact supporting and regression tests while preserving one primary owner per Proof.
 - [ADR 0014: Static Rust cfg reachability](./adr-0014-static-rust-cfg-reachability.md) — keep Rust inventory static and partial when unknown cfg values can change reachability.
+- [ADR 0015: Static Tokio test inventory](./adr-0015-static-tokio-test-inventory.md) — recognize exact Tokio test attributes on standard libtest targets without macro execution.
 - [External test inventory](./external-test-inventory.md) — the snapshot contract for exact runner-collected tests and trusted checkers.
 - [Mitase v0.3.0 implementation specification](./mitase-v0.3.0-final-specification.md) — the authoring, proof, cutover, and release contract.
 - [ADR 0003: Bounded bootstrap initialization](./adr-0003-bounded-bootstrap-initialization.md) —
@@ -31,7 +32,9 @@ making architecture jargon the first thing a new user sees.
   metadata without reopening workspace mutation.
 - [Release candidate identity](./release-candidate-contract.md) — the
   reproducible source and artifact identity contract for release promotion.
-- [Release train acceptance](./release-acceptance.md) — the v0.3.6 candidate gates and historical v0.3.0–v0.3.5 profiles.
+- [Release train acceptance](./release-acceptance.md) — the v0.3.7 candidate gates and historical v0.3.0–v0.3.6 profiles.
+- [0.3.7 release notes](./release-notes-0.3.7.md) — Tokio native-test
+  inventory for standard Rust test targets.
 - [0.3.6 release notes](./release-notes-0.3.6.md) — exact native-test audit
   roles and fail-closed Rust inventory boundaries.
 - [0.3.4 release notes](./release-notes-0.3.4.md) — native test applicability,
