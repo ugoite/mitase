@@ -38,7 +38,10 @@ if len(profiles) != 1 or profiles[0].get("inventory", {}).get("completeness") !=
     raise SystemExit("Tokio native-test fixture lacks one complete inventory profile")
 
 tests = profiles[0].get("proofs", {}).get("native_tests", [])
-if not isinstance(tests, list) or len(tests) != 1:
+if not isinstance(tests, list):
+    raise SystemExit("Tokio native-test fixture has no native-test audit")
+tests = [test for test in tests if isinstance(test.get("native_test"), dict)]
+if len(tests) != 1:
     raise SystemExit("Tokio native-test fixture did not discover exactly one native test")
 
 test = tests[0]
